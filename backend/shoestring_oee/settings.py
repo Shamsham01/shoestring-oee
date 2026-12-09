@@ -195,7 +195,10 @@ REST_FRAMEWORK = {
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "EXCEPTION_HANDLER": "apps.core.errors.api_exception_handler",
-    "DEFAULT_THROTTLE_RATES": {"login": env("DJANGO_LOGIN_THROTTLE", "10/min")},
+    "DEFAULT_THROTTLE_RATES": {
+        "login": env("DJANGO_LOGIN_THROTTLE", "10/min"),
+        "commands": env("DJANGO_COMMAND_THROTTLE", "120/min"),
+    },
     "UNAUTHENTICATED_USER": "django.contrib.auth.models.AnonymousUser",
 }
 

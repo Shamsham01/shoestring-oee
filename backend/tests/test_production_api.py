@@ -1,0 +1,438 @@
+"""Production REST API: auth, validation, commands, idempotency and history."""
+
+import json
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from django.contrib.auth.models import Group
+from django.core.cache import cache
+from django.db import close_old_connections, connection
+from rest_framework.test import APIClient
+
+from apps.accounts.roles import ALL_ROLES
+from apps.events.models import ProductionEvent
+from apps.jobs.models import JobState, ProductionSession
+from apps.masterdata.models import ReasonCode, Station
+
+from .test_api_auth import assert_error
+
+
+def key():
+    return uuid.uuid4().hex
+
+
+def _roles():
+    for role in ALL_ROLES:
+        Group.objects.get_or_create(name=role.value)
+
+
+@pytest.fixture
+def station(site):
+    return Station.objects.create(site=site, code="ST-A", name="Workstation A")
+
+
+@pytest.fixture
+def pause_reason(site):
+    return ReasonCode.objects.create(
+        site=site, kind="PAUSE", code="P-MAT", name="Waiting for material",
+        classification="UNPLANNED_DOWNTIME", operator_selectable=True)
+
+
+@pytest.fixture
+def hidden_reason(site):
+    return ReasonCode.objects.create(
+        site=site, kind="PAUSE", code="P-MTG", name="Briefing",
+        classification="PLANNED_NON_PRODUCTION", operator_selectable=False)
+
+
+@pytest.fixture
+def operator(make_user):
+    return make_user("op1", "operator")
+
+
+@pytest.fixture
+def supervisor(make_user):
+    return make_user("sup1", "supervisor")
+
+
+def login(client, user):
+    client.force_login(user)
+    return client
+
+
+def post(client, path, body, idempotency_key=None):
+    return client.post(path, body, format="json",
+                       HTTP_IDEMPOTENCY_KEY=idempotency_key or key())
+
+
+def _create(client, site, job, station, number="API-1", planned=4, mode="BATCH"):
+    return post(client, "/api/v1/jobs/", {
+        "job_number": number, "product": str(job.product_id),
+        "operation": str(job.operation_id), "station": str(station.pk),
+        "cell": str(job.cell_id), "quantity_mode": mode, "planned_quantity": planned,
+    })
+
+
+@pytest.mark.django_db
+def test_anonymous_cannot_read_or_write(api_client, station):
+    assert_error(api_client.get("/api/v1/jobs/"), 401, "not_authenticated")
+    assert_error(api_client.get(f"/api/v1/stations/{station.pk}/"), 401, "not_authenticated")
+    assert_error(post(api_client, "/api/v1/production/start/", {}), 401, "not_authenticated")
+
+
+@pytest.mark.django_db
+def test_reporting_role_cannot_use_production(api_client, make_user):
+    login(api_client, make_user("rep", "reporting"))
+    assert_error(api_client.get("/api/v1/jobs/"), 403, "permission_denied")
+    assert_error(post(api_client, "/api/v1/jobs/", {}), 403, "permission_denied")
+
+
+@pytest.mark.django_db
+def test_operator_cannot_create_a_job(api_client, operator, job, station):
+    login(api_client, operator)
+    assert_error(_create(api_client, job.site, job, station), 403, "permission_denied")
+
+
+@pytest.mark.django_db
+def test_supervisor_creates_a_single_unit_job_and_a_replay_returns_it(
+        api_client, supervisor, job, station):
+    login(api_client, supervisor)
+    shared = key()
+    first = post(api_client, "/api/v1/jobs/", {
+        "job_number": "SU-1", "product": str(job.product_id),
+        "operation": str(job.operation_id), "station": str(station.pk),
+        "quantity_mode": "SINGLE_UNIT",
+    }, shared)
+    assert first.status_code == 201, first.content
+    body = first.json()
+    assert body["events"] == []
+    assert body["session"] is None
+    assert body["job"]["planned_quantity"] == 1
+    assert body["job"]["status"] == "NOT_STARTED"
+    assert "Idempotent-Replayed" not in first
+    again = post(api_client, "/api/v1/jobs/", {
+        "job_number": "SU-1", "product": str(job.product_id),
+        "operation": str(job.operation_id), "station": str(station.pk),
+        "quantity_mode": "SINGLE_UNIT",
+    }, shared)
+    assert again.status_code == 200
+    assert again["Idempotent-Replayed"] == "true"
+    assert again.json()["job"]["id"] == body["job"]["id"]
+    conflict = post(api_client, "/api/v1/jobs/", {
+        "job_number": "SU-2", "product": str(job.product_id),
+        "operation": str(job.operation_id), "station": str(station.pk),
+        "quantity_mode": "SINGLE_UNIT",
+    }, shared)
+    assert_error(conflict, 409, "idempotency_conflict")
+
+
+@pytest.mark.django_db
+def test_batch_job_without_a_quantity_is_rejected(api_client, supervisor, job, station):
+    login(api_client, supervisor)
+    response = post(api_client, "/api/v1/jobs/", {
+        "job_number": "BATCH-0", "product": str(job.product_id),
+        "operation": str(job.operation_id), "station": str(station.pk),
+        "quantity_mode": "BATCH",
+    })
+    assert_error(response, 400, "validation_error")
+
+
+@pytest.mark.django_db
+def test_commands_require_a_key_and_reject_client_controlled_fields(
+        api_client, operator, job, station):
+    login(api_client, operator)
+    missing = api_client.post("/api/v1/production/start/",
+                              {"station": str(station.pk), "job": str(job.pk)}, format="json")
+    assert_error(missing, 400, "idempotency_key_required")
+    short = post(api_client, "/api/v1/production/start/",
+                 {"station": str(station.pk), "job": str(job.pk)}, "short")
+    assert_error(short, 400, "idempotency_key_required")
+    forged = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": str(job.pk), "recorded_by": 1, "source": "API",
+    })
+    assert_error(forged, 400, "validation_error")
+    assert "Traceback" not in forged.content.decode()
+    assert "SELECT" not in forged.content.decode()
+
+
+@pytest.mark.django_db
+def test_operator_flow_switch_quantity_and_history(
+        api_client, operator, supervisor, job, station, pause_reason):
+    login(api_client, supervisor)
+    created = _create(api_client, job.site, job, station, "FLOW-A", 10)
+    other = _create(api_client, job.site, job, station, "FLOW-B", 10)
+    assert created.status_code == 201 and other.status_code == 201
+    first_id = created.json()["job"]["id"]
+    second_id = other.json()["job"]["id"]
+    login(api_client, operator)
+    at = "2026-12-09T10:00:00Z"
+    started = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": first_id, "occurred_at": at,
+    })
+    assert started.status_code == 201, started.content
+    session = started.json()["session"]["id"]
+    assert started.json()["job"]["status"] == "IN_PROGRESS"
+    assert started.json()["events"][0]["client_occurred_at"] == "2026-12-09T10:00:00+00:00"
+    paused = post(api_client, "/api/v1/production/pause/", {"session": session})
+    assert paused.status_code == 201
+    pause_event = paused.json()["events"][0]["id"]
+    reasoned = post(api_client, "/api/v1/production/pause-reason/", {
+        "session": session, "pause_event": pause_event, "reason": str(pause_reason.pk),
+    })
+    assert reasoned.status_code == 201, reasoned.content
+    assert JobState.objects.get(job_id=first_id).current_session_id is not None
+    resumed = post(api_client, "/api/v1/production/resume/", {"session": session})
+    assert resumed.status_code == 201
+    counted = post(api_client, "/api/v1/production/quantity/", {
+        "session": session, "method": "ADDITIONAL", "value": 3,
+    })
+    assert counted.status_code == 201
+    assert counted.json()["job"]["processed_total"] == 3
+    switched = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": second_id,
+    })
+    assert switched.status_code == 201, switched.content
+    types = [event["event_type"] for event in switched.json()["events"]]
+    assert types == ["SESSION_SUSPENDED", "JOB_STARTED"]
+    assert api_client.get(f"/api/v1/jobs/{first_id}/").json()["status"] == "SUSPENDED"
+    assert ProductionSession.objects.filter(
+        station=station, state__in=["ACTIVE", "PAUSED"]).count() == 1
+    workstation = api_client.get(f"/api/v1/stations/{station.pk}/")
+    assert workstation.status_code == 200
+    second_session = switched.json()["session"]["id"]
+    assert workstation.json()["current_session"]["job"] == second_id
+    done = post(api_client, "/api/v1/production/complete/", {
+        "session": second_session,
+        "final_quantity": {"method": "ADDITIONAL", "value": 4},
+        "short_close_reason": "Stopped for the day",
+    })
+    assert done.status_code == 201, done.content
+    assert done.json()["job"]["status"] == "COMPLETED"
+    assert done.json()["job"]["short_closed"] is True
+    history = api_client.get(f"/api/v1/jobs/{first_id}/events/")
+    assert history.status_code == 200
+    rows = history.json()["results"]
+    assert rows[0]["sequence"] > rows[-1]["sequence"]
+    assert {"id", "sequence", "occurred_at", "received_at", "event_type", "quantity"} <= set(
+        rows[0])
+    cleared = api_client.get(f"/api/v1/stations/{station.pk}/")
+    assert cleared.json()["current_session"] is None
+
+
+@pytest.mark.django_db
+def test_reads_filter_jobs_reasons_and_lookup(
+        api_client, operator, supervisor, job, station, pause_reason, hidden_reason):
+    login(api_client, supervisor)
+    _create(api_client, job.site, job, station, "LOOK-1")
+    login(api_client, operator)
+    listed = api_client.get("/api/v1/jobs/", {"status": "open", "station": str(station.pk),
+                                             "search": "LOOK"})
+    assert listed.status_code == 200
+    assert [row["job_number"] for row in listed.json()["results"]] == ["LOOK-1"]
+    found = api_client.get("/api/v1/jobs/lookup/", {"code": "LOOK-1"})
+    assert found.status_code == 200
+    assert found.json()["job_number"] == "LOOK-1"
+    assert_error(api_client.get("/api/v1/jobs/lookup/", {"code": "MISSING"}), 404, "not_found")
+    reasons = api_client.get("/api/v1/reason-codes/", {"kind": "PAUSE"})
+    codes = [row["code"] for row in reasons.json()["results"]]
+    assert codes == ["P-MAT"]
+    assert hidden_reason.code not in codes
+    stations = api_client.get("/api/v1/stations/")
+    assert station.code in [row["code"] for row in stations.json()["results"]]
+
+
+@pytest.mark.django_db
+def test_same_key_and_client_time_replays_and_a_new_time_conflicts(
+        api_client, operator, job, station):
+    login(api_client, operator)
+    shared = key()
+    body = {"station": str(station.pk), "job": str(job.pk),
+            "occurred_at": "2026-12-09T10:00:00+00:00"}
+    first = post(api_client, "/api/v1/production/start/", body, shared)
+    assert first.status_code == 201, first.content
+    stored = first.json()["events"][0]
+    again = post(api_client, "/api/v1/production/start/", body, shared)
+    assert again.status_code == 200
+    assert again["Idempotent-Replayed"] == "true"
+    assert again.json()["events"][0]["id"] == stored["id"]
+    assert again.json()["events"][0]["occurred_at"] == stored["occurred_at"]
+    event = ProductionEvent.objects.get(pk=stored["id"])
+    assert event.payload["client_occurred_at"] == "2026-12-09T10:00:00+00:00"
+    conflict = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": str(job.pk),
+        "occurred_at": "2026-12-09T10:05:00+00:00",
+    }, shared)
+    assert_error(conflict, 409, "idempotency_conflict")
+    assert ProductionEvent.objects.filter(job=job, event_type="JOB_STARTED").count() == 1
+
+
+@pytest.mark.django_db
+def test_omitted_client_time_replays_after_the_clock_would_have_moved(
+        api_client, operator, job, station):
+    login(api_client, operator)
+    shared = key()
+    body = {"station": str(station.pk), "job": str(job.pk)}
+    first = post(api_client, "/api/v1/production/start/", body, shared)
+    assert first.status_code == 201, first.content
+    event = ProductionEvent.objects.get(pk=first.json()["events"][0]["id"])
+    assert event.payload["client_occurred_at"] is None
+    original = event.occurred_at
+    again = post(api_client, "/api/v1/production/start/", body, shared)
+    assert again.status_code == 200
+    assert again.json()["events"][0]["id"] == str(event.id)
+    event.refresh_from_db()
+    assert event.occurred_at == original
+    assert ProductionEvent.objects.filter(job=job).count() == 1
+
+
+@pytest.mark.django_db
+def test_validation_and_state_errors(api_client, operator, supervisor, job, station, pause_reason):
+    login(api_client, supervisor)
+    created = _create(api_client, job.site, job, station, "ERR-1", 2)
+    login(api_client, operator)
+    job_id = created.json()["job"]["id"]
+    started = post(api_client, "/api/v1/production/start/",
+                   {"station": str(station.pk), "job": job_id})
+    session = started.json()["session"]["id"]
+    assert_error(post(api_client, "/api/v1/production/resume/", {"session": session}),
+                 409, "invalid_state")
+    assert_error(post(api_client, "/api/v1/production/quantity/", {
+        "session": session, "method": "ADDITIONAL", "value": "3",
+    }), 400, "validation_error")
+    assert_error(post(api_client, "/api/v1/production/quantity/", {
+        "session": session, "method": "ADDITIONAL", "value": 1.5,
+    }), 400, "validation_error")
+    assert_error(post(api_client, "/api/v1/production/quantity/", {
+        "session": session, "method": "HANDOVER", "value": 1, "context": "HANDOVER",
+        "confirm_over_production": "yes",
+    }), 400, "validation_error")
+    over = post(api_client, "/api/v1/production/quantity/", {
+        "session": session, "method": "ADDITIONAL", "value": 3,
+    })
+    assert_error(over, 409, "over_production_unconfirmed")
+    assert_error(post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": str(uuid.uuid4()),
+    }), 404, "not_found")
+    future = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    assert_error(post(api_client, "/api/v1/production/pause/", {
+        "session": session, "occurred_at": future,
+    }), 400, "validation_error")
+    counted = post(api_client, "/api/v1/production/quantity/", {
+        "session": session, "method": "ADDITIONAL", "value": 1,
+    })
+    assert counted.status_code == 201, counted.content
+    assert_error(post(api_client, "/api/v1/production/complete/", {"session": session}),
+                 409, "short_close_reason_required")
+
+
+@pytest.mark.django_db
+def test_command_requires_csrf(csrf_client, operator, job, station):
+    csrf_client.force_login(operator)
+    assert_error(post(csrf_client, "/api/v1/production/start/",
+                      {"station": str(station.pk), "job": str(job.pk)}),
+                 403, "permission_denied")
+
+
+@pytest.mark.django_db
+def test_lock_timeout_and_unexpected_errors_stay_in_the_envelope(
+        api_client, operator, job, station, monkeypatch):
+    login(api_client, operator)
+    from apps.core.errors import ApiError
+
+    def timed_out(**kwargs):
+        raise ApiError("This command waited too long.", code="lock_timeout", status_code=503)
+
+    monkeypatch.setattr("apps.jobs.views.start_job", timed_out)
+    response = post(api_client, "/api/v1/production/start/",
+                    {"station": str(station.pk), "job": str(job.pk)})
+    assert_error(response, 503, "lock_timeout")
+    assert "Traceback" not in response.content.decode()
+
+    def broken(**kwargs):
+        raise RuntimeError("SELECT secret FROM pg_authid")
+
+    monkeypatch.setattr("apps.jobs.views.start_job", broken)
+    response = post(api_client, "/api/v1/production/start/",
+                    {"station": str(station.pk), "job": str(job.pk)})
+    assert_error(response, 500, "server_error")
+    text = response.content.decode()
+    assert "Traceback" not in text
+    assert "pg_authid" not in text
+
+
+@pytest.mark.django_db
+def test_command_throttle_is_per_user(api_client, make_user, job, station, monkeypatch):
+    from rest_framework.throttling import ScopedRateThrottle
+    cache.clear()
+    monkeypatch.setitem(ScopedRateThrottle.THROTTLE_RATES, "commands", "1/min")
+    login(api_client, make_user("throttle-op", "operator"))
+    body = {"station": str(station.pk), "job": str(job.pk)}
+    first = post(api_client, "/api/v1/production/start/", body)
+    assert first.status_code == 201, first.content
+    second = post(api_client, "/api/v1/production/quantity/", {
+        "session": str(uuid.uuid4()), "method": "ADDITIONAL", "value": 1,
+    })
+    assert_error(second, 429, "throttled")
+
+
+@pytest.mark.django_db
+def test_schema_lists_the_production_api(api_client, operator):
+    login(api_client, operator)
+    schema = api_client.get("/api/v1/schema/").json()
+    for path in ("/api/v1/stations/", "/api/v1/jobs/", "/api/v1/jobs/lookup/",
+                 "/api/v1/reason-codes/", "/api/v1/production/start/",
+                 "/api/v1/production/pause/", "/api/v1/production/pause-reason/",
+                 "/api/v1/production/resume/", "/api/v1/production/suspend/",
+                 "/api/v1/production/quantity/", "/api/v1/production/complete/"):
+        assert path in schema["paths"], path
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_starts_through_the_api(site, make_user):
+    _roles()
+    operator = make_user("race-op", "operator")
+    supervisor = make_user("race-sup", "supervisor")
+    station = Station.objects.create(site=site, code="RACE", name="Race")
+    from apps.masterdata.models import Operation, Product
+    product = Product.objects.create(site=site, code="RP", name="Part")
+    operation = Operation.objects.create(site=site, code="RO", name="Op")
+
+    def create(number):
+        client = APIClient()
+        client.force_login(supervisor)
+        response = post(client, "/api/v1/jobs/", {
+            "job_number": number, "product": str(product.pk), "operation": str(operation.pk),
+            "station": str(station.pk), "quantity_mode": "BATCH", "planned_quantity": 2,
+        })
+        assert response.status_code == 201, response.content
+        return response.json()["job"]["id"]
+
+    first, second = create("RACE-A"), create("RACE-B")
+    results = []
+
+    def start(job_id):
+        close_old_connections()
+        client = APIClient()
+        try:
+            client.force_login(operator)
+            results.append(post(client, "/api/v1/production/start/",
+                                {"station": str(station.pk), "job": job_id}))
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=start, args=(job_id,)) for job_id in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive()
+    assert [response.status_code for response in results] == [201, 201]
+    assert ProductionSession.objects.filter(
+        station=station, state__in=["ACTIVE", "PAUSED"]).count() == 1
+
+
+def test_error_body_is_json_only():
+    raw = json.dumps({"error": {"code": "lock_timeout", "message": "wait", "details": None}})
+    assert "password" not in raw

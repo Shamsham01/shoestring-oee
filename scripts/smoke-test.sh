@@ -15,7 +15,9 @@ BASE="${SMOKE_BASE_URL:-http://127.0.0.1:${port:-8080}}"
 curl() { command curl ${SMOKE_CA:+--cacert "$SMOKE_CA"} "$@"; }
 LOG="$(mktemp)"
 JAR="$(mktemp)"
-trap 'rm -f "$JAR" "$LOG"' EXIT
+HDR="$(mktemp)"
+OUT="$(mktemp)"
+trap 'rm -f "$JAR" "$LOG" "$HDR" "$OUT"' EXIT
 compose() { # run docker compose quietly, showing its output only on failure
     if ! docker compose "$@" >"$LOG" 2>&1; then
         cat "$LOG" >&2
@@ -47,6 +49,9 @@ run_checks() {
     esac
     check "nginx health" 200 "$(status "$BASE/healthz")"
     check "anonymous /me is 401" 401 "$(status "$BASE/api/v1/auth/me/")"
+    check "anonymous job list is 401" 401 "$(status "$BASE/api/v1/jobs/")"
+    check "anonymous start is 401" 401 "$(status -X POST -H 'Content-Type: application/json' \
+        -d '{}' "$BASE/api/v1/production/start/")"
     case "$(body "$BASE/api/v1/auth/me/")" in
         *'"error":{"code":"not_authenticated"'*) pass "401 uses the error envelope" ;;
         *) fail "401 uses the error envelope" ;;
@@ -95,12 +100,109 @@ run_checks() {
         fi
         ;;
     esac
+    production_flow
     check "logout without CSRF token is rejected" 403 "$(status -b "$JAR" -X POST "$BASE/api/v1/auth/logout/")"
     check "logout" 204 "$(status -b "$JAR" -c "$JAR" -X POST -H "X-CSRFToken: $(csrf_token)" "$BASE/api/v1/auth/logout/")"
     check "session ended after logout" 401 "$(status -b "$JAR" "$BASE/api/v1/auth/me/")"
 }
 
 manage() { docker compose exec -T -e SMOKE_PASSWORD backend python manage.py "$@"; }
+
+# One JSON field, dotted, with a numeric segment for a list index. Empty if missing.
+json_get() {
+    python3 -c '
+import json, sys
+try:
+    cur = json.load(open(sys.argv[1]))
+    for part in sys.argv[2].split("."):
+        cur = cur[int(part)] if part.isdigit() else cur[part]
+except Exception:
+    cur = None
+print("" if cur is None else cur)
+' "$1" "$2"
+}
+
+# post_command <description> <idempotency key> <path under /api/v1/> <json body>
+post_command() {
+    code="$(curl -s -D "$HDR" -o "$OUT" -w '%{http_code}' -H "Origin: $BASE" \
+        -b "$JAR" -c "$JAR" -H 'Content-Type: application/json' \
+        -H "X-CSRFToken: $(csrf_token)" -H "Idempotency-Key: $2" \
+        -d "$4" "$BASE/api/v1/$3")"
+    case "$code" in
+        201)
+            if grep -qi '^idempotent-replayed:' "$HDR"; then
+                fail "$1 (a first success carried a replay header)"
+            else
+                pass "$1"
+            fi
+            ;;
+        200)
+            if grep -qi '^idempotent-replayed: true' "$HDR"; then
+                pass "$1 (replay)"
+            else
+                fail "$1 (200 without Idempotent-Replayed)"
+            fi
+            ;;
+        *) fail "$1 (expected 201 or 200, got $code)" ;;
+    esac
+}
+
+# Full job flow through nginx. Uses new job numbers so the persistence marker
+# on JOB-0001 is left alone. Stable keys make the second run a replay.
+production_flow() {
+    ids="$(manage shell -c "
+import json
+from apps.masterdata.models import Operation, Product, ReasonCode, Station
+print(json.dumps({
+    'station': str(Station.objects.get(code='ST-01').pk),
+    'product': str(Product.objects.get(code='WIDGET-A100').pk),
+    'operation': str(Operation.objects.get(code='OP20').pk),
+    'reason': str(ReasonCode.objects.get(kind='PAUSE', code='P-MAT').pk),
+}))
+" | tail -1)"
+    station="$(printf '%s' "$ids" | python3 -c 'import json,sys; print(json.load(sys.stdin)["station"])')"
+    product="$(printf '%s' "$ids" | python3 -c 'import json,sys; print(json.load(sys.stdin)["product"])')"
+    operation="$(printf '%s' "$ids" | python3 -c 'import json,sys; print(json.load(sys.stdin)["operation"])')"
+    reason="$(printf '%s' "$ids" | python3 -c 'import json,sys; print(json.load(sys.stdin)["reason"])')"
+    create_body() {
+        python3 -c 'import json,sys; print(json.dumps({
+            "job_number": sys.argv[1], "product": sys.argv[2], "operation": sys.argv[3],
+            "station": sys.argv[4], "quantity_mode": "BATCH", "planned_quantity": 4}))' "$@"
+    }
+    post_command "create smoke job A" smoke-create-a jobs/ \
+        "$(create_body JOB-SMOKE-A "$product" "$operation" "$station")"
+    job_a="$(json_get "$OUT" job.id)"
+    post_command "create smoke job B" smoke-create-b jobs/ \
+        "$(create_body JOB-SMOKE-B "$product" "$operation" "$station")"
+    job_b="$(json_get "$OUT" job.id)"
+    post_command "start smoke job A" smoke-start-a production/start/ \
+        "$(python3 -c 'import json,sys; print(json.dumps({"station":sys.argv[1],"job":sys.argv[2]}))' \
+            "$station" "$job_a")"
+    session="$(json_get "$OUT" session.id)"
+    post_command "pause smoke job A" smoke-pause-a production/pause/ \
+        "$(python3 -c 'import json,sys; print(json.dumps({"session":sys.argv[1]}))' "$session")"
+    pause_event="$(json_get "$OUT" events.0.id)"
+    post_command "set smoke pause reason" smoke-reason-a production/pause-reason/ \
+        "$(python3 -c 'import json,sys; print(json.dumps({"session":sys.argv[1],"pause_event":sys.argv[2],"reason":sys.argv[3]}))' \
+            "$session" "$pause_event" "$reason")"
+    post_command "resume smoke job A" smoke-resume-a production/resume/ \
+        "$(python3 -c 'import json,sys; print(json.dumps({"session":sys.argv[1]}))' "$session")"
+    post_command "record smoke quantity" smoke-qty-a production/quantity/ \
+        "$(python3 -c 'import json,sys; print(json.dumps({"session":sys.argv[1],"method":"ADDITIONAL","value":2}))' \
+            "$session")"
+    post_command "switch to smoke job B" smoke-start-b production/start/ \
+        "$(python3 -c 'import json,sys; print(json.dumps({"station":sys.argv[1],"job":sys.argv[2]}))' \
+            "$station" "$job_b")"
+    session_b="$(json_get "$OUT" session.id)"
+    post_command "complete smoke job B" smoke-complete-b production/complete/ \
+        "$(python3 -c 'import json,sys; print(json.dumps({"session":sys.argv[1],"final_quantity":{"method":"ADDITIONAL","value":4}}))' \
+            "$session_b")"
+    check "smoke job history is readable" 200 "$(status -b "$JAR" "$BASE/api/v1/jobs/$job_a/events/")"
+    check "smoke workstation state is readable" 200 "$(status -b "$JAR" "$BASE/api/v1/stations/$station/")"
+    check "smoke start is stored once" 1 "$(manage shell -c \
+        "from apps.events.models import ProductionEvent as E; print(E.objects.filter(idempotency_key='smoke-start-a').count())" \
+        | tail -1)"
+}
 
 event_count() {
     manage shell -c "from apps.events.models import ProductionEvent as E; print(E.objects.filter(idempotency_key='smoke-persistence').count())" | tail -1
@@ -146,6 +248,9 @@ print('select', attempt(f'SELECT count(*) FROM {t}'))
 
 echo "== Preparing smoke-test user"
 manage create_user "$SMOKE_USER" --role administrator --password-env SMOKE_PASSWORD >/dev/null
+
+echo "== Example site"
+manage load_example_site >/dev/null
 
 echo "== API, auth and SPA checks"
 run_checks

@@ -1,0 +1,159 @@
+"""Request and response shapes for the production API.
+
+The command services decide what is allowed. These serializers only check that
+the JSON has the right types, and they reject fields the client must not set.
+"""
+
+from rest_framework import serializers
+
+
+def _whole_number(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise serializers.ValidationError("Must be a whole number.")
+    return value
+
+
+def _json_bool(value):
+    if not isinstance(value, bool):
+        raise serializers.ValidationError("Must be a JSON boolean.")
+    return value
+
+
+class QuantitySerializer(serializers.Serializer):
+    method = serializers.ChoiceField(choices=["ADDITIONAL", "CUMULATIVE"])
+    value = serializers.IntegerField(validators=[_whole_number])
+
+
+class CreateJobSerializer(serializers.Serializer):
+    job_number = serializers.CharField(max_length=64)
+    product = serializers.UUIDField()
+    operation = serializers.UUIDField()
+    station = serializers.UUIDField()
+    cell = serializers.UUIDField(required=False, allow_null=True)
+    quantity_mode = serializers.ChoiceField(choices=["SINGLE_UNIT", "BATCH"])
+    planned_quantity = serializers.IntegerField(
+        required=False, allow_null=True, validators=[_whole_number])
+    external_reference = serializers.CharField(required=False, allow_blank=True, max_length=120)
+
+
+class StartSerializer(serializers.Serializer):
+    station = serializers.UUIDField()
+    job = serializers.UUIDField()
+    trigger = serializers.ChoiceField(choices=["MANUAL", "SCAN"], default="MANUAL")
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class SessionSerializer(serializers.Serializer):
+    session = serializers.UUIDField()
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class PauseReasonSerializer(serializers.Serializer):
+    session = serializers.UUIDField()
+    pause_event = serializers.UUIDField()
+    reason = serializers.UUIDField()
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class QuantityCommandSerializer(serializers.Serializer):
+    session = serializers.UUIDField()
+    method = serializers.ChoiceField(choices=["ADDITIONAL", "CUMULATIVE"])
+    value = serializers.IntegerField(validators=[_whole_number])
+    context = serializers.ChoiceField(
+        choices=["DURING_JOB", "HANDOVER"], required=False, default="DURING_JOB")
+    confirm_over_production = serializers.BooleanField(
+        required=False, default=False, validators=[_json_bool])
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class CompleteSerializer(serializers.Serializer):
+    session = serializers.UUIDField()
+    final_quantity = QuantitySerializer(required=False, allow_null=True)
+    short_close_reason = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    confirm_over_production = serializers.BooleanField(
+        required=False, default=False, validators=[_json_bool])
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class EventSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    event_type = serializers.CharField()
+    occurred_at = serializers.DateTimeField()
+    received_at = serializers.DateTimeField()
+    sequence = serializers.IntegerField()
+    command_id = serializers.UUIDField(allow_null=True)
+    command_index = serializers.IntegerField(allow_null=True)
+    job_sequence = serializers.IntegerField(allow_null=True)
+    station_sequence = serializers.IntegerField(allow_null=True)
+    session_id = serializers.UUIDField(allow_null=True)
+    quantity = serializers.IntegerField(allow_null=True)
+    quantity_category = serializers.CharField(allow_null=True)
+    supersedes = serializers.UUIDField(allow_null=True)
+    client_occurred_at = serializers.CharField(allow_null=True)
+
+
+class SessionStateSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    job = serializers.UUIDField()
+    station = serializers.UUIDField()
+    state = serializers.CharField()
+    started_at = serializers.DateTimeField()
+    ended_at = serializers.DateTimeField(allow_null=True)
+    end_reason = serializers.CharField()
+
+
+class OpenPauseSerializer(serializers.Serializer):
+    pause_event = serializers.UUIDField()
+    started_at = serializers.DateTimeField()
+    classification = serializers.CharField()
+    classification_status = serializers.CharField()
+    reason = serializers.UUIDField(allow_null=True)
+
+
+class JobSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    job_number = serializers.CharField()
+    site = serializers.UUIDField()
+    product = serializers.UUIDField()
+    operation = serializers.UUIDField()
+    cell = serializers.UUIDField(allow_null=True)
+    station = serializers.UUIDField(allow_null=True)
+    quantity_mode = serializers.CharField()
+    planned_quantity = serializers.IntegerField()
+    external_reference = serializers.CharField()
+    status = serializers.CharField()
+    processed_total = serializers.IntegerField()
+    current_planned_quantity = serializers.IntegerField()
+    current_session = serializers.UUIDField(allow_null=True)
+    open_pause = OpenPauseSerializer(allow_null=True)
+    short_closed = serializers.BooleanField()
+    over_produced = serializers.BooleanField()
+
+
+class CommandResponseSerializer(serializers.Serializer):
+    events = EventSerializer(many=True)
+    session = SessionStateSerializer(allow_null=True)
+    job = JobSerializer()
+
+
+class StationSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    code = serializers.CharField()
+    name = serializers.CharField()
+    site = serializers.UUIDField()
+    cell = serializers.UUIDField(allow_null=True)
+    current_session = SessionStateSerializer(allow_null=True)
+
+
+class StationDetailSerializer(StationSerializer):
+    unfinished_jobs = JobSerializer(many=True)
+
+
+class ReasonCodeSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    code = serializers.CharField()
+    name = serializers.CharField()
+    kind = serializers.CharField()
+    classification = serializers.CharField()
+    operator_selectable = serializers.BooleanField()
+    site = serializers.UUIDField()

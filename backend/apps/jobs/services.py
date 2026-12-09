@@ -181,7 +181,8 @@ def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
         events = engine.decide(state, engine.Start(
             str(job_id), str(station_id), str(session_id), at, trigger), production_limits())
         stored = _persist(events, key=key, fingerprint=fingerprint, late=late, actor=actor,
-                          source=source, job_rows=job_rows, station_rows=station_rows)
+                          source=source, job_rows=job_rows, station_rows=station_rows,
+                          client_occurred_at=_client_time(occurred_at))
         return _result(stored, created=True)
 
     return _run(body, {station_id}, {job_id})
@@ -245,7 +246,8 @@ def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_ev
         return engine.SetPauseReason(str(session.pk), str(pause_event_id), str(reason.pk),
                                      classification, moment)
 
-    return _run_session(key, fingerprint, session_id, at, late, actor, build)
+    return _run_session(key, fingerprint, session_id, at, late, actor, build,
+                        client_occurred_at=_client_time(occurred_at))
 
 
 def record_quantity(*, actor: Actor, idempotency_key: str, session_id, method, value,
@@ -270,7 +272,8 @@ def record_quantity(*, actor: Actor, idempotency_key: str, session_id, method, v
             str(session.pk), engine.QuantityEntry(method, value), moment,
             context=context, confirm_over_production=confirm_over_production)
 
-    return _run_session(key, fingerprint, session_id, at, late, actor, build)
+    return _run_session(key, fingerprint, session_id, at, late, actor, build,
+                        client_occurred_at=_client_time(occurred_at))
 
 
 def complete_job(*, actor: Actor, idempotency_key: str, session_id, final_quantity=None,
@@ -307,7 +310,8 @@ def complete_job(*, actor: Actor, idempotency_key: str, session_id, final_quanti
                                confirm_over_production=confirm_over_production,
                                short_close_reason=short_close_reason)
 
-    return _run_session(key, fingerprint, session_id, at, late, actor, build)
+    return _run_session(key, fingerprint, session_id, at, late, actor, build,
+                        client_occurred_at=_client_time(occurred_at))
 
 
 # --- transaction -------------------------------------------------------------
@@ -325,10 +329,11 @@ def _session_command(name, actor, idempotency_key, session_id, occurred_at, now,
     if replay is not None:
         return replay
     at, late = _resolve_time(occurred_at, now)
-    return _run_session(key, fingerprint, session_id, at, late, actor, build)
+    return _run_session(key, fingerprint, session_id, at, late, actor, build,
+                        client_occurred_at=_client_time(occurred_at))
 
 
-def _run_session(key, fingerprint, session_id, at, late, actor, build):
+def _run_session(key, fingerprint, session_id, at, late, actor, build, *, client_occurred_at):
     # The session row is a projection. An upgraded database can have the events and
     # not the row; the rebuild inside the transaction creates it. The lock targets
     # come from the row when it exists, and from the events when it does not.
@@ -350,7 +355,8 @@ def _run_session(key, fingerprint, session_id, at, late, actor, build):
         state = engine_state(job_rows, station_rows, extra_session_id=current.pk)
         events = engine.decide(state, build(current, at), production_limits())
         stored = _persist(events, key=key, fingerprint=fingerprint, late=late, actor=actor,
-                          source="OPERATOR_UI", job_rows=job_rows, station_rows=station_rows)
+                          source="OPERATOR_UI", job_rows=job_rows, station_rows=station_rows,
+                          client_occurred_at=client_occurred_at)
         return _result(stored, created=True)
 
     return _run(body, {station_id}, {job_id})
@@ -506,7 +512,8 @@ def _lock_jobs(job_ids):
     return rows
 
 
-def _persist(events, *, key, fingerprint, late, actor, source, job_rows, station_rows):
+def _persist(events, *, key, fingerprint, late, actor, source, job_rows, station_rows,
+             client_occurred_at):
     command_id = uuid.uuid4()
     by_job = {row.job_id: row for row in job_rows}
     by_station = {row.station_id: row for row in station_rows}
@@ -524,6 +531,10 @@ def _persist(events, *, key, fingerprint, late, actor, source, job_rows, station
         payload = dict(event.payload)
         payload["actor_method"] = SESSION_LOGIN
         payload["command_fingerprint"] = fingerprint
+        # The client time that went into the fingerprint, or null when the server
+        # assigned the clock. Stored with the idempotency key so a retry returns
+        # this time and does not stamp a new one. The fingerprint itself is unchanged.
+        payload["client_occurred_at"] = client_occurred_at
         if late:
             payload["late_submission"] = True
         fields = {

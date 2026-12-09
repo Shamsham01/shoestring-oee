@@ -2,7 +2,7 @@
 
 For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
 
-> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. The system can record a start, pause, quantity, switch and completion as events, and rebuild the current state from those events. **There is no operator screen and no web address for those actions yet**, so operators still cannot start, pause or complete a job from the system. Production tracking screens, downtime recording, quality recording, shift calendars, Target Learning and OEE are not available yet. Those items are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
+> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in supervisor or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is still a placeholder**, so there is no shop-floor page for those actions yet. Production tracking screens, downtime recording, quality recording, shift calendars, Target Learning and OEE are not available yet. Those items are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
 
 Status labels used throughout:
 
@@ -46,9 +46,9 @@ Shoestring OEE records what happens on assembly cells (jobs started, paused, qua
 
 | Role | Intended for | Can (today) |
 |---|---|---|
-| Operator | People on the shop floor | Sign in; the operator screen is a placeholder until Phase 3 |
-| Supervisor | Team leaders | Sign in; supervisor tools arrive with Phase 3 onwards |
-| Administrator | Whoever configures the system | Sign in; see system status (database, version) |
+| Operator | People on the shop floor | Sign in and run production commands through the API. The operator screen is still a placeholder |
+| Supervisor | Team leaders | Sign in, create jobs and run production commands through the API. Supervisor screens are still planned |
+| Administrator | Whoever configures the system | Sign in; see system status (database, version); create jobs and run production commands through the API; configure master data in the Django admin |
 | Reporting | People who only read reports | Sign in; dashboards arrive in Phase 9 |
 
 Master data (cells, products and so on) is entered in the **Django admin** screens at `/django-admin/`, which need a separate admin account (§3.2).
@@ -275,9 +275,9 @@ In the Django admin: **Product families** (groups of similar products), **Produc
 
 ## 6. Production Job Configuration
 
-### 6.1 Jobs — Implemented (records only)
+### 6.1 Jobs — Implemented
 
-In the Django admin: **Production jobs → Add**. Recording work against jobs arrives in Phase 3.
+In the Django admin: **Production jobs → Add**. A supervisor or administrator can also create a job through `/api/v1/jobs/`, which requires an assigned workstation. Recording work against a job (start, pause, quantity, switch, complete) is available through `/api/v1/production/` to a signed-in operator, supervisor or administrator. The operator screen for those actions is still a placeholder.
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
@@ -325,12 +325,12 @@ In the Django admin: **Reason codes**, kind "Downtime". Recording downtime arriv
 
 ### 8.2 Pause reason codes — Implemented (records only)
 
-In the Django admin: **Reason codes**, kind "Pause". You can store the reasons now. Operators cannot pause a job yet; that screen is **Planned** (Phase 3). When it arrives they will press **Pause**, choose a reason, then **Resume** (rule R12). Each reason belongs to one of four fixed classifications; the system, not the operator, decides how each affects OEE.
+In the Django admin: **Reason codes**, kind "Pause". You can store the reasons now. A signed-in operator can pause a job through the API, choose an operator-selectable reason, then resume (rule R12). The pause screen is still a placeholder. Each reason belongs to one of four fixed classifications; the system, not the operator, decides how each affects OEE.
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
 | Classification | Which of the four classes this pause belongs to. Required for a pause reason, and not available for other kinds | – | When the reason is created | Decides, later, whether the time reduces Availability | A breakdown classified as planned non-production hides a loss | `UNPLANNED_DOWNTIME` |
-| Operator-selectable | Whether operators will be offered this reason | **Off** | When you have checked the reason and want operators to use it ([07 Decision 3](07-manufacturing-requirements.md#decision-3--operator-pause-reasons-was-c3-r12-r5)) | None until pause recording exists | Leaving it off means operators cannot pick it. Turning it on for a planned reason lets an operator record planned time that nobody has confirmed | On for "Waiting for material"; off for "Planned team briefing" |
+| Operator-selectable | Whether operators will be offered this reason | **Off** | When you have checked the reason and want operators to use it ([07 Decision 3](07-manufacturing-requirements.md#decision-3--operator-pause-reasons-was-c3-r12-r5)) | The chosen reason is stored on the pause. OEE is not calculated in this release | Leaving it off means operators cannot pick it. Turning it on for a planned reason lets an operator record planned time that nobody has confirmed | On for "Waiting for material"; off for "Planned team briefing" |
 
 The four classifications, and how they are intended to affect OEE once that is built. Nothing here changes a metric in this release. Recommend approving unplanned-downtime and temporary-pause reasons for operators, and leaving planned non-production for supervisors: an operator choosing "planned" could hide a bad shift, and even then a planned pause is only confirmed once a calendar exists.
 

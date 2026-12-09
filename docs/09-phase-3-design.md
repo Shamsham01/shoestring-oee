@@ -280,7 +280,7 @@ All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error 
 
 | Method and path | Purpose |
 |---|---|
-| `GET /stations/` | Workstations at the user's site(s) |
+| `GET /stations/` | Active workstations. Phase 3a does not assign users to sites, so a production role can read every site. A command still rejects a job and a workstation that are not at the same site |
 | `GET /stations/{id}/` | Workstation with its settings and current sessions |
 | `GET /jobs/?status=open&cell=&search=` | Open (not completed) jobs, filterable |
 | `GET /jobs/lookup/?code=` | Resolve a scanned or typed job number to one job (barcode input) |
@@ -300,7 +300,7 @@ All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error 
 | `POST /production/quantity/` | `{session, method, value, context?, confirm_over_production?: bool}` | Updated totals |
 | `POST /production/complete/` | `{session, final_quantity?: {method, value}, short_close_reason?: str, confirm_over_production?: bool}` | Job (COMPLETED) |
 
-Responses: `201` with `{events: [...ids], session, job}` on first execution; `200` with the identical body and `Idempotent-Replayed: true` on replay.
+Responses: `201` with `{events, session, job}` on first execution; `200` with the identical body and `Idempotent-Replayed: true` on replay. Each event includes its id, type, server timestamps, ordering, quantity and `client_occurred_at`. Command `POST`s are throttled per user (default 120/min). The views in `apps/jobs/views.py` call the command services and do not apply their own transition rules. The operator screen is still a placeholder.
 
 ### 7.3 Supervisor and administrator
 
@@ -346,7 +346,7 @@ Over-production is allowed after explicit confirmation and flagged (`over_plan` 
 
 ## 9. Transaction boundaries and concurrency
 
-Each command runs in one `transaction.atomic()` block. There is no HTTP layer in this slice; the functions in `apps/jobs/services.py` are what a later API will call. `SET LOCAL lock_timeout = '10s'`.
+Each command runs in one `transaction.atomic()` block. The HTTP API calls the functions in `apps/jobs/services.py` and does not decide state transitions itself. `SET LOCAL lock_timeout = '10s'`.
 
 1. **Locks**, always in this order, each set sorted by id, and held until commit: `WorkstationState`, then the `ProductionJob` row, then `JobState`. The plan-lock trigger holds the job row and then updates `JobState`, so the command takes the job row before the state row. Workstations stay first; the trigger does not lock them. The job-row lock is held so the plan-lock trigger's check for an existing event cannot miss an insert in another transaction. Session commands lock that session's workstation and job. `SELECT … FOR UPDATE`. `lock_timeout` is 10 seconds.
 2. If the workstation's current session, the job's current session, or an event of either belongs to a workstation or job that is not locked yet, roll back (which releases the locks) and retry with the union. Workstations are still locked before jobs, and each job row is still locked before its state row. This is how a switch locks the job it is about to suspend without ever locking a job and then a workstation.
@@ -361,13 +361,13 @@ The partial unique indexes (§3.2) are a backstop only. They reject a second cur
 
 ## 10. Idempotency behaviour
 
-- The client generates a key per **user action** (one tap), stores it with the queued command before sending, and reuses it for every retry of that action. Keys are 8–120 characters so `{key}:2` fits the 128-character event column. A retry must send the original `occurred_at` as well as the original key. A new client time is a different command and is rejected with `idempotency_conflict` (409); it does not replay. When the client omits `occurred_at`, the server clock is not part of the fingerprint, so a later retry of that same action still matches. Slice 4 persists the original `occurred_at` with the key. The hash is unchanged.
+- The client generates a key per **user action** (one tap), stores it with the queued command before sending, and reuses it for every retry of that action. Keys are 8–120 characters so `{key}:2` fits the 128-character event column. A retry must send the original `occurred_at` as well as the original key. A new client time is a different command and is rejected with `idempotency_conflict` (409); it does not replay. When the client omits `occurred_at`, the server clock is not part of the fingerprint, so a later retry of that same action still matches. The API stores that client time on the event payload as `client_occurred_at` (null when the server assigned the clock) and returns the stored `occurred_at` on replay. The hash is unchanged.
 - The server stores that key on the first event. Further events of the same command use `{key}:2`, `{key}:3`. A replay is detected on the parent key and returns the original events. It does not append again.
 - The command fingerprint is the SHA-256 of a canonical JSON object: command name, user id, and the request fields. A client-supplied `occurred_at` is included. When the server assigns the time, the clock is not part of the fingerprint, so a retry of the same action matches. The fingerprint is stored in the event payload as `command_fingerprint`. It is separate from the event row's `request_fingerprint`, which includes the stored clock and payload and would reject a retry that did not send a time.
 - The same key with a different body, or from a different user, is `idempotency_conflict` (409).
 - Job creation stores the key on `ProductionJob.creation_key` and the fingerprint on `creation_fingerprint`. The same key and fingerprint return the existing job. A different fingerprint is 409. A different key with the same job number is `job_number_exists`.
 - Keys never expire in Phase 3 (the event table is the store).
-- Read endpoints ignore the header. There is no HTTP API in this slice; the service applies the same rules.
+- Read endpoints ignore the header. The production API applies the same rules by calling the command services.
 
 ## 11. Quantity handling
 
@@ -433,7 +433,7 @@ Every button disables while its command is in flight, and the result comes from 
 4. `recorded_by` is always the authenticated user, never taken from the request body. `source` is set by the server from the endpoint and trigger. Commands receive an actor (user and identification method) built by the API layer, so badge or PIN identification can be added later without changing them (Decision 5).
 5. The runtime database role can only INSERT events (Phase 2.1); projections are ordinary tables. No endpoint updates or deletes events; corrections are new events.
 6. Input limits: string lengths, integer ranges (quantities ≤ 1,000,000 per entry), page sizes, and the request body limit (nginx 2 MB).
-7. The login throttle remains; command endpoints get a per-user rate limit (proposed 120/min) to contain runaway clients.
+7. The login throttle remains. Command `POST`s have a per-user rate limit (`DJANGO_COMMAND_THROTTLE`, default 120/min) to contain runaway clients. Reads are not throttled.
 8. Station selection in the browser is a convenience, not an authorisation: the server validates the station on every command.
 9. No secrets or personal data in events beyond user ids; event payloads are validated against schemas, never stored as free-form client JSON.
 
