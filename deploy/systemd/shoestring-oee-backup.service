@@ -1,0 +1,19 @@
+# Optional: nightly database backup for Shoestring OEE.
+# Install (adjust the paths and the user first):
+#   sudo cp deploy/systemd/shoestring-oee-backup.* /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now shoestring-oee-backup.timer
+# See docs/10-phase-2-1-security.md, "Database backups".
+[Unit]
+Description=Shoestring OEE database backup
+Wants=docker.service
+After=docker.service
+# Do not write backups to the SD card if the backup drive is not mounted.
+RequiresMountsFor=/mnt/oee-backups
+
+[Service]
+Type=oneshot
+# A user in the docker group that owns the installation directory.
+User=pi
+WorkingDirectory=/opt/shoestring-oee
+ExecStart=/opt/shoestring-oee/scripts/backup.sh /mnt/oee-backups --keep 14
+ExecStartPost=/bin/sh -c 'f=$(ls -1 /mnt/oee-backups/shoestring-oee-*.dump | sort | tail -1) && /opt/shoestring-oee/scripts/verify-backup.sh "$f"'

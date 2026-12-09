@@ -91,11 +91,52 @@ event_count() {
     manage shell -c "from apps.events.models import ProductionEvent as E; print(E.objects.filter(idempotency_key='smoke-persistence').count())" | tail -1
 }
 
+db_role_checks() {
+    # Runs inside the backend container on its own (runtime) database connection.
+    out="$(manage shell -c "
+from django.db import connection, transaction
+def attempt(sql, setup=None):
+    try:
+        with transaction.atomic(), connection.cursor() as c:
+            if setup:
+                c.execute(setup)
+            c.execute(sql)
+        return 'allowed'
+    except Exception as exc:
+        return getattr(getattr(exc, '__cause__', None), 'sqlstate', None) or type(exc).__name__
+with connection.cursor() as c:
+    c.execute('SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user')
+    print('role', *c.fetchone())
+t = 'events_productionevent'
+flag = \"SELECT set_config('shoestring_oee.allow_event_maintenance', 'on', true)\"
+print('update', attempt(f'UPDATE {t} SET quantity = quantity'))
+print('delete', attempt(f'DELETE FROM {t}'))
+print('truncate', attempt(f'TRUNCATE {t}'))
+print('flag-update', attempt(f'UPDATE {t} SET quantity = quantity', flag))
+print('disable-trigger', attempt(f'ALTER TABLE {t} DISABLE TRIGGER ALL'))
+print('replication-role', attempt('SET session_replication_role = replica'))
+print('create-table', attempt('CREATE TABLE smoke_sneaky (id int)'))
+print('select', attempt(f'SELECT count(*) FROM {t}'))
+" 2>&1)"
+    role_line="$(echo "$out" | grep '^role ')"
+    case "$role_line" in
+        "role "*" False") pass "backend connects as unprivileged role (${role_line#role })" ;;
+        *) fail "backend connects as unprivileged role (got: $role_line)" ;;
+    esac
+    for op in update delete truncate flag-update disable-trigger replication-role create-table; do
+        check "runtime role cannot $op events" "$op 42501" "$(echo "$out" | grep "^$op ")"
+    done
+    check "runtime role can read events" "select allowed" "$(echo "$out" | grep '^select ')"
+}
+
 echo "== Preparing smoke-test user"
 manage create_user "$SMOKE_USER" --role administrator --password-env SMOKE_PASSWORD >/dev/null
 
 echo "== API, auth and SPA checks"
 run_checks
+
+echo "== Database role checks"
+db_role_checks
 
 if [ "${1:-}" = "--persistence" ]; then
     echo "== Persistence checks"

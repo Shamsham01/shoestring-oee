@@ -19,7 +19,8 @@ case "${1:-}" in
             --worker-class gthread \
             --timeout "${GUNICORN_TIMEOUT:-30}" \
             --access-logfile - \
-            --forwarded-allow-ips "*"
+            --forwarded-allow-ips "*" \
+            --no-control-socket
         ;;
 esac
 

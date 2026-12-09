@@ -97,7 +97,7 @@ SELECT format('GRANT CONNECT ON DATABASE %I TO %I, %I', :'db', :'app', :'reporti
 SQL
 
 psql -d "$POSTGRES_DB" <<'SQL'
-SELECT set_config('shoestring.migrator', :'migrator', false);
+SELECT set_config('shoestring.migrator', :'migrator', false) AS migrator_setting \gset
 
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 SELECT format('REVOKE ALL ON SCHEMA public FROM %I, %I', :'app', :'reporting')
