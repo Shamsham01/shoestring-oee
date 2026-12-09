@@ -2,7 +2,7 @@
 
 For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
 
-> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in supervisor or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is still a placeholder**, so there is no shop-floor page for those actions yet. Production tracking screens, downtime recording, quality recording, shift calendars, Target Learning and OEE are not available yet. Those items are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
+> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in supervisor or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is at `/operator`.** A supervisor or administrator chooses the workstation for that device. An operator then selects a job, from the list, by search or by scanning its number, and presses Start. The screen does not start a job from a scan alone. Downtime recording from sensors, quality recording, shift calendars, Target Learning and OEE are not available yet. Those items are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
 
 Status labels used throughout:
 
@@ -46,7 +46,7 @@ Shoestring OEE records what happens on assembly cells (jobs started, paused, qua
 
 | Role | Intended for | Can (today) |
 |---|---|---|
-| Operator | People on the shop floor | Sign in and run production commands through the API. The operator screen is still a placeholder |
+| Operator | People on the shop floor | Sign in at `/operator`, select a job and record start, pause, quantity and completion |
 | Supervisor | Team leaders | Sign in, create jobs and run production commands through the API. Supervisor screens are still planned |
 | Administrator | Whoever configures the system | Sign in; see system status (database, version); create jobs and run production commands through the API; configure master data in the Django admin |
 | Reporting | People who only read reports | Sign in; dashboards arrive in Phase 9 |
@@ -277,7 +277,7 @@ In the Django admin: **Product families** (groups of similar products), **Produc
 
 ### 6.1 Jobs — Implemented
 
-In the Django admin: **Production jobs → Add**. A supervisor or administrator can also create a job through `/api/v1/jobs/`, which requires an assigned workstation. Recording work against a job (start, pause, quantity, switch, complete) is available through `/api/v1/production/` to a signed-in operator, supervisor or administrator. The operator screen for those actions is still a placeholder.
+In the Django admin: **Production jobs → Add**. A supervisor or administrator can also create a job through `/api/v1/jobs/`, which requires an assigned workstation. Operators do not see a create-job control. Recording work against a job is on the operator screen (`/operator`) and through `/api/v1/production/`.
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
@@ -295,7 +295,26 @@ In the Django admin: **Production jobs → Add**. A supervisor or administrator 
 |---|---|---|---|---|---|---|
 | Quantity entry method | Whether operators enter "units added" or "total so far" | Both allowed; "units added" shown first | Sites that count from a display totaliser prefer "total so far" | None; both produce the same totals | None (the system converts between them) | Show "total so far" first at a cell with a counter |
 | Planned quantity revisions | Supervisors can change the planned quantity during production, with a reason; the original is kept (rule R16) | Supervisors and administrators | – | Progress uses the new target | Allowing operators would let targets be changed without oversight (not offered) | Order increased from 40 to 48 |
-| Completing below plan | Operators can complete a job short, after a confirmation | Allowed with confirmation, flagged | – | Flagged jobs are visible in reports | – | Material shortage: 38 of 40 |
+| Completing below plan | The operator screen asks for a reason when the recorded quantity is below the plan. The job is flagged short-closed. The plan itself does not change | Allowed with a reason | – | Flagged jobs are visible in reports | – | Material shortage: 38 of 40 |
+
+Quantity entry (add units or total so far) and finishing below the plan are on the operator screen. Changing the planned quantity during production is not.
+
+### 6.3 Operator screen — Implemented
+
+People sign in at `/operator` with their own account. The signed-in name stays on the screen. Signing out does not stop a job.
+
+1. A supervisor or administrator chooses the workstation for that device. The choice is stored in the browser and can be changed from **Change workstation**. An operator cannot choose it. The server still checks the workstation on every action.
+2. The list shows open jobs assigned to that workstation, then jobs already worked there, then other open jobs in the same cell. **Search jobs** narrows the list. **Job number or scan** accepts a typed number or a USB keyboard scanner: Enter selects the job and does not start it. Scan-to-start is not available.
+3. **Start** begins the job. If another job is running or paused at this workstation, the screen says that job will be suspended and asks before starting the new one. Only one job is current.
+4. **Pause** stops the job and offers the operator-selectable reasons. **Skip for now** leaves the reason unset. **Choose a reason** can set it once. After that the reason is shown and cannot be changed here.
+5. **Resume** continues a paused job. **Record quantity** has **Add units** and **Total so far**, and a number pad. A single-unit job also has **+1**. A total that is not higher than the quantity already recorded is refused on the screen. Going above the plan asks for confirmation before anything is saved.
+6. **Complete** shows the recorded quantity. Below the plan, a reason is required. Above the plan, the screen asks for confirmation. A job with nothing recorded cannot be completed from this screen. The planned quantity does not change.
+7. **History** lists what happened in plain words, including who, the workstation, a pause reason, and the quantity that was entered. It cannot be edited.
+8. If the network drops, the action stays on the device. A banner says how many actions are waiting. **Try again** sends the same action again. It is not sent as a new action. After a signed-out session, the waiting action is sent only if the same person signs in. Someone else signing in drops it, and the screen says so.
+
+The screen shows progress against the plan and, while a job is running or paused, the time since that session started. That time is informational. It is not productive time, and the screen does not show OEE, an ETA, a learned target, sensors, scrap, rework, shifts, more than one person on a job, or parallel jobs.
+
+Jobs are still created in the Django admin or by a supervisor or administrator through `/api/v1/jobs/`. The operator screen has no control for creating a job.
 
 ## 7. Shift Calendar Configuration
 
@@ -325,7 +344,7 @@ In the Django admin: **Reason codes**, kind "Downtime". Recording downtime arriv
 
 ### 8.2 Pause reason codes — Implemented (records only)
 
-In the Django admin: **Reason codes**, kind "Pause". You can store the reasons now. A signed-in operator can pause a job through the API, choose an operator-selectable reason, then resume (rule R12). The pause screen is still a placeholder. Each reason belongs to one of four fixed classifications; the system, not the operator, decides how each affects OEE.
+In the Django admin: **Reason codes**, kind "Pause". You can store the reasons now. On the operator screen, Pause lists the reasons you have marked operator-selectable. The operator can skip and choose once later. The chosen reason is then fixed. Each reason belongs to one of four fixed classifications; the system, not the operator, decides how each affects OEE. OEE itself is not calculated.
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
