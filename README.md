@@ -43,8 +43,10 @@ Open <http://localhost:8080>. To serve tablets on the local network, set
 Stop with `docker compose down` (data is kept in the `pgdata` volume).
 `docker compose down -v` **deletes all data**.
 
-Upgrading from Phase 2: run `scripts/generate-env.sh --upgrade` (adds the new
-database role passwords to `.env`), then `docker compose up -d --build --wait`.
+Upgrading an existing installation: run `scripts/generate-env.sh --upgrade` (adds
+any new settings to `.env`), then `docker compose up -d --build --force-recreate --wait`.
+`--force-recreate` makes the one-shot `migrate` container run the new image;
+the database volume is kept.
 
 HTTPS: optional, with a certificate you provide; see
 [docs/10 §3](docs/10-phase-2-1-security.md#3-tls-and-https).

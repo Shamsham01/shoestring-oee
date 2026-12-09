@@ -99,5 +99,7 @@ def extract_events(since: str | None):
         if lower.epoch != upper.epoch:
             raise WatermarkEpochChanged(lower.epoch)
         queryset = queryset.filter(txid__gte=lower.xmin)
-    events = list(queryset.order_by("txid", "received_at", "id"))
+    # Within a batch, recording order. Across batches a later batch can hold a lower
+    # sequence (a transaction that committed late), which is why txid bounds the batch.
+    events = list(queryset.order_by("sequence"))
     return events, upper.token()

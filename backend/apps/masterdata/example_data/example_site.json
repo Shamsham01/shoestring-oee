@@ -36,10 +36,14 @@
     {"kind": "SCRAP", "code": "DMG", "name": "Damaged part", "category": "Handling"},
     {"kind": "SCRAP", "code": "DIM", "name": "Out of tolerance", "category": "Process"},
     {"kind": "REWORK", "code": "FIT", "name": "Incorrect fit", "category": "Process"},
-    {"kind": "REWORK", "code": "COS", "name": "Cosmetic defect", "category": "Finish"}
+    {"kind": "REWORK", "code": "COS", "name": "Cosmetic defect", "category": "Finish"},
+    {"kind": "PAUSE", "code": "P-MAT", "name": "Waiting for material", "category": "Material", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-FLT", "name": "Equipment fault", "category": "Equipment", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-BRK", "name": "Short personal break", "category": "People", "classification": "TEMPORARY_PAUSE", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-MTG", "name": "Planned team briefing", "category": "Planned", "classification": "PLANNED_NON_PRODUCTION"}
   ],
   "jobs": [
-    {"job_number": "JOB-0001", "product": "WIDGET-A100", "operation": "OP20", "cell": "CELL-01", "quantity_mode": "BATCH", "planned_quantity": 50},
-    {"job_number": "JOB-0002", "product": "WIDGET-B100", "operation": "OP20", "cell": "CELL-02", "quantity_mode": "SINGLE_UNIT", "planned_quantity": 1}
+    {"job_number": "JOB-0001", "product": "WIDGET-A100", "operation": "OP20", "cell": "CELL-01", "station": "ST-01", "quantity_mode": "BATCH", "planned_quantity": 50},
+    {"job_number": "JOB-0002", "product": "WIDGET-B100", "operation": "OP20", "cell": "CELL-02", "station": "ST-02", "quantity_mode": "SINGLE_UNIT", "planned_quantity": 1}
   ]
 }

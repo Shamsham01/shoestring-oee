@@ -67,7 +67,7 @@ Phase 2 databases were owned by the bootstrap superuser, and the backend connect
 ```sh
 git pull                              # this release
 scripts/generate-env.sh --upgrade     # adds DB_MIGRATOR_PASSWORD, DB_APP_PASSWORD and the new settings
-docker compose up -d --build --wait   # db-init hands the tables to the migrator; backend switches role
+docker compose up -d --build --force-recreate --wait   # db-init hands the tables to the migrator; backend switches role
 ```
 
 `generate-env.sh --upgrade` appends only missing keys and never changes an existing value. Without it, Compose refuses to start and names the missing variable. Data is untouched: the upgrade only changes ownership and privileges. This exact path runs in CI (the `upgrade` job starts the merged Phase 2 release, records data, upgrades with the same volume and `.env`, and checks that the data and the new ownership are correct).

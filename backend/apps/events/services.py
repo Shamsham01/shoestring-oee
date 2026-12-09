@@ -101,8 +101,8 @@ def record_event(*, idempotency_key: str, **fields) -> RecordResult:
             event = ProductionEvent.objects.create(
                 idempotency_key=idempotency_key, request_fingerprint=digest, **fields
             )
-            # txid is stamped by the database trigger, so read it back.
-            event.refresh_from_db(fields=["txid", "received_at"])
+            # txid, received_at and sequence are assigned by the database.
+            event.refresh_from_db(fields=["txid", "received_at", "sequence"])
             for projector in projections.registered():
                 projector.apply(event)
         return RecordResult(event=event, created=True)
@@ -116,12 +116,16 @@ def record_event(*, idempotency_key: str, **fields) -> RecordResult:
 
 
 def rebuild_projections() -> int:
-    """Reset every projector and replay all events in occurrence order."""
+    """Reset every projector and replay all events in recording (``sequence``) order.
+
+    Never by ``occurred_at``: one command's events share timestamps, and a
+    backdated event must not move ahead of the events it was decided after.
+    """
     count = 0
     with transaction.atomic():
         for projector in projections.registered():
             projector.reset()
-        events = ProductionEvent.objects.order_by("occurred_at", "received_at", "id")
+        events = ProductionEvent.objects.order_by("sequence")
         for event in events.iterator(chunk_size=2000):
             for projector in projections.registered():
                 projector.apply(event)

@@ -1,15 +1,34 @@
-"""Production job definitions.
+"""Production jobs and their projected production state.
 
-A job is what should be produced (product, operation, planned quantity). What
-has happened to it (started, paused, quantities recorded) is derived from
-production events by the jobs projection, which arrives in Phase 3.
+A job is what should be produced (product, operation, planned quantity). What has
+happened to it is recorded only as production events. The projection tables below
+(job state, workstation state, sessions, pauses) hold the current state derived
+from those events: the state the production engine needs (docs/09 section 3.3).
+They are written only by the jobs projector (slice 3), in the same transaction as
+the events they derive from, and can be rebuilt from the events in `sequence`
+order. They hold nothing that is not in the event store.
+
+Every job and every workstation always has its state row (created by database
+triggers, migration jobs 0003), so a missing row is a fault, never "no history".
 """
 
 import uuid
 
+from django.conf import settings
 from django.db import models
+from django.db.models import F, Q
 
-from apps.masterdata.models import AssemblyCell, Operation, Product, Site
+from apps.masterdata.models import (
+    AssemblyCell,
+    Operation,
+    PauseClassification,
+    Product,
+    Site,
+    Station,
+)
+
+# Fixed once a job has production events (R16; revisions are milestone 3b).
+PLAN_FIELDS = ("planned_quantity", "quantity_mode")
 
 
 class ProductionJob(models.Model):
@@ -24,10 +43,22 @@ class ProductionJob(models.Model):
     operation = models.ForeignKey(Operation, on_delete=models.PROTECT)
     cell = models.ForeignKey(AssemblyCell, on_delete=models.PROTECT, null=True, blank=True,
                              help_text="Planned cell; the cell actually used is on each event.")
+    station = models.ForeignKey(
+        Station, on_delete=models.PROTECT, null=True, blank=True, related_name="assigned_jobs",
+        verbose_name="assigned workstation",
+        help_text="Operators see the jobs assigned to their workstation. The job can still "
+                  "be started at another workstation.")
     quantity_mode = models.CharField(max_length=16, choices=QuantityMode.choices)
-    planned_quantity = models.PositiveIntegerField()
+    planned_quantity = models.PositiveIntegerField(
+        default=1,
+        help_text="The original planned quantity (R16). Single-unit jobs default to 1. "
+                  "It cannot be changed once the job has production events; authorised "
+                  "revisions arrive in milestone 3b and will be recorded as events.")
     external_reference = models.CharField(max_length=120, blank=True,
                                           help_text="Order or ERP reference, if any.")
+    creation_key = models.CharField(
+        max_length=120, unique=True, null=True, blank=True, editable=False,
+        help_text="Idempotency key of the request that created the job, if created by API.")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -35,13 +66,237 @@ class ProductionJob(models.Model):
         ordering = ["-created_at"]
         constraints = [
             models.UniqueConstraint(fields=["site", "job_number"], name="uniq_job_site_number"),
-            models.CheckConstraint(condition=models.Q(planned_quantity__gte=1),
+            models.CheckConstraint(condition=Q(planned_quantity__gte=1),
                                    name="job_planned_quantity_positive"),
-            models.CheckConstraint(
-                condition=~models.Q(quantity_mode="SINGLE_UNIT") | models.Q(planned_quantity=1),
-                name="job_single_unit_quantity_is_one",
-            ),
+            models.CheckConstraint(condition=Q(quantity_mode__in=["SINGLE_UNIT", "BATCH"]),
+                                   name="job_quantity_mode_valid"),
         ]
 
     def __str__(self):
         return self.job_number
+
+    @property
+    def plan_locked(self) -> bool:
+        """True once the job has any production event: planned quantity and quantity mode
+        are then fixed (the database trigger from migration jobs 0003 enforces it)."""
+        return self.pk is not None and self.productionevent_set.exists()
+
+
+class JobStatus(models.TextChoices):
+    NOT_STARTED = "NOT_STARTED"
+    IN_PROGRESS = "IN_PROGRESS"
+    SUSPENDED = "SUSPENDED"
+    COMPLETED = "COMPLETED"
+
+
+class SessionState(models.TextChoices):
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+    ENDED = "ENDED"
+
+
+class EndReason(models.TextChoices):
+    SUSPENDED_SWITCH = "SUSPENDED_SWITCH"
+    SUSPENDED_MANUAL = "SUSPENDED_MANUAL"
+    COMPLETED = "COMPLETED"
+
+
+class ClassificationStatus(models.TextChoices):
+    UNVERIFIED = "UNVERIFIED"
+
+
+CURRENT_STATES = [SessionState.ACTIVE, SessionState.PAUSED]
+
+
+class ProductionSession(models.Model):
+    """One job being worked at one workstation, from start to suspension or completion."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    job = models.ForeignKey(ProductionJob, on_delete=models.PROTECT, related_name="sessions")
+    station = models.ForeignKey(Station, on_delete=models.PROTECT, related_name="sessions")
+    cell = models.ForeignKey(AssemblyCell, on_delete=models.PROTECT, null=True, blank=True)
+    state = models.CharField(max_length=16, choices=SessionState.choices)
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+    end_reason = models.CharField(max_length=24, choices=EndReason.choices, blank=True)
+    started_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   null=True, blank=True, related_name="+")
+    started_event = models.OneToOneField("events.ProductionEvent", on_delete=models.PROTECT,
+                                         related_name="+")
+    last_event = models.ForeignKey("events.ProductionEvent", on_delete=models.PROTECT,
+                                   related_name="+")
+    last_event_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["-started_at"]
+        constraints = [
+            models.CheckConstraint(condition=Q(state__in=SessionState.values),
+                                   name="session_state_valid"),
+            models.CheckConstraint(condition=Q(end_reason__in=["", *EndReason.values]),
+                                   name="session_end_reason_valid"),
+            models.CheckConstraint(
+                condition=(Q(state__in=CURRENT_STATES, ended_at__isnull=True, end_reason="")
+                           | (Q(state=SessionState.ENDED, ended_at__isnull=False)
+                              & ~Q(end_reason=""))),
+                name="session_end_matches_state"),
+            models.CheckConstraint(
+                condition=Q(ended_at__isnull=True) | Q(ended_at__gte=F("started_at")),
+                name="session_ends_after_start"),
+            models.CheckConstraint(condition=Q(last_event_at__gte=F("started_at")),
+                                   name="session_last_event_after_start"),
+            # Decision 4: one current session per workstation, and per job.
+            models.UniqueConstraint(fields=["station"], condition=Q(state__in=CURRENT_STATES),
+                                    name="uniq_current_session_per_station"),
+            models.UniqueConstraint(fields=["job"], condition=Q(state__in=CURRENT_STATES),
+                                    name="uniq_current_session_per_job"),
+        ]
+        indexes = [models.Index(fields=["job", "started_at"], name="session_job_time_idx"),
+                   models.Index(fields=["station", "started_at"],
+                                name="session_station_time_idx")]
+
+    def __str__(self):
+        return f"{self.job} at {self.station} ({self.state})"
+
+
+class JobState(models.Model):
+    """Current production state of one job. One row per job, always."""
+
+    job = models.OneToOneField(ProductionJob, on_delete=models.CASCADE, primary_key=True,
+                               related_name="state")
+    status = models.CharField(max_length=16, choices=JobStatus.choices,
+                              default=JobStatus.NOT_STARTED)
+    current_planned_quantity = models.PositiveIntegerField(
+        help_text="The original planned quantity, or the latest authorised revision (3b).")
+    processed_total = models.PositiveIntegerField(default=0)
+    current_session = models.OneToOneField(ProductionSession, on_delete=models.PROTECT,
+                                           null=True, blank=True, related_name="+")
+    first_started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    last_event = models.ForeignKey("events.ProductionEvent", on_delete=models.PROTECT,
+                                   null=True, blank=True, related_name="+")
+    last_event_at = models.DateTimeField(null=True, blank=True)
+    last_job_sequence = models.PositiveIntegerField(
+        default=0, help_text="job_sequence of the latest event of this job (0: none).")
+    short_closed = models.BooleanField(default=False)
+    short_close_reason = models.CharField(max_length=200, blank=True)
+    over_produced = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(status__in=JobStatus.values),
+                                   name="jobstate_status_valid"),
+            models.CheckConstraint(condition=Q(current_planned_quantity__gte=1),
+                                   name="jobstate_planned_quantity_positive"),
+            models.CheckConstraint(
+                condition=(Q(status=JobStatus.IN_PROGRESS, current_session__isnull=False)
+                           | (~Q(status=JobStatus.IN_PROGRESS)
+                              & Q(current_session__isnull=True))),
+                name="jobstate_current_session_iff_in_progress"),
+            models.CheckConstraint(
+                condition=(Q(last_event__isnull=True, last_event_at__isnull=True,
+                             last_job_sequence=0)
+                           | Q(last_event__isnull=False, last_event_at__isnull=False,
+                               last_job_sequence__gte=1)),
+                name="jobstate_last_event_fields_together"),
+            models.CheckConstraint(
+                condition=Q(status=JobStatus.NOT_STARTED) | Q(last_event_at__isnull=False),
+                name="jobstate_started_job_has_last_event"),
+            models.CheckConstraint(
+                condition=(Q(status=JobStatus.COMPLETED, completed_at__isnull=False)
+                           | (~Q(status=JobStatus.COMPLETED) & Q(completed_at__isnull=True))),
+                name="jobstate_completed_at_iff_completed"),
+            # over_produced is set as soon as a confirmed quantity passes the plan.
+            models.CheckConstraint(
+                condition=Q(short_closed=False) | Q(status=JobStatus.COMPLETED),
+                name="jobstate_short_close_only_when_completed"),
+            models.CheckConstraint(condition=~Q(short_closed=True, over_produced=True),
+                                   name="jobstate_not_both_short_and_over"),
+            models.CheckConstraint(
+                condition=~Q(status=JobStatus.COMPLETED) | Q(processed_total__gte=1),
+                name="jobstate_completed_job_processed_something"),
+            models.CheckConstraint(
+                condition=(Q(short_closed=True) & ~Q(short_close_reason=""))
+                | Q(short_closed=False, short_close_reason=""),
+                name="jobstate_short_close_has_reason"),
+        ]
+
+    def __str__(self):
+        return f"{self.job_id}: {self.status}"
+
+
+class WorkstationState(models.Model):
+    """Current production state of one workstation. One row per workstation, always."""
+
+    station = models.OneToOneField(Station, on_delete=models.CASCADE, primary_key=True,
+                                   related_name="production_state")
+    current_session = models.OneToOneField(ProductionSession, on_delete=models.PROTECT,
+                                           null=True, blank=True, related_name="+")
+    last_event = models.ForeignKey("events.ProductionEvent", on_delete=models.PROTECT,
+                                   null=True, blank=True, related_name="+")
+    last_event_at = models.DateTimeField(null=True, blank=True)
+    last_station_sequence = models.PositiveIntegerField(
+        default=0, help_text="station_sequence of the latest event here (0: none).")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(Q(last_event__isnull=True, last_event_at__isnull=True,
+                             last_station_sequence=0)
+                           | Q(last_event__isnull=False, last_event_at__isnull=False,
+                               last_station_sequence__gte=1)),
+                name="workstationstate_last_event_fields_together"),
+            models.CheckConstraint(
+                condition=Q(current_session__isnull=True) | Q(last_event__isnull=False),
+                name="workstationstate_current_session_has_history"),
+        ]
+
+    def __str__(self):
+        return f"{self.station_id}: {self.current_session_id or 'idle'}"
+
+
+class PauseInterval(models.Model):
+    """One pause of a session, identified by its JOB_PAUSED event."""
+
+    pause_event = models.OneToOneField("events.ProductionEvent", on_delete=models.PROTECT,
+                                       primary_key=True, related_name="+")
+    session = models.ForeignKey(ProductionSession, on_delete=models.PROTECT,
+                                related_name="pauses")
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+    reason = models.ForeignKey("masterdata.ReasonCode", on_delete=models.PROTECT, null=True,
+                               blank=True, related_name="+")
+    classification = models.CharField(max_length=32, choices=PauseClassification.choices,
+                                      default=PauseClassification.UNKNOWN_INTERRUPTION)
+    classification_status = models.CharField(max_length=16,
+                                             choices=ClassificationStatus.choices,
+                                             default=ClassificationStatus.UNVERIFIED)
+    reason_event = models.OneToOneField("events.ProductionEvent", on_delete=models.PROTECT,
+                                        null=True, blank=True, related_name="+")
+    reason_set_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                      null=True, blank=True, related_name="+")
+    reason_set_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["started_at"]
+        constraints = [
+            models.CheckConstraint(condition=Q(classification__in=PauseClassification.values),
+                                   name="pause_classification_valid"),
+            models.CheckConstraint(
+                condition=Q(classification_status__in=ClassificationStatus.values),
+                name="pause_classification_status_valid"),
+            models.CheckConstraint(
+                condition=Q(ended_at__isnull=True) | Q(ended_at__gte=F("started_at")),
+                name="pause_ends_after_start"),
+            models.CheckConstraint(
+                condition=(Q(reason__isnull=True, reason_event__isnull=True,
+                             reason_set_at__isnull=True,
+                             classification=PauseClassification.UNKNOWN_INTERRUPTION)
+                           | Q(reason__isnull=False, reason_event__isnull=False,
+                               reason_set_at__isnull=False)),
+                name="pause_reason_fields_together"),
+            models.UniqueConstraint(fields=["session"], condition=Q(ended_at__isnull=True),
+                                    name="uniq_open_pause_per_session"),
+        ]
+
+    def __str__(self):
+        return f"Pause {self.pause_event_id} ({self.classification})"

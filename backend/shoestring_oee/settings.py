@@ -33,6 +33,17 @@ def env_list(name, default=""):
     return [item.strip() for item in env(name, default).split(",") if item.strip()]
 
 
+def env_int(name, default):
+    value = env(name, "") or str(default)
+    try:
+        number = int(value)
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be a whole number, got {value!r}") from None
+    if number < 1:
+        raise ImproperlyConfigured(f"{name} must be at least 1, got {number}")
+    return number
+
+
 DEBUG = env_bool("DJANGO_DEBUG", False)
 SECRET_KEY = env("DJANGO_SECRET_KEY", required=True)
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
@@ -108,6 +119,14 @@ DATABASES = {
 # uses the runtime role in production; the migrate service connects as the migrator.
 DB_APP_USER = env("DB_APP_USER", "shoestring_app")
 DB_REPORTING_USER = env("DB_REPORTING_USER", "shoestring_reporting")
+
+# Safeguards against mistyped production quantities (docs/09 section 3.2), passed to
+# the production engine as QuantityLimits by apps.jobs.limits.production_limits().
+PRODUCTION_MAX_QUANTITY_PER_ENTRY = env_int("PRODUCTION_MAX_QUANTITY_PER_ENTRY", 1_000_000)
+PRODUCTION_MAX_JOB_TOTAL = env_int("PRODUCTION_MAX_JOB_TOTAL", 100_000_000)
+if PRODUCTION_MAX_QUANTITY_PER_ENTRY > PRODUCTION_MAX_JOB_TOTAL:
+    raise ImproperlyConfigured(
+        "PRODUCTION_MAX_QUANTITY_PER_ENTRY cannot exceed PRODUCTION_MAX_JOB_TOTAL")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

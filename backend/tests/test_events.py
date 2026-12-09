@@ -164,15 +164,17 @@ def test_projector_runs_once_per_new_event_not_on_replay(event_fields, projector
     assert len(projector.applied) == 1
 
 
-def test_rebuild_projections_replays_in_occurrence_order(event_fields, projector):
+def test_rebuild_projections_replays_in_recording_order(event_fields, projector):
+    """A backdated event is replayed where it was recorded, not where its clock puts it."""
     from datetime import UTC, datetime
-    late = record_event(idempotency_key=key(), **event_fields(
+    first = record_event(idempotency_key=key(), **event_fields(
         occurred_at=datetime(2026, 12, 9, 10, tzinfo=UTC))).event
-    early = record_event(idempotency_key=key(), **event_fields(
+    backdated = record_event(idempotency_key=key(), **event_fields(
         occurred_at=datetime(2026, 12, 9, 9, tzinfo=UTC))).event
+    assert first.sequence < backdated.sequence
     projector.applied.append("stale")
     assert rebuild_projections() == 2
-    assert projector.applied == [early.id, late.id]
+    assert projector.applied == [first.id, backdated.id]
 
 
 @pytest.mark.django_db(transaction=True)
