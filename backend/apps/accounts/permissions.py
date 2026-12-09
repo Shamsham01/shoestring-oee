@@ -21,3 +21,4 @@ def require_roles(*roles):
 
 IsAdministrator = require_roles(Role.ADMINISTRATOR)
 IsSupervisor = require_roles(Role.SUPERVISOR, Role.ADMINISTRATOR)
+IsProduction = require_roles(Role.OPERATOR, Role.SUPERVISOR, Role.ADMINISTRATOR)
