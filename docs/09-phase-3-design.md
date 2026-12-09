@@ -1,0 +1,383 @@
+# 09 – Phase 3 Design: Production Tracking
+
+Phase 2.1 deliverable: **design only**. Nothing in this document is implemented yet. It builds on the Phase 2 foundation (event store, idempotency, projections, roles; see [04 §8](04-data-architecture.md#8-production-event-model-as-implemented) and [06](06-phase-2-implementation.md)) and on the approved rules in [07](07-manufacturing-requirements.md). Rule references (R1–R16) and open points (C1–C4, D1) point to 07.
+
+Phase 3 will eventually deliver: job creation, job selection, manual production start, a barcode-compatible start interface, pause and resume, job switching, quantity recording, job completion, production event history and recovery handling. **OEE, ETA and Target Learning are excluded from the first production-tracking milestone** (and from Phase 3 as a whole).
+
+## Contents
+
+1. [Principles](#1-principles)
+2. [Feature dependencies and milestones](#2-feature-dependencies-and-milestones)
+3. [Data model](#3-data-model)
+4. [State machines](#4-state-machines)
+5. [Event definitions](#5-event-definitions)
+6. [Pause classification](#6-pause-classification)
+7. [REST API](#7-rest-api)
+8. [Validation rules](#8-validation-rules)
+9. [Transaction boundaries and concurrency](#9-transaction-boundaries-and-concurrency)
+10. [Idempotency behaviour](#10-idempotency-behaviour)
+11. [Quantity handling](#11-quantity-handling)
+12. [Shift handling](#12-shift-handling)
+13. [Multi-job handling](#13-multi-job-handling)
+14. [Operator workflow](#14-operator-workflow)
+15. [Error handling](#15-error-handling)
+16. [Security requirements](#16-security-requirements)
+17. [Automated test strategy](#17-automated-test-strategy)
+18. [First functional milestone (3a)](#18-first-functional-milestone-3a)
+19. [Decisions needed before Phase 3 starts](#19-decisions-needed-before-phase-3-starts)
+
+## 1. Principles
+
+1. **Events are the record; state is derived.** Every operator action appends events through `apps.events.services.record_event`. Current job and session state lives in projection tables, updated in the same transaction and rebuildable from events (`rebuild_projections`).
+2. **One command, one transaction.** A command validates against current state, appends its events and updates projections atomically, or does nothing.
+3. **Commands are idempotent.** Every state-changing request carries an `Idempotency-Key`; a retry returns the original result.
+4. **The server decides time and identity.** `recorded_by` comes from the session, and `received_at` from the database clock. `occurred_at` is server time unless a queued offline command supplies it, within limits (§8).
+5. **The workstation is the unit of concurrency** (R14), not the cell.
+6. **Plain operator screens.** Few large buttons, no metrics beyond progress against plan.
+
+## 2. Feature dependencies and milestones
+
+```
+job creation ──► job selection ──► start ──► pause/reason/resume ──► complete
+      │               │              │                │                  ▲
+      │          barcode input       ├──► switch (suspend) ──────────────┤
+      │               │              ├──► quantity recording ────────────┘
+      │          scan-to-start       ├──► participation (team) ──► handover
+      ▼                              ▼
+planned-quantity revision      event history ──► corrections ──► recovery/reconciliation
+```
+
+- Start depends on job selection and on the workstation being known.
+- Pause reasons depend on pause reason codes (master data).
+- Switching depends on start (it is "suspend current + start other" in one transaction).
+- Completion depends on quantity recording (a completion may carry the final quantity).
+- Recovery depends on event history and on session state being derivable after a restart.
+- Scan-to-start depends on barcode input and the workstation setting.
+
+| Milestone | Contents | Rules |
+|---|---|---|
+| **3a – Minimum production tracking** | Job creation (supervisor), workstation selection, job list/search/barcode-as-keyboard selection, Start, Pause → Reason → Resume, quantity recording (processed; additional or cumulative), Complete, switching with auto-suspend, job event history, one current session per workstation | R1, R2 (manual and barcode selection), R3, R12 (workflow), R14 (default), R16 (required quantity) |
+| 3b – Teams and supervision | Operator join/leave and handover, planned-quantity revisions, scan-to-start, configurable parallel sessions, supervisor void/correct of operator events | R2 (scan-to-start), R7, R8 (handover), R11 (capture), R14 (parallel), R16 (revisions) |
+| 3c – Recovery mode | Interruption detection, uncertain intervals, supervisor reconciliation | R13 |
+
+## 3. Data model
+
+### 3.1 Existing tables changed
+
+| Table | Change | Why |
+|---|---|---|
+| `jobs_productionjob` | `planned_quantity` becomes the **original** planned quantity and is immutable once the job has started (enforced in the service layer). Constraint `job_single_unit_quantity_is_one` relaxed to a default of 1 **if** C1 is confirmed. | R16 (original preserved), R1/C1 |
+| `masterdata_station` | Add `scan_to_start` (bool, default false) and `max_active_sessions` (positive int, default 1). | R2, R14 |
+| `masterdata_reasoncode` | Add kind `PAUSE`; add `classification` (for pause reasons: one of the four in §6) and `operator_selectable` (bool, default true). | R12, C3 |
+| `events_productionevent` | Add nullable, indexed `session_id` (UUID) column. A schema change only; existing rows stay untouched (ALTER TABLE is allowed for the migrator, not the runtime role). | Session queries without JSON scans |
+
+### 3.2 New projection tables (`apps.jobs`)
+
+All are derived from events, written only by the jobs projector, and dropped and rebuilt by `rebuild_projections`. The runtime role gets ordinary DML on them through `apply_db_privileges`.
+
+**`JobState`** (one row per job that has any event)
+
+| Field | Notes |
+|---|---|
+| `job` (PK, FK) | |
+| `status` | `NOT_STARTED`, `IN_PROGRESS`, `SUSPENDED`, `COMPLETED` (§4.1) |
+| `current_planned_quantity` | Original, or the latest revision (3b) |
+| `processed_total` | Sum of processed increments |
+| `first_started_at`, `completed_at` | |
+| `last_event` (FK) | Optimistic-concurrency marker |
+| `flags` | e.g. `over_produced`, `short_closed` |
+
+**`ProductionSession`** (a job being worked at one workstation)
+
+| Field | Notes |
+|---|---|
+| `id` (UUID) | Generated by the server at start; also stored on every related event |
+| `job`, `station`, `cell` | Cell taken from the station (or chosen) at start |
+| `state` | `ACTIVE`, `PAUSED`, `ENDED` (§4.2) |
+| `started_at`, `ended_at` | |
+| `end_reason` | `SUSPENDED_SWITCH`, `SUSPENDED_MANUAL`, `COMPLETED` |
+| `started_by` | Operator |
+
+A partial unique index enforces the default of one current session per workstation: `UNIQUE (station) WHERE state IN ('ACTIVE','PAUSED')`. It applies only while `max_active_sessions = 1`; with parallel production the service enforces the configured limit under the workstation lock. A second partial unique index, `UNIQUE (job) WHERE state IN ('ACTIVE','PAUSED')`, means a job is worked at one workstation at a time.
+
+**`PauseInterval`**: `session`, `started_at`, `ended_at` (null while paused), `reason` (FK, nullable), `classification` (defaults to `UNKNOWN_INTERRUPTION`).
+
+**`ParticipationInterval`** (3b): `session`, `operator`, `started_at`, `ended_at`.
+
+**`UncertainInterval`** (3c): `session`, `starts_at`, `ends_at`, `detected_by` (`INACTIVITY` or `SERVER_RESTART`), `status` (`UNRESOLVED`, `RECONCILED`), `resolution`, `reconciled_by`, `reconciled_at`.
+
+### 3.3 Not in Phase 3
+
+Calendars and shifts (Phase 4), downtime intervals (Phase 4), quality dispositions (Phase 4; the event categories already exist), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7).
+
+## 4. State machines
+
+### 4.1 Job
+
+```
+NOT_STARTED ──start──► IN_PROGRESS ──complete──► COMPLETED
+                         │     ▲
+                 suspend │     │ start/resume elsewhere or later
+                         ▼     │
+                       SUSPENDED
+```
+
+| From | Command | To | Precondition |
+|---|---|---|---|
+| NOT_STARTED | start | IN_PROGRESS | Job active, same site as workstation |
+| SUSPENDED | start | IN_PROGRESS | As above |
+| IN_PROGRESS | suspend (manual, or a switch at its workstation) | SUSPENDED | Has a current session |
+| IN_PROGRESS | complete | COMPLETED | Has a current session; processed total ≥ 1, or completion carries a final quantity |
+| SUSPENDED | complete | COMPLETED | Supervisor only (completing without an active session) |
+| COMPLETED | any | – | Rejected (`job_completed`); reopening is a supervisor correction (3b) |
+
+Shift end, logout and server restarts **never** change job state (R8, R13).
+
+### 4.2 Session
+
+```
+          start
+  ─────────────────► ACTIVE ◄──resume── PAUSED
+                       │  └──pause──────►  │
+                       │                   │
+        suspend/complete                suspend/complete
+                       ▼                   ▼
+                     ENDED ◄───────────────┘
+```
+
+| From | Command | To | Events |
+|---|---|---|---|
+| (none) | start | ACTIVE | `JOB_STARTED` (+ `SESSION_SUSPENDED` for the previous session when switching) |
+| ACTIVE | pause | PAUSED | `JOB_PAUSED` |
+| PAUSED | set-pause-reason | PAUSED | `PAUSE_REASON_SET` |
+| PAUSED | resume | ACTIVE | `JOB_RESUMED` |
+| ACTIVE/PAUSED | suspend | ENDED | `SESSION_SUSPENDED` (closes any open pause) |
+| ACTIVE/PAUSED | complete | ENDED | optional `QUANTITY_RECORDED`, then `JOB_COMPLETED` |
+
+A pause reason may also be set after resuming (the pause interval stays editable by its operator until the session ends; later it is a supervisor correction).
+
+## 5. Event definitions
+
+All events use the Phase 2 envelope (`id`, `idempotency_key`, `request_fingerprint`, `event_type`, `schema_version`, `occurred_at`, `received_at`, `source`, `site`, `station`, `recorded_by`, `job`, `product`, `operation`, `cell`, `reason`, `quantity`, `quantity_category`, `supersedes`, `payload`, `txid`) plus the new `session_id`. Types marked *new* are added to `EventType`.
+
+| Event type | Emitted by | Key fields | Payload (schema v1) |
+|---|---|---|---|
+| `JOB_STARTED` | start | job, station, cell, session_id | `{"trigger": "MANUAL"|"SCAN", "switched_from_session": uuid|null}` |
+| `SESSION_SUSPENDED` *new* | suspend, switch | session_id | `{"reason": "SWITCH"|"MANUAL"}` |
+| `JOB_PAUSED` | pause | session_id | `{}` |
+| `PAUSE_REASON_SET` *new* | set-pause-reason | session_id, reason | `{"pause_event_id": uuid, "classification": "..."}` (classification as resolved by the backend) |
+| `JOB_RESUMED` | resume | session_id | `{"pause_event_id": uuid}` |
+| `QUANTITY_RECORDED` | record-quantity, complete | session_id, quantity (increment), quantity_category=`PROCESSED` | `{"method": "ADDITIONAL"|"CUMULATIVE", "entered": int, "total_after": int}` |
+| `JOB_COMPLETED` | complete | session_id | `{"processed_total": int, "planned_quantity": int, "short_closed": bool, "over_produced": bool}` |
+| `PLANNED_QUANTITY_REVISED` *new*, 3b | revise | job | `{"from": int, "to": int, "reason": str}` |
+| `OPERATOR_JOINED` / `OPERATOR_LEFT` *new*, 3b | join/leave | session_id | `{"operator_id": int, "handover_from": int|null}` |
+| `SESSION_INTERRUPTED` *new*, 3c | detector (`source = SYSTEM`) | session_id | `{"from": ts, "to": ts, "detected_by": "INACTIVITY"|"SERVER_RESTART"}` |
+| `INTERVAL_RECONCILED` *new*, 3c | reconcile | session_id, supersedes (the interruption) | `{"resolution": "PRODUCING"|"STOPPED_AT"|"UNKNOWN", "stopped_at": ts|null, "note": str}` |
+| `EVENT_VOIDED` / `EVENT_CORRECTED` | supervisor correction, 3b | supersedes | `{"reason": str, ...}` (existing types) |
+
+Payloads are validated by versioned serializers. A future schema change increments `schema_version` and the projector handles every version it has ever written.
+
+## 6. Pause classification
+
+Classifications are fixed in code (R12). The reasons within them are configurable. Proposed OEE treatment, to be applied by the Phase 7 engine (Phase 3 only records):
+
+| Classification | Meaning | Proposed OEE treatment during scheduled production |
+|---|---|---|
+| `PLANNED_NON_PRODUCTION` | Agreed non-production (meeting, planned cleaning) | Excluded from PPT **only if** the calendar supports it or a supervisor confirms it; otherwise treated as unplanned loss (C3) |
+| `UNPLANNED_DOWNTIME` | Breakdown, waiting for material | Availability loss |
+| `TEMPORARY_PAUSE` | Short personal or operational pause | Availability loss (configurable later, for example as a performance loss below a short-stop threshold; open item U12) |
+| `UNKNOWN_INTERRUPTION` | No reason given | Availability loss, flagged unclassified |
+
+## 7. REST API
+
+All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error envelope, and OpenAPI docs generated by drf-spectacular. Command endpoints **require** an `Idempotency-Key` header (8–128 characters; clients send a UUIDv4).
+
+### 7.1 Reads (operator and above)
+
+| Method and path | Purpose |
+|---|---|
+| `GET /stations/` | Workstations at the user's site(s) |
+| `GET /stations/{id}/` | Workstation with its settings and current sessions |
+| `GET /jobs/?status=open&cell=&search=` | Open (not completed) jobs, filterable |
+| `GET /jobs/lookup/?code=` | Resolve a scanned or typed job number to one job (barcode input) |
+| `GET /jobs/{id}/` | Job with `JobState`, current session, progress (`processed_total`/`current_planned_quantity`) |
+| `GET /jobs/{id}/events/` | Event history, newest first, paginated, with correction links |
+| `GET /reason-codes/?kind=PAUSE` | Pause reasons the user may select |
+
+### 7.2 Production commands (operator and above)
+
+| Method and path | Body | Result |
+|---|---|---|
+| `POST /production/start/` | `{station, job, trigger}` | Session; suspends the current session at the workstation if `max_active_sessions` is reached |
+| `POST /production/pause/` | `{session}` | Session (PAUSED) |
+| `POST /production/pause-reason/` | `{session, pause_event, reason}` | Pause interval with classification |
+| `POST /production/resume/` | `{session}` | Session (ACTIVE) |
+| `POST /production/suspend/` | `{session}` | Session (ENDED), job SUSPENDED |
+| `POST /production/quantity/` | `{session, method, value}` | Updated totals |
+| `POST /production/complete/` | `{session, final_quantity?: {method, value}, confirm_short_close?: bool}` | Job (COMPLETED) |
+
+Responses: `201` with `{events: [...ids], session, job}` on first execution; `200` with the identical body and `Idempotent-Replayed: true` on replay.
+
+### 7.3 Supervisor and administrator
+
+| Method and path | Role | Milestone |
+|---|---|---|
+| `POST /jobs/` | supervisor | 3a |
+| `POST /jobs/{id}/planned-quantity/` `{quantity, reason}` | supervisor | 3b |
+| `POST /events/{id}/void/` `{reason}` | supervisor | 3b |
+| `GET /recovery/intervals/?status=UNRESOLVED` | supervisor | 3c |
+| `POST /recovery/intervals/{id}/reconcile/` | supervisor | 3c |
+
+Station settings and reason codes stay in the Django admin in Phase 3 (administrator).
+
+## 8. Validation rules
+
+| Rule | Error code (HTTP) |
+|---|---|
+| Missing or malformed `Idempotency-Key` | `idempotency_key_required` (400) |
+| Same key, different request content | `idempotency_conflict` (409) |
+| Unknown or inactive job, station, reason | `not_found` (404) or `validation_error` (400) |
+| Job and workstation at different sites | `site_mismatch` (409) |
+| Command not allowed in current state (e.g. resume when not paused) | `invalid_state` (409), with `details.current_state` |
+| Job already completed | `job_completed` (409) |
+| Job has a current session at another workstation | `job_active_elsewhere` (409), with the workstation |
+| Workstation at its session limit when switching is not possible | `station_busy` (409) |
+| Quantity value < 1, or not an integer | `validation_error` (400) |
+| Cumulative value below current total | `quantity_below_total` (409) |
+| Completion with zero processed and no final quantity | `quantity_required` (409) |
+| Completion below planned without `confirm_short_close` | `short_close_unconfirmed` (409); the UI asks the operator to confirm |
+| Planned quantity revision below processed (3b) | `planned_below_processed` (409) |
+| Pause reason not operator-selectable for operators | `reason_not_permitted` (403) |
+| Client `occurred_at` (offline queue only) more than 2 minutes in the future, or older than the session start | `validation_error` (400); timestamps older than 15 minutes are accepted but flagged `late_submission` |
+| Role not permitted | `permission_denied` (403) |
+
+Over-production is allowed and flagged (`over_produced`), never blocked: real output must be recordable.
+
+## 9. Transaction boundaries and concurrency
+
+Each command runs in one `transaction.atomic()` block:
+
+1. **Idempotency pre-check:** if the key exists with the same fingerprint, return the stored response; if it differs, return 409 (existing `record_event` behaviour, extended to multi-event commands).
+2. **Lock:** `SELECT … FOR UPDATE` on the `Station` row, then on the `ProductionJob` row (always in that order to avoid deadlocks). For commands addressed by session, lock the session's station and job.
+3. **Validate** against `JobState` and `ProductionSession` read under the locks.
+4. **Append events** via `record_event`. A multi-event command derives child keys deterministically: `"{key}:1"`, `"{key}:2"`, and so on (for example, a switch is `SESSION_SUSPENDED` then `JOB_STARTED`; a completion with a final quantity is `QUANTITY_RECORDED` then `JOB_COMPLETED`).
+5. **Project:** the jobs projector updates `JobState`, `ProductionSession` and `PauseInterval` from the new events.
+6. **Commit.** Any failure rolls everything back: no event without its projection, and no projection without its event.
+
+The partial unique indexes (§3.2) are the backstop: if a bug ever skipped the lock, the database would still refuse a second current session. The concurrency tests (§17) start the same and different jobs from parallel connections and assert exactly one success.
+
+## 10. Idempotency behaviour
+
+- The client generates a key per **user action** (one tap), stores it with the queued command before sending, and reuses it for every retry of that action.
+- The server stores the key on the first event of the command; child events use derived keys. A replay is detected on the parent key and returns the original response built from the stored events.
+- The fingerprint covers the endpoint, the body and the authenticated user, so a different user replaying someone else's key gets 409.
+- Keys never expire in Phase 3 (the event table is the store). Key length and character set are validated.
+- Read endpoints ignore the header.
+
+## 11. Quantity handling
+
+- Phase 3 records **processed** quantities only. First-pass good, rework and scrap recording arrives in Phase 4, using the existing categories and engine.
+- `ADDITIONAL n`: increment = n.
+- `CUMULATIVE t`: increment = t − current total; t must be greater than the current total (equal is a no-op, rejected as `validation_error` to avoid empty events).
+- Every quantity event stores `method`, `entered` and `total_after` in its payload, and the increment in `quantity` (R3). The job's `processed_total` is the sum of increments, so replaying events reproduces it exactly.
+- Corrections (3b) are `EVENT_VOIDED` for a wrong entry, followed by a new entry; the projector subtracts voided increments.
+- Progress = `processed_total / current_planned_quantity`, shown as "35 of 40". No ETA in Phase 3.
+
+## 12. Shift handling
+
+Phase 3 has no calendar. It guarantees what shift reporting will need later:
+
+- Jobs and sessions are never closed at shift end; logging out does not end a session (R8).
+- All timestamps are stored in UTC with the site time zone on `Site`, so Phase 4 and Phase 7 can split intervals at shift boundaries, including across midnight and daylight-saving changes.
+- Handover (3b): the incoming operator joins the session and the outgoing operator leaves it; the session itself continues, so productive time is unbroken.
+- The optional handover count prompt (C2) is a UI feature over the existing cumulative quantity command.
+
+## 13. Multi-job handling
+
+- **Open jobs** at a workstation are jobs with status `IN_PROGRESS` or `SUSPENDED` whose last session ran there, plus jobs planned for its cell. The job list shows them first.
+- **Switching:** `start` for job B at a workstation whose current session (job A) fills its limit suspends A's session and starts B, in one transaction with one idempotency key (R14). A stays open (`SUSPENDED`) and can be resumed later with `start`.
+- **Parallel production** (3b): with `max_active_sessions > 1`, starts add sessions up to the limit. Time allocation between concurrent sessions is a reporting concern (C4) for Phase 7; Phase 3 records exact session intervals, which is all the allocation needs.
+
+## 14. Operator workflow
+
+Screens (React, touch-first, large targets, no metrics beyond progress):
+
+1. **Workstation setup** (once per device, administrator or supervisor): pick the workstation; stored in the browser's local storage, changeable from a menu.
+2. **Job list:** open jobs for this workstation; a search box; a scan field that accepts keyboard-wedge scanners (a scan is typed text followed by Enter, so it works with or without a scanner, R2). Selecting a job opens the job panel.
+3. **Job panel:** job number, product, operation, "35 of 40" progress and big state buttons:
+   - Not started or suspended: **Start**.
+   - Active: **Pause**, **Record quantity**, **Complete**, **Switch job** (back to the list).
+   - Paused: **Resume** and the reason picker (opened automatically on Pause; can be skipped and filled later).
+4. **Record quantity dialog:** two clearly labelled tabs, "Add units" (additional) and "Total so far" (cumulative), and a number pad.
+5. **Complete dialog:** shows the total; offers a final quantity entry; asks for confirmation when the total is below plan.
+6. **History tab:** the job's events in plain words ("09:12 Started by Sam on Cell 1 workstation").
+
+Every button disables while its command is in flight, and the result comes from the server response, never from optimistic local state. Commands that fail on the network stay queued with their keys and are retried. A banner shows "Waiting to send 2 actions" until they succeed (offline queue; full offline mode remains Phase 8).
+
+## 15. Error handling
+
+- Server errors use the existing envelope `{"error": {"code", "message", "details"}}`; `code` is stable and listed in §8, and `message` is plain English suitable for operators.
+- Client behaviour by class:
+  - Network failure or 5xx: keep the command queued and retry with backoff using the **same** key.
+  - `409 invalid_state` or `job_active_elsewhere`: refresh job and workstation state and show what changed ("This job was paused by Alex at 10:02").
+  - `409 idempotency_conflict`: a client bug; log it and do not retry.
+  - `400` or `403`: show the message; do not retry.
+  - `401`: go to login; queued commands are kept and sent after login only if the same user signs in, otherwise discarded with a warning.
+- Server logs record the command, key, user and outcome, without request bodies containing personal data beyond user ids.
+
+## 16. Security requirements
+
+1. All endpoints require authentication except health and login; CSRF is enforced on every state-changing request (Phase 2 behaviour).
+2. Role checks per endpoint (§7): operators run production commands; supervisors create jobs, revise quantities, void events and reconcile; administrators configure workstations and reasons.
+3. Object-level checks: the job, workstation and reason must belong to the same site, and the user must be allowed at that site (single-site in practice; the check exists for multi-site installs).
+4. `recorded_by` is always the authenticated user, never taken from the request body. `source` is set by the server from the endpoint and trigger.
+5. The runtime database role can only INSERT events (Phase 2.1); projections are ordinary tables. No endpoint updates or deletes events; corrections are new events.
+6. Input limits: string lengths, integer ranges (quantities ≤ 1,000,000 per entry), page sizes, and the request body limit (nginx 2 MB).
+7. The login throttle remains; command endpoints get a per-user rate limit (proposed 120/min) to contain runaway clients.
+8. Station selection in the browser is a convenience, not an authorisation: the server validates the station on every command.
+9. No secrets or personal data in events beyond user ids; event payloads are validated against schemas, never stored as free-form client JSON.
+
+## 17. Automated test strategy
+
+| Layer | What | Tooling |
+|---|---|---|
+| State machine | Pure functions `next_state(state, command) → (events, new_state)` in `engines/production.py`, covering every allowed and rejected transition in §4 | pytest, table-driven; property-based tests (sequences of random commands never produce two current sessions or negative totals) with Hypothesis, a new dev dependency |
+| Services | Each command: events written, projections updated, rollback on failure, child key derivation | pytest on PostgreSQL |
+| Concurrency | Parallel starts at one workstation; the same job started at two workstations; duplicate submissions racing | Real separate connections (pattern in Phase 2 `test_events.py`) |
+| Idempotency | Replays return identical bodies with `Idempotent-Replayed`; key reuse with a different body gives 409; another user's key gives 409 | API tests |
+| API contract | Every endpoint: auth, roles, CSRF, validation errors and codes, response schema matches the OpenAPI schema | DRF test client, schema validation |
+| Projection rebuild | Rebuilding from events equals incrementally maintained state for generated scenarios | `rebuild_projections` equivalence test |
+| Quantity | Additional/cumulative sequences, voids (3b), over-production and short-close flags | pytest |
+| Database permissions | The runtime role still cannot UPDATE/DELETE events after new migrations; new projection tables are writable | Extend `test_db_privileges.py` |
+| Frontend | Screens, button states, queued retries reuse keys, error mapping | Vitest + Testing Library |
+| End to end | Operator: select → start → pause → reason → resume → quantity → switch → complete, through nginx in Compose; recorded walkthrough | Playwright, smoke-test extension |
+| Recovery (3c) | Restart mid-session keeps state; outage gap flagged; reconciliation keeps originals | Compose test with `docker compose restart` |
+
+CI keeps all existing jobs (secret scan, backend, frontend, Compose, upgrade, arm64).
+
+## 18. First functional milestone (3a)
+
+**Goal:** a supervisor creates a job and an operator at one workstation can run it from start to completion with pauses, quantities and a job switch, with every action stored as idempotent, append-only events, and visible in the job history.
+
+**In scope:**
+1. Migrations: station settings, pause reason fields, event `session_id`, `JobState`, `ProductionSession`, `PauseInterval`.
+2. Jobs projector registered in the projection registry; rebuild support.
+3. Read endpoints (§7.1) and production commands (§7.2); `POST /jobs/` for supervisors.
+4. Operator screens 1–6 (§14) in the existing React app, replacing the operator placeholder page.
+5. Example data: pause reasons for the fictional example site.
+6. Tests per §17 (except 3b/3c rows); the smoke test extended with one full job flow through nginx.
+7. Admin guide sections 6 (jobs), 8 (pause reasons) and the workstation part of 4 move from "planned" to "implemented".
+
+**Explicitly out of scope for 3a:** OEE, ETA, Target Learning, downtime module, quality dispositions, calendars and shifts, team participation, planned-quantity revisions, scan-to-start, parallel sessions, corrections, recovery mode, MQTT and sensors.
+
+**Exit criteria:** the operator flow works by touch alone and with a keyboard-wedge scanner; duplicate taps and network retries never duplicate events; two simultaneous starts at one workstation leave one current session; a full projection rebuild reproduces the same state; CI green; walkthrough video attached.
+
+## 19. Decisions needed before Phase 3 starts
+
+| Id | Question | Proposed answer |
+|---|---|---|
+| C1 | Single-unit planned quantity: default 1 or exactly 1? | Default 1; single-unit means per-unit observations ([07 §4](07-manufacturing-requirements.md#4-technical-conflicts-and-interpretations-needing-a-decision)) |
+| C3 | Operator choice of planned-non-production pause reasons | Operator-selectable list; planned non-production needs calendar support or supervisor confirmation |
+| D1 | Operator identification on shared workstations | Personal login in 3a; badge or PIN switching in 3b |
+| U15 | Completing below plan and over-production | Both allowed; short close needs operator confirmation; both flagged |
+| – | Who creates jobs in 3a | Supervisors, through the API (and the Django admin for administrators); ERP import is out of scope |

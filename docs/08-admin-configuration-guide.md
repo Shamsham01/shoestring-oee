@@ -1,0 +1,542 @@
+# 08 – Administrator Configuration Guide
+
+For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
+
+> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. **Production tracking screens, downtime recording, quality recording, shift calendars, Target Learning and OEE are not available yet.** They are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
+
+Status labels used throughout:
+
+| Label | Meaning |
+|---|---|
+| **Implemented** | Works in this release. Instructions are complete. |
+| **Planned (Phase N)** | Approved requirement, not built yet. The text describes the intended setting and recommended default from the [requirements baseline](07-manufacturing-requirements.md) so you can prepare. It may change in detail when built. |
+
+Each configurable option is described with the same six points: **What it does**, **Recommended default**, **When to change it**, **Effect on production metrics**, **Risks if set wrongly**, **Example**.
+
+## Contents
+
+1. [Getting Started](#1-getting-started)
+2. [Installation](#2-installation)
+3. [First-Time Site Setup](#3-first-time-site-setup)
+4. [Assembly Cell Configuration](#4-assembly-cell-configuration)
+5. [Product and Product Family Configuration](#5-product-and-product-family-configuration)
+6. [Production Job Configuration](#6-production-job-configuration)
+7. [Shift Calendar Configuration](#7-shift-calendar-configuration)
+8. [Downtime Configuration](#8-downtime-configuration)
+9. [Scrap and Rework Configuration](#9-scrap-and-rework-configuration)
+10. [Staffing Configuration](#10-staffing-configuration)
+11. [Target Learning Configuration](#11-target-learning-configuration)
+12. [Standard Approval](#12-standard-approval)
+13. [OEE Calculation Rules](#13-oee-calculation-rules)
+14. [Power BI Integration](#14-power-bi-integration)
+15. [Backup and Restore](#15-backup-and-restore)
+16. [Troubleshooting](#16-troubleshooting)
+- [Appendix A: Example configurations](#appendix-a-example-configurations)
+- [Appendix B: Recommended defaults at a glance](#appendix-b-recommended-defaults-at-a-glance)
+
+---
+
+## 1. Getting Started
+
+**Implemented.**
+
+Shoestring OEE records what happens on assembly cells (jobs started, paused, quantities made, stoppages, scrap and rework) and turns it into progress, OEE and learned cycle-time targets. It runs on one small computer on your own network. It does not need the internet or any cloud service.
+
+**Who does what (user roles).**
+
+| Role | Intended for | Can (today) |
+|---|---|---|
+| Operator | People on the shop floor | Sign in; the operator screen is a placeholder until Phase 3 |
+| Supervisor | Team leaders | Sign in; supervisor tools arrive with Phase 3 onwards |
+| Administrator | Whoever configures the system | Sign in; see system status (database, version) |
+| Reporting | People who only read reports | Sign in; dashboards arrive in Phase 9 |
+
+Master data (cells, products and so on) is entered in the **Django admin** screens at `/django-admin/`, which need a separate admin account (§3.2).
+
+**Where things are.** The web app is at `http://<machine>:8080` (or `https://…` once HTTPS is set up, §2.4). Settings live in a file called `.env` in the installation folder. Keep it private: it holds the passwords.
+
+## 2. Installation
+
+**Implemented.** Requirements: a 64-bit Linux machine (Raspberry Pi 4 or 5 with a 64-bit OS, or any amd64/arm64 PC) with Docker Engine and the Docker Compose plugin.
+
+### 2.1 First installation
+
+```sh
+scripts/generate-env.sh              # creates .env with random passwords
+docker compose up -d --build --wait  # builds and starts everything (first time takes a while)
+```
+
+When the command finishes, open `http://localhost:8080` on that machine. Two short-lived set-up steps run on every start: `db-init` (prepares database accounts) and `migrate` (updates the database structure). They show as "Exited (0)" in `docker compose ps -a`, which is normal.
+
+### 2.2 Upgrading from the previous release (Phase 2)
+
+```sh
+scripts/generate-env.sh --upgrade    # adds the new settings to .env; never changes existing values
+docker compose up -d --build --wait
+```
+
+Your data is kept. The upgrade changes which database account the application uses (§2.3).
+
+### 2.3 Settings in `.env`
+
+Change a setting by editing `.env`, then run `docker compose up -d`. Settings not listed here should be left alone.
+
+#### Host names: `DJANGO_ALLOWED_HOSTS` — Implemented
+
+| | |
+|---|---|
+| What it does | Lists the names and addresses people type into the browser to reach the system. Requests using any other name are refused. |
+| Recommended default | `localhost,127.0.0.1` |
+| When to change it | When tablets or PCs on the network will use the system: add the machine's name and IP address. |
+| Effect on production metrics | None. |
+| Risks if set wrongly | A missing name makes the browser show "Bad Request (400)". Using `*` lets the system answer to any name, which weakens protection against some web attacks; avoid it. |
+| Example | `DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,oee-pi.local,192.168.10.20` |
+
+#### Trusted origins: `DJANGO_CSRF_TRUSTED_ORIGINS` — Implemented
+
+| | |
+|---|---|
+| What it does | Lists full web addresses (with `http://` or `https://` and port) allowed to submit forms, such as the login form. |
+| Recommended default | Empty. |
+| When to change it | When people reach the system on a non-standard port through another proxy, or when sign-in fails with "403 Forbidden" after setting up a proxy. |
+| Effect on production metrics | None. |
+| Risks if set wrongly | Too few entries: logins fail with 403. Adding unrelated sites allows them to submit forms on users' behalf. |
+| Example | `DJANGO_CSRF_TRUSTED_ORIGINS=https://oee-pi.local:8443` |
+
+#### Network exposure: `HTTP_BIND` and `HTTP_PORT` — Implemented
+
+| | |
+|---|---|
+| What it does | `HTTP_BIND` chooses who can connect: `127.0.0.1` means only this machine, `0.0.0.0` means any device on the network. `HTTP_PORT` is the port number in the address. |
+| Recommended default | `HTTP_BIND=127.0.0.1`, `HTTP_PORT=8080` |
+| When to change it | Set `HTTP_BIND=0.0.0.0` when operator tablets need access (and add the host name to `DJANGO_ALLOWED_HOSTS`). Change the port only if 8080 is already used. |
+| Effect on production metrics | None. |
+| Risks if set wrongly | `0.0.0.0` on an untrusted network exposes the login page to everyone on it; use HTTPS (§2.4) and a firewall. |
+| Example | `HTTP_BIND=0.0.0.0` and `HTTP_PORT=8080` gives `http://oee-pi.local:8080` |
+
+#### Database accounts: `POSTGRES_PASSWORD`, `DB_MIGRATOR_PASSWORD`, `DB_APP_PASSWORD`, `DB_REPORTING_PASSWORD` and the matching `…_USER` names — Implemented
+
+| | |
+|---|---|
+| What it does | Passwords for the four database accounts: an administrator account (backups, set-up), an owner account (database structure changes), the application account (day-to-day use, cannot alter or delete production records) and an optional read-only reporting account. |
+| Recommended default | Random values created by `scripts/generate-env.sh`. Reporting password empty (account disabled). Keep the default user names. |
+| When to change it | If `.env` may have been seen by someone who should not have it, change the values and run `docker compose up -d` (the administrator password needs an extra step; see [docs/10 §1.4](10-phase-2-1-security.md#14-rotating-passwords)). Set a reporting password only when a reporting tool needs direct database access (Phase 10). |
+| Effect on production metrics | None. |
+| Risks if set wrongly | Weak passwords make the database easier to break into. Losing `.env` without a copy makes restoring backups on a new machine harder; keep a copy somewhere safe and private. |
+| Example | Generated automatically; nothing to type. |
+
+#### HTTPS settings: `COMPOSE_FILE`, `HTTPS_PORT`, `TLS_CERT_DIR`, `TLS_REDIRECT_PORT`, `TLS_HSTS_MAX_AGE` — Implemented (optional)
+
+See §2.4.
+
+#### Behind another HTTPS proxy: `DJANGO_SECURE_COOKIES`, `DJANGO_BEHIND_TLS_PROXY` — Implemented
+
+| | |
+|---|---|
+| What it does | Tells the application that browsers reach it over HTTPS through a separate proxy, so sign-in cookies are only sent over HTTPS. |
+| Recommended default | `false` (set automatically when using the bundled HTTPS of §2.4). |
+| When to change it | Set both to `true` only if your IT department's own HTTPS proxy sits in front of the system. |
+| Effect on production metrics | None. |
+| Risks if set wrongly | `true` without HTTPS: nobody can sign in. `false` behind an HTTPS proxy: sign-in cookies are not protected as well as they could be. |
+| Example | `DJANGO_SECURE_COOKIES=true` and `DJANGO_BEHIND_TLS_PROXY=true` |
+
+#### Capacity: `GUNICORN_WORKERS`, `GUNICORN_THREADS` — Implemented
+
+| | |
+|---|---|
+| What it does | How many requests the application handles at once. |
+| Recommended default | 2 workers, 4 threads (enough for dozens of tablets). |
+| When to change it | Only if screens become slow with many users on a larger machine. Each extra worker uses roughly 40–60 MB of memory. |
+| Effect on production metrics | None. |
+| Risks if set wrongly | Too many workers on a 2–4 GB Raspberry Pi can run it out of memory. |
+| Example | `GUNICORN_WORKERS=3` on a Pi 5 with 8 GB |
+
+#### Diagnostics: `DJANGO_LOG_LEVEL` — Implemented
+
+| | |
+|---|---|
+| What it does | How much detail appears in `docker compose logs backend`. |
+| Recommended default | `INFO` |
+| When to change it | `DEBUG` briefly while investigating a problem, then back to `INFO`. |
+| Effect on production metrics | None. |
+| Risks if set wrongly | `DEBUG` left on fills logs and the SD card faster. |
+| Example | `DJANGO_LOG_LEVEL=WARNING` on a very quiet installation |
+
+### 2.4 Setting up HTTPS (optional) — Implemented
+
+Use HTTPS whenever operator tablets connect over Wi-Fi or a shared network. You need a certificate for the machine's name: ask your IT department, or follow the options in [docs/10 §3.3](10-phase-2-1-security.md#33-certificate-options).
+
+1. Put the certificate in `certs/tls.crt` and its private key in `certs/tls.key`. Then run `sudo chown 101:101 certs/tls.key && chmod 600 certs/tls.key`.
+2. In `.env`, set:
+   - `COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml` (turns HTTPS on for every command)
+   - `HTTPS_PORT=443` and `TLS_REDIRECT_PORT=` (empty). For a non-standard port use `HTTPS_PORT=8443` and `TLS_REDIRECT_PORT=:8443`.
+   - `DJANGO_ALLOWED_HOSTS` with the name in the certificate.
+3. Run `docker compose up -d --wait` and open `https://<name>`.
+
+| Option | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| `TLS_HSTS_MAX_AGE` | Tells browsers to always use HTTPS for this name, for this many seconds | `0` (off) | After HTTPS has worked reliably for a week, set `31536000` (one year) | None | Turning it on before HTTPS is reliable locks users out until fixed | `TLS_HSTS_MAX_AGE=31536000` |
+| `TLS_CERT_DIR` | Folder holding `tls.crt` and `tls.key` | `./certs` | If certificates are kept elsewhere | None | Wrong folder: the web server does not start | `TLS_CERT_DIR=/etc/oee-certs` |
+
+Renew the certificate before it expires (put a reminder in a calendar): replace the two files and run `docker compose restart frontend`.
+
+## 3. First-Time Site Setup
+
+### 3.1 User accounts — Implemented
+
+Create one account per person, with the role(s) they need:
+
+```sh
+docker compose exec backend python manage.py create_user alex --role operator
+docker compose exec backend python manage.py create_user sam --role supervisor --role reporting
+docker compose exec backend python manage.py create_user it-admin --role administrator
+```
+
+You are asked for the password twice. Passwords must be at least 8 characters and not too common. Running the command again for an existing name updates the password and roles.
+
+| | |
+|---|---|
+| What it does | Creates a person's sign-in and decides what they can do. |
+| Recommended default | One personal account per person; the fewest roles they need. |
+| When to change it | When someone joins, changes job or leaves. To remove access, use the Django admin (§3.2): open the user and untick "Active". |
+| Effect on production metrics | From Phase 3, records show who did what; shared accounts make that meaningless. |
+| Risks if set wrongly | Shared or generic accounts hide who made changes; extra roles let people change things they should not. |
+| Example | Operators get `--role operator`; a team leader gets `--role supervisor --role reporting`. |
+
+### 3.2 Admin account for master data — Implemented
+
+Master data is entered in the Django admin at `/django-admin/`. It needs a separate admin account:
+
+```sh
+docker compose exec backend python manage.py createsuperuser
+```
+
+Use this account only for configuration. It has full rights.
+
+### 3.3 Your site — Implemented
+
+In the Django admin, open **Master data → Sites → Add**.
+
+| Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Code | Short identifier used in imports and reports | – | Set once | None | Changing it later breaks references in your own spreadsheets | `main-works` |
+| Name | Display name | – | Any time | None | None | `Main Works` |
+| Time zone | Local time for shift times and displays | `UTC` | Always set to your location | From Phase 7: shift boundaries and daily totals use it | Wrong zone shifts every shift boundary and daily total by hours | `Europe/London` |
+
+To try the system with fictional data first: `docker compose exec backend python manage.py load_example_site` (creates "Example Site" with cells, products and reason codes; safe to run repeatedly).
+
+## 4. Assembly Cell Configuration
+
+### 4.1 Departments, cells and workstations — Implemented (records only)
+
+In the Django admin: **Departments** (optional grouping), **Assembly cells** (where work is done) and **Stations** (each shared PC or tablet used to record work, usually at one cell).
+
+| | |
+|---|---|
+| What it does | Describes where production happens. Every production record (Phase 3) is tied to a cell and a workstation. |
+| Recommended default | One cell per physical assembly area; one station per device. Give a station its usual cell. |
+| When to change it | When the layout changes. Mark old records inactive instead of deleting them. |
+| Effect on production metrics | OEE and output are reported per cell (Phase 7). Splitting or merging cells changes how results group. |
+| Risks if set wrongly | Two devices sharing one station record make it impossible to tell their work apart. Deleting cells with history is blocked on purpose. |
+| Example | Cell `CELL-01` "Assembly Cell 1"; station `ST-01` "Cell 1 workstation" with cell `CELL-01`; station `ST-02` "Shared tablet" with no fixed cell. |
+
+### 4.2 Workstation options — Planned (Phase 3)
+
+| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Scan-to-start | Scanning a job barcode also starts it, instead of only selecting it | **Off** | Stations with reliable barcode travellers where a scan always means "start now" | None directly; fewer forgotten starts improve time accuracy | Accidental scans start jobs | On for `ST-01` with a fixed scanner |
+| Maximum active sessions | How many jobs can run at once at the station | **1** | Only where one person genuinely runs several jobs in parallel (for example two curing fixtures) | Workstation time is shared between parallel jobs, so per-job time falls | Raising it without need lets time be spread across jobs that were not really running | `2` for a station supervising two automatic fixtures |
+
+## 5. Product and Product Family Configuration
+
+### 5.1 Products, families and operations — Implemented (records only)
+
+In the Django admin: **Product families** (groups of similar products), **Products** and **Operations** (process steps such as "Final assembly").
+
+| | |
+|---|---|
+| What it does | Lists what you make and the steps you perform. Jobs (§6) combine a product, an operation and a quantity. |
+| Recommended default | One product per item you track separately; families only for genuinely similar items. Operations at the level you want targets for. |
+| When to change it | When products are introduced or retired (mark retired items inactive). |
+| Effect on production metrics | Targets (Phase 6) are learned per product and operation, so too-coarse operations blur targets, and too-fine ones take longer to learn. |
+| Risks if set wrongly | Putting unlike products in one family can give misleading fallback targets (see §5.2). |
+| Example | Family `FAM-A` "Widget family A" with products `WIDGET-A100` and `WIDGET-A200`; operations `OP10` "Sub-assembly", `OP20` "Final assembly". |
+
+### 5.2 Product family equivalence — Planned (Phase 6)
+
+| | |
+|---|---|
+| What it will do | Allows a new product to borrow its family's approved target until it has its own (rule R15). |
+| Recommended default | **Off** for every family (products are not assumed to be equally complex). |
+| When to change it | Only for families whose products really take about the same time. |
+| Effect on production metrics | Performance for new products is calculated from the family target instead of being blank. |
+| Risks if set wrongly | A simple and a complex product sharing a target makes one look slow and the other fast. |
+| Example | Turn on for "Cable assemblies, 1 m and 2 m"; leave off for "Control panels". |
+
+## 6. Production Job Configuration
+
+### 6.1 Jobs — Implemented (records only)
+
+In the Django admin: **Production jobs → Add**. Recording work against jobs arrives in Phase 3.
+
+| Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Job number | Identifier printed on the traveller or barcode | – | – | None | Duplicates are refused per site | `J-24017` |
+| Product, operation | What is made and which step | – | – | Determines the target used (Phase 6) | Wrong product gives the wrong target | `WIDGET-A100`, `OP20` |
+| Planned cell | Where the job is expected to run | empty | Optional | None (the actual cell is recorded on each action) | – | `CELL-01` |
+| Quantity mode | Single unit (one item at a time) or batch | – | – | A batch gives one cycle-time sample; single units each give one (rule R1) | Batches entered as single units overstate the number of samples | `BATCH` |
+| Planned quantity | How many to make | 1 for single unit | – | Progress and, later, ETA | Must be at least 1. In this release a single-unit job must have exactly 1 (see [07 §4 C1](07-manufacturing-requirements.md#4-technical-conflicts-and-interpretations-needing-a-decision)). | `40` |
+| External reference | Order or ERP number | empty | Optional | None | – | `SO-55120` |
+
+### 6.2 Job behaviour options — Planned (Phase 3)
+
+| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Quantity entry method | Whether operators enter "units added" or "total so far" | Both allowed; "units added" shown first | Sites that count from a display totaliser prefer "total so far" | None; both produce the same totals | None (the system converts between them) | Show "total so far" first at a cell with a counter |
+| Planned quantity revisions | Supervisors can change the planned quantity during production, with a reason; the original is kept (rule R16) | Supervisors and administrators | – | Progress uses the new target | Allowing operators would let targets be changed without oversight (not offered) | Order increased from 40 to 48 |
+| Completing below plan | Operators can complete a job short, after a confirmation | Allowed with confirmation, flagged | – | Flagged jobs are visible in reports | – | Material shortage: 38 of 40 |
+
+## 7. Shift Calendar Configuration
+
+**Planned (Phase 4 for the calendar, Phase 7 for its use in OEE).** Rules R5 and R8.
+
+| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Shift patterns | Define working shifts per weekday in local time | None until set | When shifts change | Planned Production Time and shift reports come from it | Missing shifts make production appear "outside planned time" | Mon–Fri 06:00–14:00 and 14:00–22:00 |
+| Scheduled breaks | Breaks and meetings inside shifts | None | When break times change | Excluded from Planned Production Time | Unrecorded breaks show as lost time (low Availability) | 10:00–10:15, 12:00–12:30 |
+| Closed days | Holidays and shutdowns | None | Yearly | Excluded from Planned Production Time | – | 25–26 December |
+| Handover count prompt | Ask the incoming shift for the running total | Off | Batch work spanning shifts, to get output per shift | Makes per-shift output exact instead of "reported at completion" | Extra step for operators | On for a batch-heavy cell |
+
+Jobs are never closed automatically at the end of a shift.
+
+## 8. Downtime Configuration
+
+### 8.1 Downtime reason codes — Implemented (records only)
+
+In the Django admin: **Reason codes**, kind "Downtime". Recording downtime arrives in Phase 4.
+
+| Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Code, name | Reason shown to operators | – | – | Reports group losses by reason | Too many similar reasons make reports noisy; aim for 8–15 | `MAT` "Waiting for material" |
+| Category | Groups reasons in reports | empty | – | Pareto charts by category (Phase 9) | – | `Material` |
+| Is planned stop | Marks a reason as a planned stop | Off | For agreed, scheduled stops only | Planned stops will be excluded from Planned Production Time (Phase 7) instead of reducing Availability | Marking real breakdowns as planned hides losses and inflates OEE | `PM` "Planned maintenance" = on |
+
+### 8.2 Pause reasons and classifications — Planned (Phase 3)
+
+Operators press **Pause**, choose a reason, then **Resume** (rule R12). Each reason belongs to one of four fixed classifications; the system, not the operator, decides how each affects OEE.
+
+| Classification | Typical reasons | Proposed treatment during scheduled production |
+|---|---|---|
+| Planned non-production | Team meeting, planned cleaning | Excluded only when the calendar or a supervisor confirms it |
+| Unplanned downtime | Breakdown, waiting for parts | Reduces Availability |
+| Temporary pause | Short personal break | Reduces Availability |
+| Unknown interruption | No reason given | Reduces Availability and is flagged |
+
+| Option | Recommended default | Risk if wrong |
+|---|---|---|
+| Operator-selectable (per reason) | On, except planned non-production reasons | Letting operators pick "planned" reasons freely lets bad shifts be hidden |
+
+### 8.3 Sensor-detected downtime — Planned (Phase 4, optional)
+
+Automatic stop detection from Digital Shoestring sensing modules. Off by default; manual recording always works. Overlapping manual and sensor records count once.
+
+## 9. Scrap and Rework Configuration
+
+### 9.1 Scrap and rework reason codes — Implemented (records only)
+
+In the Django admin: **Reason codes**, kinds "Scrap" and "Rework". Recording arrives in Phase 4.
+
+| | |
+|---|---|
+| What it does | Lists why units are scrapped or need rework. |
+| Recommended default | 5–10 reasons per kind. |
+| When to change it | When new failure modes appear. |
+| Effect on production metrics | Quality reports group by reason. |
+| Risks if set wrongly | "Other" used for most entries makes the data useless. |
+| Example | Scrap `DMG` "Damaged in handling"; rework `SOL` "Solder rework". |
+
+### 9.2 Quality definition for OEE — Planned (Phase 7)
+
+| | |
+|---|---|
+| What it will do | Chooses how the Quality part of OEE is calculated (rule R6). |
+| Recommended default | **First Pass Yield** (good first time ÷ processed). Final yield (including successfully reworked units) is always shown alongside. |
+| When to change it | Only if your industry's convention requires a different, clearly labelled definition. |
+| Effect on production metrics | Changing to final yield raises Quality (rework no longer counts as a loss). |
+| Risks if set wrongly | Comparing sites using different definitions is misleading; the definition is printed next to every OEE figure for that reason. |
+| Example | 10 processed, 8 good first time, 2 reworked and accepted: FPY 80 %, final yield 100 %. |
+
+## 10. Staffing Configuration
+
+**Planned (Phase 3 for recording who worked, Phase 6 for staffing-aware targets).** Rules R7 and R11.
+
+| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Record operator participation | Track who worked on each job and when | On | – | Enables labour minutes and staffing-aware targets | Off: no labour productivity | – |
+| Staffing-aware learning | Learn separate targets for different team sizes | **On** | Off only where team size truly makes no difference | Targets match the team actually present | Off where it matters: one target that is wrong for everyone | – |
+| Staffing arrangements | Group team sizes that work alike | "1 operator", "2 or more operators" | When, for example, 2 and 3 people work at the same speed | Fewer, faster-learning targets | Grouping unlike team sizes blurs targets | "1", "2–3", "4+" |
+
+OEE Performance uses the job's working time, never total labour minutes; labour productivity is reported separately.
+
+## 11. Target Learning Configuration
+
+**Planned (Phases 5 and 6).** Rule R9.
+
+| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Outlier detection | Flags unusually fast or slow timings for review | On, using robust statistical bands | Tighten for very stable processes | Flagged timings do not affect targets until reviewed | Too tight: many timings wait for review. Too loose: bad timings skew targets | – |
+| Suspected interruption threshold | Flags timings that probably include an unrecorded stop | Planned | – | As above | – | – |
+| Exclude rework time | Leaves rework out of learned targets | On | – | Targets reflect normal work | – | – |
+| Who may review | Accept or reject flagged timings | Supervisors | – | – | – | – |
+
+Flagged timings are never deleted automatically. A batch counts as one timing, however many units it contains.
+
+## 12. Standard Approval
+
+**Planned (Phase 6).** Rules R10 and R15.
+
+| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Approval policy | How learned targets become official | **Manual**: a supervisor approves each new target | Automatic and hybrid policies come later | Performance uses only approved targets | – | – |
+| Fallback levels | Where to look when a product has no target of its own: (1) product, (2) product family, (3) operation at the cell, then learning mode | All levels on; family level only for families marked equivalent (§5.2) | Turn off a level you do not trust | More jobs get a Performance figure | Fallbacks hide that a product has no measured target; the source is always shown | – |
+
+Approved targets are versioned. Approving a new one never changes past OEE results.
+
+## 13. OEE Calculation Rules
+
+**Planned (Phase 7).** Definitions are fixed and documented so that the dashboard and Power BI agree (safeguards F and H in [07](07-manufacturing-requirements.md#2-additional-data-safeguards-a-h)):
+
+- **Planned Production Time** = scheduled shift time minus scheduled breaks and agreed planned stops.
+- **Availability** = time actually producing ÷ Planned Production Time.
+- **Performance** = (approved standard time × units processed) ÷ time actually producing. It is blank when there is no approved target (no guessing).
+- **Quality** = First Pass Yield by default (§9.2).
+- **OEE** = Availability × Performance × Quality.
+
+Results affected by unresolved system outages are marked **provisional** (rule R13). There are no settings here other than those in §§7–12.
+
+## 14. Power BI Integration
+
+**Planned (Phase 10).** A read-only reporting interface with incremental refresh. Today:
+
+- A read-only **reporting database account** exists and is disabled unless `DB_REPORTING_PASSWORD` is set. It can read production data but not user accounts or passwords.
+- The database is deliberately **not reachable from the network** in this release, so Power BI cannot connect yet. Do not publish the database port; the Phase 10 interface will provide a supported way in.
+
+## 15. Backup and Restore
+
+**Implemented.** Details and background: [docs/10 §4](10-phase-2-1-security.md#4-database-backups).
+
+### 15.1 Making backups
+
+```sh
+scripts/backup.sh /mnt/oee-backups --keep 14
+```
+
+| Option | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Destination folder | Where backup files go | `./backups` if not given | Always point it at a USB drive or network share, **not the Pi's SD card** | None | Backups on the SD card are lost when the card fails | `/mnt/oee-backups` |
+| `--keep N` | Keeps only the newest N backups in that folder | Not set (keep all) | Set it for automatic backups so the drive does not fill | None | Too small: no older copy to go back to after a problem noticed late | `--keep 14` (two weeks of daily backups) |
+
+### 15.2 Automatic daily backups
+
+Copy and enable the timer described in [docs/10 §4.1](10-phase-2-1-security.md#41-recommended-automated-strategy). Edit the user, installation folder and backup folder in `deploy/systemd/shoestring-oee-backup.service` first. It will not write to the SD card if the backup drive is missing.
+
+### 15.3 Checking backups
+
+```sh
+scripts/verify-backup.sh /mnt/oee-backups/shoestring-oee-20261209T023000Z.dump          # quick
+scripts/verify-backup.sh /mnt/oee-backups/shoestring-oee-20261209T023000Z.dump --full   # test restore
+```
+
+The full check restores into a temporary database next to the live one and removes it afterwards; your live data is not touched. Do it weekly.
+
+### 15.4 Restoring
+
+```sh
+scripts/restore.sh /mnt/oee-backups/shoestring-oee-20261209T023000Z.dump --yes
+```
+
+**Everything recorded after that backup is lost.** The system is unavailable for the minute or two this takes. Keep a copy of `.env` with your backups (somewhere private): a new machine needs it to restore.
+
+## 16. Troubleshooting
+
+**Implemented.** Useful commands: `docker compose ps -a` (status), `docker compose logs <service>` (messages from `db`, `db-init`, `migrate`, `backend` or `frontend`).
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `docker compose up` says `required variable DB_APP_PASSWORD is missing` | Upgraded without updating `.env` | `scripts/generate-env.sh --upgrade`, then start again |
+| `db-init` exits with "password authentication failed" | `POSTGRES_PASSWORD` in `.env` differs from the one the database was created with | Put the original value back in `.env` (from your private copy). Also check that no `POSTGRES_PASSWORD` is set in the terminal environment, which overrides `.env` |
+| Backend keeps restarting, log says "Refusing to serve: database role … is a superuser" | The backend is configured with the administrator account | Do not point `DB_APP_USER` at the administrator account; keep the defaults |
+| Browser shows "Bad Request (400)" | The name typed is not in `DJANGO_ALLOWED_HOSTS` | Add it (§2.3) and run `docker compose up -d` |
+| Sign-in fails with "403 Forbidden" | Address not trusted (proxy or non-standard port) | Add the full address to `DJANGO_CSRF_TRUSTED_ORIGINS` (§2.3) |
+| Tablets cannot reach the system | `HTTP_BIND=127.0.0.1` or a firewall | Set `HTTP_BIND=0.0.0.0`, add the host name, check the firewall |
+| HTTPS: `frontend` restarts, log mentions `tls.key` | Key missing or not readable | Check `certs/tls.crt` and `certs/tls.key` exist; `sudo chown 101:101 certs/tls.key` |
+| Browser warns the certificate is not trusted | Devices do not trust the issuing CA, or the name does not match | Install your site CA on the devices, or use a certificate for the exact name |
+| Backup says "pg_restore cannot read the dump" | Disk full or interrupted | Free space on the backup drive and run it again |
+| Restore refuses with "Checksum mismatch" | The backup file is damaged | Use an older backup; check the drive |
+| Automatic backup did not run | Backup drive not mounted, or timer not enabled | `systemctl list-timers`, `journalctl -u shoestring-oee-backup.service` |
+
+---
+
+## Appendix A: Example configurations
+
+Synthetic examples. Settings marked *(planned)* cannot be configured yet.
+
+### A. Manual single-unit assembly
+
+A small cell building control boxes one at a time, two shared tablets, no scanners, one day shift.
+
+| Area | Setting |
+|---|---|
+| Installation | `HTTP_BIND=0.0.0.0`, `DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,oee-pi.local`, HTTPS with an IT-issued certificate |
+| Cells and stations | Cell `ASSY-1`; stations `TAB-1`, `TAB-2` with cell `ASSY-1`; scan-to-start off *(planned)* |
+| Products | Family `CTRL` (not equivalent *(planned)*), products `CTRL-S`, `CTRL-L`; operation `OP20` "Final assembly" |
+| Jobs | Quantity mode single unit, planned quantity 1 |
+| Calendar *(planned)* | Mon–Fri 07:30–16:00; breaks 10:00–10:15 and 12:30–13:00 |
+| Downtime reasons | `MAT` Waiting for material, `QRY` Engineering query, `TOOL` Tool fault; `MTG` Team meeting as a planned stop |
+| Learning *(planned)* | Manual approval; staffing-aware on (sometimes two people build large boxes) |
+| Backups | Daily timer, USB drive, `--keep 14` |
+
+### B. Batch manufacturing
+
+Batches of 50–500 sleeves, two shifts, travellers with barcodes, counts entered as running totals.
+
+| Area | Setting |
+|---|---|
+| Cells and stations | Cells `PRESS-1`, `PACK-1`; one PC per cell with a USB barcode scanner; scan-to-start on for `PRESS-1` *(planned)* |
+| Jobs | Quantity mode batch; planned quantity from the order |
+| Quantity entry *(planned)* | "Total so far" shown first; handover count prompt on |
+| Calendar *(planned)* | 06:00–14:00 and 14:00–22:00, Mon–Fri |
+| Scrap and rework reasons | Scrap `DIM` Out of tolerance, `DMG` Damaged; rework `DEB` Deburr |
+| Quality *(planned)* | First Pass Yield in OEE, final yield shown |
+| Backups | Daily to a NAS share, `--keep 30`, monthly copy kept for a year |
+
+### C. Automated production with sensors
+
+A semi-automatic machine with a Digital Shoestring sensing module detecting stops; one operator loads and unloads.
+
+| Area | Setting |
+|---|---|
+| Cells and stations | Cell `AUTO-1`; station `AUTO-1-HMI` |
+| Downtime *(planned)* | Sensor detection on for `AUTO-1`; operator must give a reason for sensor-detected stops; overlapping operator and sensor stops count once |
+| Workstation *(planned)* | Maximum active sessions 1 |
+| Learning *(planned)* | Outlier detection on; rework time excluded |
+| Security | HTTPS on; the sensing module will connect with its own credentials when MQTT is introduced |
+
+## Appendix B: Recommended defaults at a glance
+
+| Setting | Default | Status |
+|---|---|---|
+| `HTTP_BIND` / `HTTP_PORT` | `127.0.0.1` / `8080` | Implemented |
+| HTTPS | Off; recommended for any networked use | Implemented (optional) |
+| `TLS_HSTS_MAX_AGE` | `0`, raise after HTTPS proves reliable | Implemented |
+| Reporting database account | Disabled | Implemented |
+| Backups | Daily, off the SD card, `--keep 14`, weekly `--full` check | Implemented (timer optional) |
+| Scan-to-start | Off | Planned |
+| Maximum active sessions per workstation | 1 | Planned |
+| Quantity entry | Both methods; "units added" first | Planned |
+| Planned-quantity revisions | Supervisors and administrators | Planned |
+| Operators choosing planned-stop pause reasons | Not allowed | Planned |
+| Staffing-aware learning | On | Planned |
+| Standard approval | Manual | Planned |
+| Family-level fallback | Off per family until marked equivalent | Planned |
+| OEE Quality | First Pass Yield | Planned |

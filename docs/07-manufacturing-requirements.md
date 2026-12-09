@@ -1,0 +1,502 @@
+# 07 – Manufacturing Requirements Baseline
+
+Phase 2.1 deliverable. This is the formal requirements baseline for Shoestring OEE: the 16 manufacturing rules approved by Przem on 2026-12-09, plus the cross-cutting data safeguards. They are **permanent requirements**. Later phases implement them; they do not reinterpret them. If an implementation finds a technical conflict, it records it in §4 and asks for a decision instead of choosing silently.
+
+How to read each rule:
+
+| Field | Meaning |
+|---|---|
+| Approved rule | The approved text, verbatim. This is the source of truth. |
+| Business purpose | Why the rule exists, in plain manufacturing terms. |
+| Approved behaviour | What the system does, restated as testable behaviour. Nothing here goes beyond the approved text; where detail is a design proposal it says so and points to [09](09-phase-3-design.md). |
+| Configuration options | Settings an administrator can change, with the default. All are **planned** until the admin guide ([08](08-admin-configuration-guide.md)) marks them implemented. |
+| Data requirements | What must be stored to deliver and audit the behaviour. |
+| Validation safeguards | What the system must reject, flag or prevent. |
+| Acceptance criteria | Checks that must pass (as automated tests where possible) before the rule counts as delivered. |
+| Implementation phase | Phase(s) from the [roadmap](03-development-roadmap.md) that deliver it. |
+
+Terms: a **job** is a planned piece of work (product, operation, planned quantity). A **session** is a period when a job is actively being worked at a workstation. A **workstation** is the `Station` record (a shared PC or tablet, usually at one assembly cell). **Processed** units are units that went through the operation, whatever their quality outcome (see [04 §7](04-data-architecture.md#7-production-quantity-model)).
+
+## Contents
+
+1. [The 16 rules](#1-the-16-rules)
+2. [Additional data safeguards](#2-additional-data-safeguards-a-h)
+3. [Traceability: rules to phases](#3-traceability-rules-to-phases)
+4. [Technical conflicts and interpretations needing a decision](#4-technical-conflicts-and-interpretations-needing-a-decision)
+5. [Phase 2 open questions (04 §12) resolved by these rules](#5-phase-2-open-questions-04-12-resolved-by-these-rules)
+
+## 1. The 16 rules
+
+### R1 – Production job types
+
+**Approved rule.** Support single-unit and batch production with one consistent production model. Single-unit jobs default to quantity 1. Batch jobs support configurable quantities. A batch-level cycle-time observation must not be counted as multiple independent observations.
+
+**Business purpose.** Many cells build one item at a time; others build batches. Both must flow through the same screens, events and reports so results are comparable. Learning from a batch of 50 as if it were 50 separate timings would make the standard look far more certain than it is.
+
+**Approved behaviour.**
+- One job model with a quantity mode: `SINGLE_UNIT` or `BATCH`.
+- A new single-unit job gets planned quantity 1 unless the user enters another value (see conflict C1 in §4: Phase 2 currently forces exactly 1).
+- A batch job takes the planned quantity entered by the user.
+- A batch produces **one** cycle-time observation (elapsed productive time divided by units gives time per unit, but the observation carries a weight of one, not N).
+
+**Configuration options.** Default quantity mode per product or operation (planned; default `SINGLE_UNIT`). Default batch size per product (planned; no default, must be entered).
+
+**Data requirements.** Job: quantity mode, planned quantity. Observation (Phase 5): job, units covered, observation count = 1 for a batch.
+
+**Validation safeguards.** Planned quantity ≥ 1. Learning code must never multiply a batch observation by its quantity when counting samples.
+
+**Acceptance criteria.**
+1. Creating a single-unit job without a quantity stores planned quantity 1.
+2. A batch job stores the entered quantity.
+3. Both job types use the same start, pause, quantity and complete commands.
+4. A completed batch of N units yields exactly one observation with `units = N` and a sample weight of 1.
+
+**Implementation phase.** Job model and commands: Phase 3. Observation weighting: Phase 5.
+
+### R2 – Production start methods
+
+**Approved rule.** Support manual job selection, barcode job selection, manual Start button, configurable scan-to-start. Barcode scanning is optional; manual operation works without scanners. Both methods use the same backend production-start command. Scan-to-start must be explicitly enabled by workstation configuration.
+
+**Business purpose.** Some sites have barcode travellers, many do not. The system must be usable with a mouse or touchscreen alone, and scanners must not create a second, differently behaving path.
+
+**Approved behaviour.**
+- The operator can pick a job from a list or search box, or scan its barcode; both just *select* the job.
+- Starting always requires pressing Start, unless the workstation has scan-to-start enabled, in which case a successful scan both selects and starts.
+- Every start, whichever way it was triggered, calls the same backend start command; the event records how it was triggered (`source` = `OPERATOR_UI` or `SCANNER`).
+
+**Configuration options.** Per workstation: `scan_to_start` (planned; default **off**). Per site: barcode patterns used to recognise a job number (planned; default: the scanned text is the job number).
+
+**Data requirements.** Workstation setting `scan_to_start`. Start event: job, workstation, source, operator, occurred time.
+
+**Validation safeguards.** A scan for an unknown job, a completed job or a job at another site is rejected with a clear message and starts nothing. Scan-to-start on a workstation that has not enabled it only selects.
+
+**Acceptance criteria.**
+1. With no scanner, an operator can select and start a job.
+2. A scan selects a job and does not start it while `scan_to_start` is off.
+3. With `scan_to_start` on, one scan starts the job.
+4. API tests prove that UI and scanner starts produce identical event shapes apart from `source`.
+
+**Implementation phase.** Phase 3 (the start command, keyboard-wedge barcode input and the workstation setting). Pi-attached scanner service: later (optional module).
+
+### R3 – Quantity reporting
+
+**Approved rule.** Support completion-only and incremental quantity recording. Operators may enter additional quantity or cumulative completed quantity; the backend distinguishes these methods. Prevent duplicate quantity reporting. Preserve all quantity events.
+
+**Business purpose.** Some operators count as they go, others only at the end. Some think "I did 5 more", others "I have done 35 so far". Both are natural; neither may double-count, and the record must show exactly what was entered.
+
+**Approved behaviour.**
+- Quantity can be entered during the job (incremental) or only when completing it (completion-only).
+- Each entry states its method: `ADDITIONAL` ("5 more") or `CUMULATIVE` ("35 in total").
+- The backend converts a cumulative entry into the increment since the last known total and stores both the entered value and the derived increment.
+- A retried submission (same idempotency key) returns the original result and creates nothing.
+- Quantity events are never deleted or edited; mistakes are corrected with a correcting event.
+
+**Configuration options.** Per site or operation: allowed entry methods (planned; default both) and default method shown to operators (planned; default `ADDITIONAL`). Per site: whether completion requires a final quantity (planned; default yes).
+
+**Data requirements.** Quantity event: entry method, entered value, derived increment, running total after the event, idempotency key, operator, workstation, time.
+
+**Validation safeguards.** A cumulative value lower than the current total is rejected (it is a correction, which a supervisor records). Zero increments are rejected. Repeated keys never create a second event; a reused key with different content is rejected (HTTP 409).
+
+**Acceptance criteria.**
+1. Entering ADDITIONAL 5 then CUMULATIVE 12 gives a total of 12 and increments 5 and 7.
+2. Submitting the same command twice yields one event.
+3. A cumulative value below the current total is rejected with an explanatory error.
+4. Every entry is visible in the job's event history with its method and entered value.
+
+**Implementation phase.** Phase 3.
+
+### R4 – Downtime capture
+
+**Approved rule.** Support manual downtime recording and optional automatic sensor detection. Manual is the initial implementation. Automatic detection may integrate with Digital Shoestring sensing modules. Both use one authoritative downtime event model. Overlapping detections must not duplicate downtime losses.
+
+**Business purpose.** Lost time is the biggest OEE loss at most small sites. Operators can always record it; sensors, where fitted, catch what people miss. Counting the same stoppage twice (operator plus sensor) would overstate losses.
+
+**Approved behaviour.**
+- Operators record downtime start, end and reason.
+- Sensor events (later) arrive as the same downtime event types with `source = SENSOR`.
+- Downtime loss for any period is the **union** of overlapping downtime intervals at a cell, so overlapping operator and sensor records count once.
+
+**Configuration options.** Per cell: sensor source enabled (planned; default off). Per site: whether a sensor-detected stop needs an operator reason (planned; default yes).
+
+**Data requirements.** Downtime events: cell, start, end, reason, source, operator or sensor id. Interval engine output with links to contributing events.
+
+**Validation safeguards.** End before start is rejected. Overlaps are merged, never summed. Open-ended downtime is flagged rather than silently closed.
+
+**Acceptance criteria.**
+1. Manual downtime 10:00–10:20 plus sensor downtime 10:10–10:30 reports 30 minutes of loss.
+2. Both original records are retained and traceable.
+3. With sensors disabled, all downtime functions work manually.
+
+**Implementation phase.** Manual: Phase 4. Sensor integration: Phase 4 as an optional module, or later.
+
+### R5 – Planned and unplanned time
+
+**Approved rule.** Configurable production calendars and downtime classifications. Scheduled non-production periods may be excluded from Planned Production Time. Downtime during scheduled production normally reduces Availability. Operators must not be able to improve OEE by arbitrarily reclassifying downtime. Classification corrections require appropriate permissions and audit history.
+
+**Business purpose.** OEE is only fair if breaks and unscheduled periods are excluded, and only trustworthy if people cannot make a bad shift look good by relabelling stoppages.
+
+**Approved behaviour.**
+- A production calendar per site (and optionally per cell) defines scheduled production and scheduled non-production periods (breaks, meetings, closed days).
+- Scheduled non-production periods may be excluded from Planned Production Time (PPT).
+- Downtime inside scheduled production reduces Availability unless its classification says otherwise.
+- Changing a classification after it was recorded is a correction: it needs the supervisor (or higher) role and is stored as a new event referencing the original.
+
+**Configuration options.** Calendar patterns and exceptions (planned). Downtime classifications and their OEE treatment (planned; Phase 2 already stores `is_planned_stop` on downtime reason codes, default false). Which roles may correct classifications (planned; default supervisor and administrator).
+
+**Data requirements.** Calendar periods in the site time zone. Reason code classification and OEE treatment. Correction events with who, when and why.
+
+**Validation safeguards.** Operators cannot change an existing classification. See conflict C3 (§4) for the operator's *first* choice of a pause reason. Calendar edits must not silently change already-reported periods (see safeguard G).
+
+**Acceptance criteria.**
+1. A 30-minute scheduled break is excluded from PPT.
+2. 30 minutes of unplanned downtime in scheduled time reduces Availability by that amount.
+3. An operator attempt to reclassify downtime is rejected (HTTP 403); a supervisor correction is stored with audit fields and the original is kept.
+
+**Implementation phase.** Classification and corrections: Phase 4. Calendars and PPT: Phase 4 (model) and Phase 7 (OEE).
+
+### R6 – Scrap and rework
+
+**Approved rule.** Support first-pass good quantity, final accepted quantity, scrap quantity, rework-required quantity, reworked-and-accepted quantity. Default OEE Quality uses First Pass Yield. Report final yield separately. Do not double-count reworked units. Preserve quality event history. Alternative quality definitions must be clearly labelled and versioned.
+
+**Business purpose.** Rework hides lost capacity. Counting a reworked unit as good first time flatters quality; counting it twice inflates output.
+
+**Approved behaviour.** Implemented as the Phase 2 quantity model ([04 §7](04-data-architecture.md#7-production-quantity-model), `engines/quantities.py`):
+- processed = first-pass good + rework required + first-pass scrap + awaiting disposition;
+- final accepted = first-pass good + reworked-and-accepted;
+- scrap = first-pass scrap + rework scrap;
+- OEE Quality (default) = First Pass Yield = first-pass good ÷ processed;
+- final yield = final accepted ÷ processed, reported separately.
+
+**Configuration options.** Quality definition used for OEE (planned; default `FPY_V1`; alternatives must have a distinct label and version, for example `FINAL_YIELD_V1`).
+
+**Data requirements.** Quantity events by category (`FIRST_PASS_GOOD`, `REWORK_REQUIRED`, `FIRST_PASS_SCRAP`, `REWORK_ACCEPTED`, `REWORK_SCRAP`; already in the event schema). OEE results store the quality definition and version used.
+
+**Validation safeguards.** Dispositions exceeding processed units, or rework outcomes exceeding rework required, are flagged (`dispositions_exceed_processed`, `rework_outcomes_exceed_rework_required`) and FPY is withheld rather than shown wrongly. A reworked unit never adds to processed.
+
+**Acceptance criteria.**
+1. 10 processed, 8 good, 2 rework, then 1 rework accepted and 1 rework scrap gives FPY 80 %, final yield 90 %, scrap 1, processed 10. (Covered by existing tests in `tests/test_quantities.py`.)
+2. Every OEE figure shows which quality definition produced it.
+
+**Implementation phase.** Model: Phase 2 (done). Recording: Phase 4. OEE use: Phase 7.
+
+### R7 – Multiple operators
+
+**Approved rule.** Support single-operator and team-based production. Record job elapsed time, net productive time, operator participation intervals, labour minutes where available. OEE Performance uses productive elapsed time, not accumulated labour minutes. Labour Productivity is reported separately. Prevent overlapping operator intervals from being double-counted.
+
+**Business purpose.** Two people working for one hour on a job is one hour of cell time but two hours of labour. Mixing these up doubles apparent time and halves apparent performance.
+
+**Approved behaviour.**
+- A job records elapsed time (first start to completion), net productive time (time in active sessions minus downtime and pauses), and who took part when.
+- Operators join and leave a session; each gives a participation interval.
+- Labour minutes = sum of participation intervals, where operators are identified.
+- OEE Performance uses net productive elapsed time. Labour Productivity is a separate figure.
+- If one operator has overlapping intervals (for example recorded on two workstations), the overlap counts once for that operator.
+
+**Configuration options.** Per site: whether operator participation is recorded (planned; default on when operators are identified). See open decision D1 (§4) on how operators identify themselves.
+
+**Data requirements.** Session intervals, participation intervals (operator, session, start, end), derived elapsed, productive and labour minutes.
+
+**Validation safeguards.** Labour minutes are never used as the Performance time base. Per-operator overlaps are merged.
+
+**Acceptance criteria.**
+1. Two operators on one job for 60 minutes give 60 productive minutes and 120 labour minutes.
+2. An operator recorded on two overlapping sessions for 30 minutes contributes 30 labour minutes, not 60.
+3. Performance for that hour uses 60 minutes.
+
+**Implementation phase.** Participation capture: Phase 3 (first milestone uses the signed-in operator only; team join/leave is milestone 3b in [09](09-phase-3-design.md)). Labour productivity reporting: Phase 7.
+
+### R8 – Multiple shifts
+
+**Approved rule.** Jobs may remain open across shifts; do not auto-close at shift end. Record production activity separately per shift. Support operator handovers, shift-based productive time, downtime and output, and shift-level OEE. Split reporting intervals at shift boundaries. Exclude scheduled non-production periods according to the production calendar.
+
+**Business purpose.** Long jobs span shifts. Each shift needs its own fair picture without anyone having to close and reopen jobs.
+
+**Approved behaviour.**
+- Shift end never closes or completes a job. An active session continues until someone pauses, switches or completes.
+- Reports split time, downtime and output at shift boundaries from the calendar.
+- A handover is recorded when the next shift's operator takes over the session.
+
+**Configuration options.** Shift patterns in the calendar (planned). Whether to prompt for a cumulative count at handover (planned; default off; see conflict C2).
+
+**Data requirements.** Shift definitions in the site time zone. Session and quantity events with times precise enough to split. Handover events (operator change).
+
+**Validation safeguards.** Intervals crossing midnight or a daylight-saving change are split correctly (calendar stored in local time, computed in UTC). Output entered only at completion is attributed as described in C2 and flagged.
+
+**Acceptance criteria.**
+1. A job running 06:00–18:00 across a 14:00 shift change remains open and appears in both shifts' productive time (8 h and 4 h).
+2. Downtime 13:50–14:10 is split 10/10 minutes between shifts.
+3. A night shift crossing a daylight-saving change has the correct length.
+
+**Implementation phase.** No auto-close and handover events: Phase 3. Calendar and shift splitting: Phase 4 (model) and Phase 7 (reports).
+
+### R9 – Learning observation quality
+
+**Approved rule.** Target Learning uses configurable data-quality rules. Support valid productive-time observations, recorded downtime exclusions, rework-time identification, statistical outlier detection, suspected interruption flags, authorised observation review, audit history. Flag unusually fast and slow observations. Do not automatically delete outliers. Do not treat batch quantity as independent observation count.
+
+**Business purpose.** Standards learned from bad data are worse than none. Unusual timings should be questioned by a person, not silently used or silently thrown away.
+
+**Approved behaviour.**
+- Observations are built from productive time with recorded downtime removed.
+- Time spent on rework is identified and excluded from learning by default.
+- Statistical outliers (fast and slow) and suspected interruptions are flagged, not deleted.
+- An authorised user can accept or reject flagged observations; every decision is audited.
+- A batch is one observation (R1).
+
+**Configuration options.** Outlier method and thresholds (planned; default robust median/MAD bands). Suspected-interruption threshold (planned). Whether rework time is excluded (planned; default excluded). Who may review (planned; default supervisor).
+
+**Data requirements.** Observation records with validity flags, reasons, reviewer, decision, timestamps; links to source events.
+
+**Validation safeguards.** No hard delete of observations. Flagged observations are excluded from learning until reviewed, unless configuration says otherwise.
+
+**Acceptance criteria.**
+1. An observation five times the median is flagged slow and excluded pending review.
+2. Rejecting it records reviewer and reason; the observation still exists.
+3. A batch of 20 contributes one sample.
+
+**Implementation phase.** Phase 5 (observations and flags), Phase 6 (review workflow in learning).
+
+### R10 – Standard approval policy
+
+**Approved rule.** Configurable approval policies: manual, automatic, hybrid. Initial default: manual. Automatic and hybrid may come in later phases. All approved standards are versioned. Maintain approved standard cycle time and rolling observed cycle time. The rolling average must not silently overwrite an approved standard. Historical OEE must remain reproducible.
+
+**Business purpose.** The standard defines what "100 % performance" means. Changing it must be a deliberate, recorded decision, and last month's OEE must not change because this month's standard did.
+
+**Approved behaviour.**
+- Each standard has numbered versions with effective dates; approval creates a new version.
+- The rolling observed cycle time is shown next to the approved standard, never copied into it automatically under the manual policy.
+- OEE for a period uses the standard version effective at that time.
+
+**Configuration options.** Approval policy (planned; default `MANUAL`; `AUTOMATIC` and `HYBRID` in later phases). Rolling window size (planned).
+
+**Data requirements.** Standard versions (value, effective from, approved by, approved at, source observations, policy). OEE results reference the standard version used.
+
+**Validation safeguards.** No code path updates an approved standard value in place. Recomputing past OEE uses historical versions.
+
+**Acceptance criteria.**
+1. Approving a new standard creates version N+1; version N is unchanged.
+2. OEE for last week is identical before and after the approval.
+3. Under `MANUAL`, the rolling average changes but the approved standard does not.
+
+**Implementation phase.** Phase 6 (standards and approval), Phase 7 (OEE references).
+
+### R11 – Staffing-aware learning
+
+**Approved rule.** Support standards for single-operator, multiple-operator and configurable shared staffing arrangements. Staffing-aware learning is enabled by default. Record actual staffing intervals. Do not combine incompatible staffing observations without explicit configuration. Avoid unnecessary separate standards for every staffing combination.
+
+**Business purpose.** A job built by two people is faster than by one. Mixing the two produces a standard right for neither.
+
+**Approved behaviour.**
+- Staffing (how many operators took part) is recorded from participation intervals (R7).
+- Observations are grouped by staffing arrangement; by default each arrangement learns separately.
+- Administrators define arrangements (for example "1 operator", "2–3 operators", "shared with another cell") so similar staffing shares a standard without one per exact head count.
+
+**Configuration options.** Staffing-aware learning (planned; default **on**). Staffing arrangement definitions (planned; default "1 operator" and "2 or more operators").
+
+**Data requirements.** Staffing per observation (derived from participation intervals). Arrangement definitions and their version.
+
+**Validation safeguards.** Observations from different arrangements are combined only if an arrangement definition explicitly groups them.
+
+**Acceptance criteria.**
+1. With defaults, single- and two-operator observations for the same product and operation produce two separate learning streams.
+2. After an administrator groups 2 and 3 operators, those observations share one stream.
+
+**Implementation phase.** Staffing capture: Phase 3 (participation). Learning: Phase 6.
+
+### R12 – Production pauses
+
+**Approved rule.** Configurable pause classifications including planned non-production, unplanned downtime, temporary pause, unknown interruption. Initial operator workflow: Pause, then Select Reason, then Resume. The backend determines the OEE treatment. Unclassified pauses during planned production must not silently disappear from Availability losses. Preserve audit history.
+
+**Business purpose.** Operators need a quick, honest way to stop the clock. Unexplained stops are still lost time and must show up.
+
+**Approved behaviour.**
+- The operator presses Pause (recorded immediately), then chooses a reason (can be done later), then presses Resume.
+- Each reason belongs to a classification; the backend maps the classification to its OEE treatment. The operator never chooses an OEE treatment directly.
+- A pause without a reason is classified `UNKNOWN_INTERRUPTION` and, during planned production, counts as an Availability loss.
+
+**Configuration options.** Pause reasons and their classification (planned; four classifications fixed: `PLANNED_NON_PRODUCTION`, `UNPLANNED_DOWNTIME`, `TEMPORARY_PAUSE`, `UNKNOWN_INTERRUPTION`). OEE treatment per classification (planned; proposed defaults in [09 §6](09-phase-3-design.md)). Which reasons operators may choose (planned; see C3).
+
+**Data requirements.** Pause events (start, end), reason-set events, classification and treatment version applied.
+
+**Validation safeguards.** A pause cannot be resumed twice; a reason cannot be set on a pause that does not exist. Later reason changes are corrections with audit history.
+
+**Acceptance criteria.**
+1. Pause, no reason, resume after 10 minutes during scheduled production: 10 minutes of Availability loss flagged unclassified.
+2. Setting a reason later changes the classification and keeps both events.
+3. The API rejects a request that tries to set an OEE treatment directly.
+
+**Implementation phase.** Pause/reason/resume workflow: Phase 3. OEE treatment: Phase 7.
+
+### R13 – System failure recovery
+
+**Approved rule.** Implement Recovery Mode: preserve active jobs; detect interrupted sessions; flag uncertain production intervals; allow authorised reconciliation; preserve original events; prevent duplicate submissions; exclude unresolved intervals from trusted learning observations; flag affected OEE as provisional. Do not assume connectivity loss means production stopped. Do not assume production continued throughout an outage.
+
+**Business purpose.** Power cuts, Wi-Fi drops and restarts happen. Afterwards nobody should lose their job state, and nobody should have to pretend they know exactly what happened during the gap.
+
+**Approved behaviour.**
+- After a restart, active and paused sessions are exactly as they were (they are derived from stored events).
+- A session with no activity for longer than a threshold, or spanning a server outage, is marked **interrupted**; the gap is an **uncertain interval**.
+- A supervisor reconciles the interval (for example "production continued", "stopped at 10:40", "unknown"); the reconciliation is a new event and the originals stay.
+- Client retries after reconnecting reuse their idempotency keys, so nothing is recorded twice.
+- Unresolved intervals are excluded from learning and make affected OEE figures provisional.
+
+**Configuration options.** Inactivity threshold for "interrupted" (planned; proposed default 30 minutes during an active session). Who may reconcile (planned; default supervisor).
+
+**Data requirements.** Server heartbeat or start-up records to detect outages; interruption and reconciliation events; provisional flags on derived intervals.
+
+**Validation safeguards.** The system never auto-fills an outage as running or as stopped. Reconciliation cannot delete events.
+
+**Acceptance criteria.**
+1. Restarting the stack mid-session leaves the session active, and the outage gap is flagged uncertain.
+2. Resubmitting a command after reconnect returns the original event.
+3. Until reconciled, the interval is excluded from observations and the OEE result is marked provisional.
+
+**Implementation phase.** Preservation and duplicate prevention: Phase 2 (event store, idempotency; done). Detection and reconciliation: Phase 3 (milestone 3c). Learning and OEE flags: Phases 5 and 7.
+
+### R14 – Multiple open jobs
+
+**Approved rule.** Support multiple unfinished jobs at one workstation. Default: one active production session per workstation. Allow switching between jobs; automatically suspend the previous active session; do not automatically complete the job. Support configurable parallel production where genuinely required. Prevent double-counting workstation time.
+
+**Business purpose.** Operators often wait on parts and swap to another job. Switching must be one action, must not lose or complete the first job, and must not count the same minutes twice.
+
+**Approved behaviour.**
+- A workstation may have many open (started, unfinished) jobs, but by default only one **active** session.
+- Starting or resuming another job at that workstation suspends the active session in the same transaction (a `SESSION_SUSPENDED` event with reason "switched"), leaving its job open.
+- Where parallel production is enabled for a workstation, several sessions may be active at once and workstation time is allocated so that it is never counted more than once (see C4).
+
+**Configuration options.** Per workstation: `max_active_sessions` (planned; default 1). Parallel time allocation method (planned; proposed default: equal split; see C4).
+
+**Data requirements.** Session events with workstation, job and suspension reason.
+
+**Validation safeguards.** Two concurrent start commands at one workstation cannot both succeed (database-level locking). Total productive time attributed across sessions at a workstation never exceeds the workstation's elapsed time.
+
+**Acceptance criteria.**
+1. Start job A, then start job B on the same workstation: A is suspended and still open, B is active.
+2. Two simultaneous starts of different jobs at one workstation leave exactly one active session.
+3. With parallel production on, two sessions active for 60 minutes are attributed 60 workstation minutes in total.
+
+**Implementation phase.** Phase 3.
+
+### R15 – Standard hierarchy
+
+**Approved rule.** Configurable standard resolution. Preferred hierarchy: (1) product + operation + cell + staffing; (2) product family + operation + cell + staffing; (3) operation + cell + staffing; (4) Learning Mode. Administrators may disable fallback levels. Fallback standards must be approved. Clearly identify the standard source. Continue collecting item-specific observations when using fallback standards. Do not assume all products in a family have equivalent assembly complexity.
+
+**Business purpose.** New products need a target from day one, but a family-level guess must be visible as a guess and must not stop the system learning the real value.
+
+**Approved behaviour.**
+- To find the standard for a job, try levels 1 → 3 in order and use the first **approved** standard found; if none, the job runs in Learning Mode (no Performance figure).
+- Each result says which level it came from.
+- Observations are always stored against the full product + operation + cell + staffing key, even when a fallback was used.
+
+**Configuration options.** Enabled fallback levels (planned; default all enabled). Per product family: "products are equivalent for standards" (planned; default **no**, so level 2 is only used for families an administrator has marked as comparable).
+
+**Data requirements.** Standards keyed at each level; resolution result (level, standard version) stored with OEE results.
+
+**Validation safeguards.** Unapproved standards are never used. Disabled levels are skipped.
+
+**Acceptance criteria.**
+1. With only an approved family standard and the family marked comparable, a new product resolves to level 2 and says so.
+2. Disabling level 2 makes the same job resolve to level 3 or Learning Mode.
+3. Observations from that job are stored under the product-level key.
+
+**Implementation phase.** Phase 6.
+
+### R16 – Planned quantity
+
+**Approved rule.** Every job requires a planned quantity. Single-unit default 1; batch quantity configurable. Allow authorised quantity revisions during production: preserve original planned quantity; record revised planned quantity, revision timestamp, revision reason, authorised user; recalculate progress and ETA. Prevent planned quantity being reduced below already processed quantity. No open-ended jobs in the initial release.
+
+**Business purpose.** Progress and ETA need a target. Orders change, so the target can change, but only deliberately and with a record.
+
+**Approved behaviour.**
+- A job cannot be created without a planned quantity (≥ 1).
+- A supervisor or administrator can revise it during production; each revision keeps the original and records new value, time, reason and user.
+- Progress (and ETA, once it exists in Phase 7) use the current planned quantity.
+- A revision below the processed quantity is rejected.
+
+**Configuration options.** Roles allowed to revise (planned; default supervisor and administrator). Whether a revision reason is mandatory (fixed: yes).
+
+**Data requirements.** Job original planned quantity; revision records or events (old value, new value, reason, user, time).
+
+**Validation safeguards.** Planned quantity ≥ 1 and ≥ processed quantity. Operators cannot revise. No job type without a planned quantity.
+
+**Acceptance criteria.**
+1. Revising 10 → 12 with a reason keeps 10 as original and shows 12 as current, with audit fields.
+2. Revising below processed is rejected (HTTP 409 with an explanation).
+3. An operator revision attempt is rejected (HTTP 403).
+
+**Implementation phase.** Phase 3 (Phase 2 already enforces a planned quantity ≥ 1; revisions arrive with the Phase 3 job commands).
+
+## 2. Additional data safeguards (A–H)
+
+These apply to every rule and every phase.
+
+| Id | Safeguard | How it is (or will be) enforced |
+|---|---|---|
+| A | Event integrity: append-only production events; corrections auditable. | Phase 2: database trigger rejects UPDATE/DELETE/TRUNCATE. Phase 2.1: the runtime database role has no UPDATE/DELETE/TRUNCATE privilege on events and cannot alter or disable the trigger (tested in `tests/test_db_privileges.py`). Corrections are `EVENT_CORRECTED`/`EVENT_VOIDED` events referencing the original. |
+| B | Idempotency: repeated commands must not create duplicate events. | Phase 2: unique `idempotency_key` with request fingerprint; reuse with different content returns 409. Phase 3 command endpoints require an `Idempotency-Key` header. |
+| C | Quantity integrity: do not double-count production, scrap or rework. | Phase 2 quantity engine (dispositions never add to processed). Phase 3 cumulative/additional handling (R3). |
+| D | Time integrity: do not double-count overlapping productive intervals. | Phase 3: one active session per workstation by default and transactional switching (R14); per-operator interval merging (R7). Phase 4: downtime interval union (R4). |
+| E | Data quality: missing or uncertain information must not silently produce valid-looking KPIs. | Quantity engine flags; unknown interruptions (R12); provisional OEE (R13); "no standard means no Performance" (R15). |
+| F | OEE definitions: Availability, Performance and Quality use documented definitions. | [04 §11](04-data-architecture.md#11-oee-calculation-principles-approved-engine-not-implemented); quality definition versioned (R6). |
+| G | Historical consistency: standard revisions must not silently rewrite historical performance. | Versioned standards and calendars with effective dates (R10). |
+| H | Reporting consistency: Power BI and the Shoestring dashboard use consistent calculation definitions. | Both read the same `reporting` views and engine outputs (Phase 10); no separate calculation in Power BI. |
+
+## 3. Traceability: rules to phases
+
+| Rule | Phase 3 | Phase 4 | Phase 5 | Phase 6 | Phase 7 |
+|---|---|---|---|---|---|
+| R1 Job types | Model, commands | | Observation weighting | | |
+| R2 Start methods | All | | | | |
+| R3 Quantity | All | | | | |
+| R4 Downtime | | Manual (+ optional sensor) | | | |
+| R5 Planned/unplanned | | Classifications, calendar model | | | PPT |
+| R6 Scrap and rework | | Recording | | | OEE Quality |
+| R7 Multiple operators | Participation | | | | Labour productivity |
+| R8 Multiple shifts | No auto-close, handover | Calendar | | | Shift reports |
+| R9 Observation quality | | | Flags | Review | |
+| R10 Approval policy | | | | All | Version references |
+| R11 Staffing-aware | Staffing capture | | | Learning | |
+| R12 Pauses | Workflow | | | | OEE treatment |
+| R13 Recovery | Detection, reconciliation | | Exclusion | | Provisional flags |
+| R14 Multiple open jobs | All | | | | |
+| R15 Standard hierarchy | | | | All | |
+| R16 Planned quantity | Revisions | | | | ETA |
+
+## 4. Technical conflicts and interpretations needing a decision
+
+None of these change an approved rule. Each is a place where two rules, or a rule and the existing Phase 2 implementation, cannot both be satisfied literally, or where the rules leave a choice that affects data. A proposed resolution is given; **Przem's confirmation is requested before the related Phase 3 work starts.**
+
+**C1 – Single-unit planned quantity (R1, R16 vs the Phase 2 database).** R1 and R16 say single-unit jobs *default* to quantity 1. Phase 2 added a database constraint (`job_single_unit_quantity_is_one`) that forces *exactly* 1. A default allows other values; the constraint does not.
+*Proposed resolution:* in Phase 3, replace the constraint with a default of 1, and define single-unit mode as "each unit is timed as its own observation" (so a single-unit job of 3 yields three observations, while a batch of 3 yields one). *Alternative:* keep exactly 1 and treat "default" as "always", which needs the rule wording confirmed. No change is made in Phase 2.1.
+
+**C2 – Completion-only quantities and shift-level output (R3, R8).** R3 allows quantities entered only at completion; R8 requires output recorded per shift. If a batch running across three shifts is counted only at the end, the system cannot know how many units each shift made.
+*Proposed resolution:* attribute completion-only quantities to the shift in which they were entered, mark that shift's output `reported_at_completion`, and mark Performance for the other affected shifts as provisional rather than estimating a proportional split. Offer an optional handover prompt for a cumulative count (R3 cumulative entry), which removes the problem when used. Proportional estimation could be added later as a separately labelled, versioned definition.
+
+**C3 – Operator pause reasons and reclassification (R12, R5).** R12 has the operator select a pause reason, and the backend maps the reason to an OEE treatment. R5 says operators must not improve OEE by arbitrarily reclassifying downtime. An operator who picks a "planned non-production" reason for what was really a breakdown removes the loss from Availability.
+*Proposed resolution:* (a) operators may choose only reasons an administrator has marked operator-selectable; (b) during scheduled production, a reason classified as planned non-production that the calendar does not support is recorded as chosen but treated as an unplanned loss until a supervisor confirms it; (c) any change after the first selection is a supervisor correction with audit history. This keeps "the backend determines the OEE treatment" while preventing self-serving classification.
+
+**C4 – Parallel production and the Performance time base (R7, R14).** R7 makes OEE Performance use productive elapsed time; R14 allows configurable parallel sessions at one workstation and forbids double-counting workstation time. With two jobs active for one hour, each job cannot be given the full hour.
+*Proposed resolution:* allocate workstation time across concurrently active sessions by equal split (each of two sessions gets 30 minutes), configurable to a weighting by approved standard time later. Observations from periods of parallel work are flagged and, by default, excluded from learning (R9), since their per-job time is an allocation, not a measurement.
+
+**D1 – Operator identification on shared workstations (needed by R7, R11, R13).** Participation intervals need to know *who* is working. The rules do not say how operators identify themselves on a shared PC (Phase 2 open item U13).
+*Proposed resolution for the first milestone:* each operator signs in with their own account (the existing session login); the workstation is chosen once per device and stored in the browser. Badge scan or PIN switching between operators on one device is proposed for milestone 3b. Decision requested.
+
+## 5. Phase 2 open questions (04 §12) resolved by these rules
+
+| Phase 2 item | Status after this baseline |
+|---|---|
+| U1 Which reasons are planned stops | Resolved by R5/R12: configurable classifications; operator limits per C3 |
+| U2 Source of PPT | Resolved by R5: production calendar |
+| U3 Downtime outside planned time | Resolved by R5: excluded per calendar, still reported |
+| U4 FPY or final yield | Resolved by R6: FPY default, final yield separate, versioned alternatives |
+| U5 Rework job or in-job; rework time | Partly resolved by R9 (rework time identified and excluded from learning). *How* rework is recorded (separate job or within the original) is still open; Phase 4 |
+| U6 Rework at another cell | Open; Phase 4 |
+| U7 One command, several categories | Compatible with R3/R6; design in [09 §5](09-phase-3-design.md) (one command, several events with derived keys) |
+| U8 Disposition waiting time | Open; Phase 4 |
+| U9 Concurrent jobs at a cell | **Superseded by R14**: the unit is the workstation, not the cell; switching suspends; parallel is configurable |
+| U10 Standards by crew size | **Superseded by R11**: staffing-aware learning on by default |
+| U11 Late counts across shifts | Covered by R8 together with R3; see C2 |
+| U12 Short stops threshold | Open; Phase 4 |
+| U13 Operator identification | Open; see D1 |
+| U14 Midnight and daylight saving | Covered by R8 (split at boundaries); computation approach as proposed in 04 |
+| U15 Short-closed and over-produced jobs | R16 forbids open-ended jobs; completing below plan and over-production remain allowed and flagged (proposal, [09 §4](09-phase-3-design.md)) |
+| U16 Scrap found later | Open; Phase 4 |
