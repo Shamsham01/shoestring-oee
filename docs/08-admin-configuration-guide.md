@@ -245,7 +245,7 @@ In the Django admin: **Departments** (optional grouping), **Assembly cells** (wh
 | Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
 | Scan-to-start | Scanning a job barcode also starts it, instead of only selecting it | **Off** | Stations with reliable barcode travellers where a scan always means "start now" | None directly; fewer forgotten starts improve time accuracy | Accidental scans start jobs | On for `ST-01` with a fixed scanner |
-| Maximum active sessions | How many jobs can run at once at the station | **1** | Only where one person genuinely runs several jobs in parallel (for example two curing fixtures) | Workstation time is shared between parallel jobs, so per-job time falls | Raising it without need lets time be spread across jobs that were not really running | `2` for a station supervising two automatic fixtures |
+| Parallel production *(not scheduled)* | Would let several jobs be active at once at one workstation | Off. One active job per workstation is fixed in Phase 3; operators switch between unfinished jobs instead | Not available yet. If added, it will require an administrator to choose a time-allocation policy explicitly; time is never split automatically ([07 Decision 4](07-manufacturing-requirements.md#decision-4--parallel-jobs-was-c4-r7-r14)) | Results under a policy will be labelled as allocated, not measured | – | – |
 
 ## 5. Product and Product Family Configuration
 
@@ -285,7 +285,7 @@ In the Django admin: **Production jobs → Add**. Recording work against jobs ar
 | Product, operation | What is made and which step | – | – | Determines the target used (Phase 6) | Wrong product gives the wrong target | `WIDGET-A100`, `OP20` |
 | Planned cell | Where the job is expected to run | empty | Optional | None (the actual cell is recorded on each action) | – | `CELL-01` |
 | Quantity mode | Single unit (one item at a time) or batch | – | – | A batch gives one cycle-time sample; single units each give one (rule R1) | Batches entered as single units overstate the number of samples | `BATCH` |
-| Planned quantity | How many to make | 1 for single unit | – | Progress and, later, ETA | Must be at least 1. In this release a single-unit job must have exactly 1 (see [07 §4 C1](07-manufacturing-requirements.md#4-technical-conflicts-and-interpretations-needing-a-decision)). | `40` |
+| Planned quantity | How many to make | 1 for single unit | – | Progress and, later, ETA | Must be at least 1. In this release a single-unit job must have exactly 1; from Phase 3a, 1 is only the default ([07 Decision 1](07-manufacturing-requirements.md#decision-1--single-unit-planned-quantity-was-c1-r1-r16)). From Phase 3a it cannot be edited once production has started. | `40` |
 | External reference | Order or ERP number | empty | Optional | None | – | `SO-55120` |
 
 ### 6.2 Job behaviour options — Planned (Phase 3)
@@ -306,6 +306,7 @@ In the Django admin: **Production jobs → Add**. Recording work against jobs ar
 | Scheduled breaks | Breaks and meetings inside shifts | None | When break times change | Excluded from Planned Production Time | Unrecorded breaks show as lost time (low Availability) | 10:00–10:15, 12:00–12:30 |
 | Closed days | Holidays and shutdowns | None | Yearly | Excluded from Planned Production Time | – | 25–26 December |
 | Handover count prompt | Ask the incoming shift for the running total | Off | Batch work spanning shifts, to get output per shift | Makes per-shift output exact instead of "reported at completion" | Extra step for operators | On for a batch-heavy cell |
+| Who may attribute quantities to shifts | When it is known which shift made units entered later, these roles record it; the original entry is kept ([07 Decision 2](07-manufacturing-requirements.md#decision-2--cross-shift-quantities-was-c2-r3-r8)) | Supervisors and administrators | Rarely | Removes the "provisional" mark from affected shift OEE | Giving it to operators would let output be moved between shifts without oversight | A batch of 40 counted at completion: 25 to the early shift, 15 to the late shift |
 
 Jobs are never closed automatically at the end of a shift.
 
@@ -334,7 +335,7 @@ Operators press **Pause**, choose a reason, then **Resume** (rule R12). Each rea
 
 | Option | Recommended default | Risk if wrong |
 |---|---|---|
-| Operator-selectable (per reason) | On, except planned non-production reasons | Letting operators pick "planned" reasons freely lets bad shifts be hidden |
+| Operator-selectable (per reason) | **Off** until an administrator approves the reason for operators ([07 Decision 3](07-manufacturing-requirements.md#decision-3--operator-pause-reasons-was-c3-r12-r5)). Recommended: approve unplanned downtime and temporary pause reasons; leave planned non-production reasons for supervisors | Letting operators pick "planned" reasons freely lets bad shifts be hidden; even when allowed, planned non-production is checked against the calendar |
 
 ### 8.3 Sensor-detected downtime — Planned (Phase 4, optional)
 
@@ -404,7 +405,7 @@ Approved targets are versioned. Approving a new one never changes past OEE resul
 
 ## 13. OEE Calculation Rules
 
-**Planned (Phase 7).** Definitions are fixed and documented so that the dashboard and Power BI agree (safeguards F and H in [07](07-manufacturing-requirements.md#2-additional-data-safeguards-a-h)):
+**Planned (Phase 7).** Definitions are fixed and documented so that the dashboard and Power BI agree (safeguards F and H in [07](07-manufacturing-requirements.md#2-additional-data-safeguards-ah)):
 
 - **Planned Production Time** = scheduled shift time minus scheduled breaks and agreed planned stops.
 - **Availability** = time actually producing ÷ Planned Production Time.
@@ -518,7 +519,7 @@ A semi-automatic machine with a Digital Shoestring sensing module detecting stop
 |---|---|
 | Cells and stations | Cell `AUTO-1`; station `AUTO-1-HMI` |
 | Downtime *(planned)* | Sensor detection on for `AUTO-1`; operator must give a reason for sensor-detected stops; overlapping operator and sensor stops count once |
-| Workstation *(planned)* | Maximum active sessions 1 |
+| Workstation | One active job at a time (fixed); operators switch between jobs |
 | Learning *(planned)* | Outlier detection on; rework time excluded |
 | Security | HTTPS on; the sensing module will connect with its own credentials when MQTT is introduced |
 
@@ -532,7 +533,8 @@ A semi-automatic machine with a Digital Shoestring sensing module detecting stop
 | Reporting database account | Disabled | Implemented |
 | Backups | Daily, off the SD card, `--keep 14`, weekly `--full` check | Implemented (timer optional) |
 | Scan-to-start | Off | Planned |
-| Maximum active sessions per workstation | 1 | Planned |
+| Active jobs per workstation | 1 (fixed; parallel production not scheduled) | Planned (Phase 3a) |
+| Operator-selectable pause reasons | Off until approved per reason | Planned (Phase 3a) |
 | Quantity entry | Both methods; "units added" first | Planned |
 | Planned-quantity revisions | Supervisors and administrators | Planned |
 | Operators choosing planned-stop pause reasons | Not allowed | Planned |

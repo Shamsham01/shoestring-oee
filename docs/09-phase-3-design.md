@@ -1,6 +1,8 @@
 # 09 – Phase 3 Design: Production Tracking
 
-Phase 2.1 deliverable: **design only**. Nothing in this document is implemented yet. It builds on the Phase 2 foundation (event store, idempotency, projections, roles; see [04 §8](04-data-architecture.md#8-production-event-model-as-implemented) and [06](06-phase-2-implementation.md)) and on the approved rules in [07](07-manufacturing-requirements.md). Rule references (R1–R16) and open points (C1–C4, D1) point to 07.
+Phase 2.1 deliverable: **design only**. Nothing in this document is implemented yet. It builds on the Phase 2 foundation (event store, idempotency, projections, roles; see [04 §8](04-data-architecture.md#8-production-event-model-as-implemented) and [06](06-phase-2-implementation.md)) and on the approved rules in [07](07-manufacturing-requirements.md). Rule references (R1–R16), approved Decisions 1–5 and points P1–P6 refer to 07.
+
+> **Updated 2026-12-09 for the approved decisions** ([07 §4](07-manufacturing-requirements.md#4-approved-decisions-on-technical-conflicts)): single-unit quantity is a default (Decision 1); quantity entry times and shift attribution (Decision 2); operator-selectable pause reasons and calendar validation (Decision 3); no automatic time splitting and no parallel sessions in 3a (Decision 4); personal login with extension points (Decision 5). The step-by-step plan for milestone 3a is [11-phase-3a-implementation-plan.md](11-phase-3a-implementation-plan.md).
 
 Phase 3 will eventually deliver: job creation, job selection, manual production start, a barcode-compatible start interface, pause and resume, job switching, quantity recording, job completion, production event history and recovery handling. **OEE, ETA and Target Learning are excluded from the first production-tracking milestone** (and from Phase 3 as a whole).
 
@@ -24,7 +26,7 @@ Phase 3 will eventually deliver: job creation, job selection, manual production 
 16. [Security requirements](#16-security-requirements)
 17. [Automated test strategy](#17-automated-test-strategy)
 18. [First functional milestone (3a)](#18-first-functional-milestone-3a)
-19. [Decisions needed before Phase 3 starts](#19-decisions-needed-before-phase-3-starts)
+19. [Decisions recorded and items to confirm](#19-decisions-recorded-and-items-to-confirm)
 
 ## 1. Principles
 
@@ -32,8 +34,9 @@ Phase 3 will eventually deliver: job creation, job selection, manual production 
 2. **One command, one transaction.** A command validates against current state, appends its events and updates projections atomically, or does nothing.
 3. **Commands are idempotent.** Every state-changing request carries an `Idempotency-Key`; a retry returns the original result.
 4. **The server decides time and identity.** `recorded_by` comes from the session, and `received_at` from the database clock. `occurred_at` is server time unless a queued offline command supplies it, within limits (§8).
-5. **The workstation is the unit of concurrency** (R14), not the cell.
-6. **Plain operator screens.** Few large buttons, no metrics beyond progress against plan.
+5. **The workstation is the unit of concurrency** (R14), not the cell. One current session per workstation (Decision 4).
+6. **Never invent data.** No estimated time splits or quantity attributions; uncertainty is flagged, not filled in (Decisions 2 and 4).
+7. **Plain operator screens.** Few large buttons, no metrics beyond progress against plan.
 
 ## 2. Feature dependencies and milestones
 
@@ -42,7 +45,7 @@ job creation ──► job selection ──► start ──► pause/reason/resu
       │               │              │                │                  ▲
       │          barcode input       ├──► switch (suspend) ──────────────┤
       │               │              ├──► quantity recording ────────────┘
-      │          scan-to-start       ├──► participation (team) ──► handover
+      │          scan-to-start       ├──► participation (team) ──► handover (+ optional count)
       ▼                              ▼
 planned-quantity revision      event history ──► corrections ──► recovery/reconciliation
 ```
@@ -56,9 +59,11 @@ planned-quantity revision      event history ──► corrections ──► rec
 
 | Milestone | Contents | Rules |
 |---|---|---|
-| **3a – Minimum production tracking** | Job creation (supervisor), workstation selection, job list/search/barcode-as-keyboard selection, Start, Pause → Reason → Resume, quantity recording (processed; additional or cumulative), Complete, switching with auto-suspend, job event history, one current session per workstation | R1, R2 (manual and barcode selection), R3, R12 (workflow), R14 (default), R16 (required quantity) |
-| 3b – Teams and supervision | Operator join/leave and handover, planned-quantity revisions, scan-to-start, configurable parallel sessions, supervisor void/correct of operator events | R2 (scan-to-start), R7, R8 (handover), R11 (capture), R14 (parallel), R16 (revisions) |
+| **3a – Minimum production tracking** | Job creation (supervisor), workstation selection, job list/search/barcode-as-keyboard selection, Start, Pause → Reason → Resume, quantity recording (processed; additional or cumulative; entry time recorded), Complete, switching with auto-suspend, job event history, one current session per workstation, planned quantity locked after start | R1, R2 (manual and barcode selection), R3, R12 (workflow), R14 (default), R16 (required quantity, original preserved); Decisions 1, 3, 4, 5 |
+| 3b – Teams and supervision | Operator join/leave and handover (with optional handover count prompt), planned-quantity revisions, scan-to-start, supervisor void/correct of operator events including pause reasons | R2 (scan-to-start), R7, R8 (handover), R11 (capture), R16 (revisions); Decisions 1, 2, 3 |
 | 3c – Recovery mode | Interruption detection, uncertain intervals, supervisor reconciliation | R13 |
+| Not scheduled | Parallel production at one workstation, only with an explicitly configured allocation policy | R14 (parallel); Decision 4, P5 |
+| Phase 4 | Shift attribution of quantities (needs the calendar) | R8; Decision 2 |
 
 ## 3. Data model
 
@@ -66,9 +71,9 @@ planned-quantity revision      event history ──► corrections ──► rec
 
 | Table | Change | Why |
 |---|---|---|
-| `jobs_productionjob` | `planned_quantity` becomes the **original** planned quantity and is immutable once the job has started (enforced in the service layer). Constraint `job_single_unit_quantity_is_one` relaxed to a default of 1 **if** C1 is confirmed. | R16 (original preserved), R1/C1 |
-| `masterdata_station` | Add `scan_to_start` (bool, default false) and `max_active_sessions` (positive int, default 1). | R2, R14 |
-| `masterdata_reasoncode` | Add kind `PAUSE`; add `classification` (for pause reasons: one of the four in §6) and `operator_selectable` (bool, default true). | R12, C3 |
+| `jobs_productionjob` | `planned_quantity` becomes the **original** planned quantity and is read-only once the job has its first production event (service layer, API and Django admin). Constraint `job_single_unit_quantity_is_one` removed; single-unit jobs default to 1 at creation. | R16 (original preserved), R1, Decision 1 |
+| `masterdata_station` | 3b: add `scan_to_start` (bool, default false). No `max_active_sessions` field: one current session per workstation is fixed (Decision 4). | R2, R14 |
+| `masterdata_reasoncode` | Add kind `PAUSE`; add `classification` (required for pause reasons, one of the four in §6; empty for other kinds) and `operator_selectable` (bool, default **false**: an administrator approves each reason). | R12, Decision 3 |
 | `events_productionevent` | Add nullable, indexed `session_id` (UUID) column. A schema change only; existing rows stay untouched (ALTER TABLE is allowed for the migrator, not the runtime role). | Session queries without JSON scans |
 
 ### 3.2 New projection tables (`apps.jobs`)
@@ -98,17 +103,19 @@ All are derived from events, written only by the jobs projector, and dropped and
 | `end_reason` | `SUSPENDED_SWITCH`, `SUSPENDED_MANUAL`, `COMPLETED` |
 | `started_by` | Operator |
 
-A partial unique index enforces the default of one current session per workstation: `UNIQUE (station) WHERE state IN ('ACTIVE','PAUSED')`. It applies only while `max_active_sessions = 1`; with parallel production the service enforces the configured limit under the workstation lock. A second partial unique index, `UNIQUE (job) WHERE state IN ('ACTIVE','PAUSED')`, means a job is worked at one workstation at a time.
+A partial unique index enforces one current session per workstation: `UNIQUE (station) WHERE state IN ('ACTIVE','PAUSED')` (Decision 4). If parallel production is ever introduced, this index changes together with the allocation-policy design. A second partial unique index, `UNIQUE (job) WHERE state IN ('ACTIVE','PAUSED')`, means a job is worked at one workstation at a time.
 
-**`PauseInterval`**: `session`, `started_at`, `ended_at` (null while paused), `reason` (FK, nullable), `classification` (defaults to `UNKNOWN_INTERRUPTION`).
+**`PauseInterval`**: `session`, `started_at`, `ended_at` (null while paused), `reason` (FK, nullable), `classification` (defaults to `UNKNOWN_INTERRUPTION`), `reason_set_by`, `reason_set_at`, `calendar_validation` (`NOT_APPLICABLE` for classifications other than planned non-production, otherwise `PENDING` until Phase 4/7 validates it; Decision 3, P3). A partial unique index allows one open pause per session.
 
 **`ParticipationInterval`** (3b): `session`, `operator`, `started_at`, `ended_at`.
 
 **`UncertainInterval`** (3c): `session`, `starts_at`, `ends_at`, `detected_by` (`INACTIVITY` or `SERVER_RESTART`), `status` (`UNRESOLVED`, `RECONCILED`), `resolution`, `reconciled_by`, `reconciled_at`.
 
+**`QuantityShiftAttribution`** (Phase 4, Decision 2): `quantity_event`, `shift`, `quantity`, `attributed_by`, `attributed_at`, `attribution_event`. Projected from attribution events; the parts for one quantity event add up to its quantity.
+
 ### 3.3 Not in Phase 3
 
-Calendars and shifts (Phase 4), downtime intervals (Phase 4), quality dispositions (Phase 4; the event categories already exist), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7).
+Calendars and shifts (Phase 4), shift attribution (Phase 4), downtime intervals (Phase 4), quality dispositions (Phase 4; the event categories already exist), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7).
 
 ## 4. State machines
 
@@ -128,7 +135,7 @@ NOT_STARTED ──start──► IN_PROGRESS ──complete──► COMPLETED
 | SUSPENDED | start | IN_PROGRESS | As above |
 | IN_PROGRESS | suspend (manual, or a switch at its workstation) | SUSPENDED | Has a current session |
 | IN_PROGRESS | complete | COMPLETED | Has a current session; processed total ≥ 1, or completion carries a final quantity |
-| SUSPENDED | complete | COMPLETED | Supervisor only (completing without an active session) |
+| SUSPENDED | complete | COMPLETED | 3b, supervisor only (completing without a current session). In 3a, start the job again, then complete it |
 | COMPLETED | any | – | Rejected (`job_completed`); reopening is a supervisor correction (3b) |
 
 Shift end, logout and server restarts **never** change job state (R8, R13).
@@ -154,22 +161,25 @@ Shift end, logout and server restarts **never** change job state (R8, R13).
 | ACTIVE/PAUSED | suspend | ENDED | `SESSION_SUSPENDED` (closes any open pause) |
 | ACTIVE/PAUSED | complete | ENDED | optional `QUANTITY_RECORDED`, then `JOB_COMPLETED` |
 
-A pause reason may also be set after resuming (the pause interval stays editable by its operator until the session ends; later it is a supervisor correction).
+A pause reason may also be set after resuming, as long as none has been set and the session has not ended. **Operators set a reason once** (Decision 3). Any change to a set reason, or setting one after the session ended, is a supervisor correction with audit history (3b).
 
 ## 5. Event definitions
 
 All events use the Phase 2 envelope (`id`, `idempotency_key`, `request_fingerprint`, `event_type`, `schema_version`, `occurred_at`, `received_at`, `source`, `site`, `station`, `recorded_by`, `job`, `product`, `operation`, `cell`, `reason`, `quantity`, `quantity_category`, `supersedes`, `payload`, `txid`) plus the new `session_id`. Types marked *new* are added to `EventType`.
+
+Every operator-command payload also carries `actor_method` (`SESSION_LOGIN` in Phase 3; `BADGE` and `PIN` reserved for later), the identification extension point from Decision 5. For quantity events, `occurred_at` is the actual time of entry and `received_at` the time the server stored it (Decision 2).
 
 | Event type | Emitted by | Key fields | Payload (schema v1) |
 |---|---|---|---|
 | `JOB_STARTED` | start | job, station, cell, session_id | `{"trigger": "MANUAL"|"SCAN", "switched_from_session": uuid|null}` |
 | `SESSION_SUSPENDED` *new* | suspend, switch | session_id | `{"reason": "SWITCH"|"MANUAL"}` |
 | `JOB_PAUSED` | pause | session_id | `{}` |
-| `PAUSE_REASON_SET` *new* | set-pause-reason | session_id, reason | `{"pause_event_id": uuid, "classification": "..."}` (classification as resolved by the backend) |
+| `PAUSE_REASON_SET` *new* | set-pause-reason | session_id, reason | `{"pause_event_id": uuid, "classification": "..."}` (classification resolved by the backend from the reason; the client never sends it) |
 | `JOB_RESUMED` | resume | session_id | `{"pause_event_id": uuid}` |
-| `QUANTITY_RECORDED` | record-quantity, complete | session_id, quantity (increment), quantity_category=`PROCESSED` | `{"method": "ADDITIONAL"|"CUMULATIVE", "entered": int, "total_after": int}` |
+| `QUANTITY_RECORDED` | record-quantity, complete | session_id, quantity (increment), quantity_category=`PROCESSED` | `{"method": "ADDITIONAL"|"CUMULATIVE", "entered": int, "total_after": int, "context": "DURING_JOB"|"AT_COMPLETION"|"HANDOVER"}` |
 | `JOB_COMPLETED` | complete | session_id | `{"processed_total": int, "planned_quantity": int, "short_closed": bool, "over_produced": bool}` |
 | `PLANNED_QUANTITY_REVISED` *new*, 3b | revise | job | `{"from": int, "to": int, "reason": str}` |
+| `QUANTITY_SHIFT_ATTRIBUTED` *new*, Phase 4 | attribute (supervisor) | job, session_id (copied from the quantity event, which stays unchanged; `supersedes` is not used) | `{"quantity_event_id": uuid, "parts": [{"shift_id": uuid, "quantity": int}], "reason": str}` (Decision 2) |
 | `OPERATOR_JOINED` / `OPERATOR_LEFT` *new*, 3b | join/leave | session_id | `{"operator_id": int, "handover_from": int|null}` |
 | `SESSION_INTERRUPTED` *new*, 3c | detector (`source = SYSTEM`) | session_id | `{"from": ts, "to": ts, "detected_by": "INACTIVITY"|"SERVER_RESTART"}` |
 | `INTERVAL_RECONCILED` *new*, 3c | reconcile | session_id, supersedes (the interruption) | `{"resolution": "PRODUCING"|"STOPPED_AT"|"UNKNOWN", "stopped_at": ts|null, "note": str}` |
@@ -179,18 +189,18 @@ Payloads are validated by versioned serializers. A future schema change incremen
 
 ## 6. Pause classification
 
-Classifications are fixed in code (R12). The reasons within them are configurable. Proposed OEE treatment, to be applied by the Phase 7 engine (Phase 3 only records):
+Classifications are fixed in code (R12). The reasons within them are configurable, and operators see only reasons an administrator has approved as operator-selectable (Decision 3). OEE treatment, to be applied by the Phase 7 engine (Phase 3 only records):
 
 | Classification | Meaning | Proposed OEE treatment during scheduled production |
 |---|---|---|
-| `PLANNED_NON_PRODUCTION` | Agreed non-production (meeting, planned cleaning) | Excluded from PPT **only if** the calendar supports it or a supervisor confirms it; otherwise treated as unplanned loss (C3) |
+| `PLANNED_NON_PRODUCTION` | Agreed non-production (meeting, planned cleaning) | Excluded from PPT **only if** the production calendar in effect at the time has scheduled non-production, or a supervisor confirms it; otherwise an unplanned loss (Decision 3) |
 | `UNPLANNED_DOWNTIME` | Breakdown, waiting for material | Availability loss |
 | `TEMPORARY_PAUSE` | Short personal or operational pause | Availability loss (configurable later, for example as a performance loss below a short-stop threshold; open item U12) |
 | `UNKNOWN_INTERRUPTION` | No reason given | Availability loss, flagged unclassified |
 
 ## 7. REST API
 
-All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error envelope, and OpenAPI docs generated by drf-spectacular. Command endpoints **require** an `Idempotency-Key` header (8–128 characters; clients send a UUIDv4).
+All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error envelope, and OpenAPI docs generated by drf-spectacular. Command endpoints **require** an `Idempotency-Key` header (8–120 characters, leaving room for derived child keys within the 128-character column; clients send a UUIDv4).
 
 ### 7.1 Reads (operator and above)
 
@@ -202,18 +212,18 @@ All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error 
 | `GET /jobs/lookup/?code=` | Resolve a scanned or typed job number to one job (barcode input) |
 | `GET /jobs/{id}/` | Job with `JobState`, current session, progress (`processed_total`/`current_planned_quantity`) |
 | `GET /jobs/{id}/events/` | Event history, newest first, paginated, with correction links |
-| `GET /reason-codes/?kind=PAUSE` | Pause reasons the user may select |
+| `GET /reason-codes/?kind=PAUSE` | Pause reasons the user may select (operators: operator-selectable only) |
 
 ### 7.2 Production commands (operator and above)
 
 | Method and path | Body | Result |
 |---|---|---|
-| `POST /production/start/` | `{station, job, trigger}` | Session; suspends the current session at the workstation if `max_active_sessions` is reached |
+| `POST /production/start/` | `{station, job, trigger}` | Session; suspends the workstation's current session (if any) in the same transaction |
 | `POST /production/pause/` | `{session}` | Session (PAUSED) |
 | `POST /production/pause-reason/` | `{session, pause_event, reason}` | Pause interval with classification |
 | `POST /production/resume/` | `{session}` | Session (ACTIVE) |
 | `POST /production/suspend/` | `{session}` | Session (ENDED), job SUSPENDED |
-| `POST /production/quantity/` | `{session, method, value}` | Updated totals |
+| `POST /production/quantity/` | `{session, method, value, context?}` | Updated totals |
 | `POST /production/complete/` | `{session, final_quantity?: {method, value}, confirm_short_close?: bool}` | Job (COMPLETED) |
 
 Responses: `201` with `{events: [...ids], session, job}` on first execution; `200` with the identical body and `Idempotent-Replayed: true` on replay.
@@ -225,6 +235,7 @@ Responses: `201` with `{events: [...ids], session, job}` on first execution; `20
 | `POST /jobs/` | supervisor | 3a |
 | `POST /jobs/{id}/planned-quantity/` `{quantity, reason}` | supervisor | 3b |
 | `POST /events/{id}/void/` `{reason}` | supervisor | 3b |
+| `POST /quantity-events/{id}/shift-attribution/` `{parts, reason}` | supervisor | Phase 4 |
 | `GET /recovery/intervals/?status=UNRESOLVED` | supervisor | 3c |
 | `POST /recovery/intervals/{id}/reconcile/` | supervisor | 3c |
 
@@ -241,13 +252,14 @@ Station settings and reason codes stay in the Django admin in Phase 3 (administr
 | Command not allowed in current state (e.g. resume when not paused) | `invalid_state` (409), with `details.current_state` |
 | Job already completed | `job_completed` (409) |
 | Job has a current session at another workstation | `job_active_elsewhere` (409), with the workstation |
-| Workstation at its session limit when switching is not possible | `station_busy` (409) |
 | Quantity value < 1, or not an integer | `validation_error` (400) |
 | Cumulative value below current total | `quantity_below_total` (409) |
 | Completion with zero processed and no final quantity | `quantity_required` (409) |
 | Completion below planned without `confirm_short_close` | `short_close_unconfirmed` (409); the UI asks the operator to confirm |
 | Planned quantity revision below processed (3b) | `planned_below_processed` (409) |
 | Pause reason not operator-selectable for operators | `reason_not_permitted` (403) |
+| Operator setting a reason on a pause that already has one, or after the session ended | `reason_already_set` (409) / `invalid_state` (409) |
+| Request tries to set a classification or OEE treatment directly | `validation_error` (400) (R12) |
 | Client `occurred_at` (offline queue only) more than 2 minutes in the future, or older than the session start | `validation_error` (400); timestamps older than 15 minutes are accepted but flagged `late_submission` |
 | Role not permitted | `permission_denied` (403) |
 
@@ -282,6 +294,8 @@ The partial unique indexes (§3.2) are the backstop: if a bug ever skipped the l
 - Every quantity event stores `method`, `entered` and `total_after` in its payload, and the increment in `quantity` (R3). The job's `processed_total` is the sum of increments, so replaying events reproduces it exactly.
 - Corrections (3b) are `EVENT_VOIDED` for a wrong entry, followed by a new entry; the projector subtracts voided increments.
 - Progress = `processed_total / current_planned_quantity`, shown as "35 of 40". No ETA in Phase 3.
+- The entry time is recorded on every quantity event and never edited (Decision 2). A handover count is a cumulative entry with `context = HANDOVER`.
+- Single-unit jobs may have a planned quantity above 1 (Decision 1). The operator screen offers "+1" for them; how multi-unit entries become observations is P1 (Phase 5).
 
 ## 12. Shift handling
 
@@ -290,24 +304,26 @@ Phase 3 has no calendar. It guarantees what shift reporting will need later:
 - Jobs and sessions are never closed at shift end; logging out does not end a session (R8).
 - All timestamps are stored in UTC with the site time zone on `Site`, so Phase 4 and Phase 7 can split intervals at shift boundaries, including across midnight and daylight-saving changes.
 - Handover (3b): the incoming operator joins the session and the outgoing operator leaves it; the session itself continues, so productive time is unbroken.
-- The optional handover count prompt (C2) is a UI feature over the existing cumulative quantity command.
+- The optional handover count prompt (3b, default off) is a UI feature over the existing cumulative quantity command (Decision 2).
+- Shift attribution (Phase 4, Decision 2): when the production shift of a quantity is known, a supervisor attributes it, possibly split across shifts, with a `QUANTITY_SHIFT_ATTRIBUTED` event. The parts must add up to the original quantity and lie within shifts when the job had a session. The original event is unchanged.
+- Output whose shift is uncertain is flagged, and the affected shift-level OEE is provisional, never final, until resolved (Phase 7; P4 for the unresolvable case). No proportional estimates.
 
 ## 13. Multi-job handling
 
 - **Open jobs** at a workstation are jobs with status `IN_PROGRESS` or `SUSPENDED` whose last session ran there, plus jobs planned for its cell. The job list shows them first.
-- **Switching:** `start` for job B at a workstation whose current session (job A) fills its limit suspends A's session and starts B, in one transaction with one idempotency key (R14). A stays open (`SUSPENDED`) and can be resumed later with `start`.
-- **Parallel production** (3b): with `max_active_sessions > 1`, starts add sessions up to the limit. Time allocation between concurrent sessions is a reporting concern (C4) for Phase 7; Phase 3 records exact session intervals, which is all the allocation needs.
+- **Switching:** `start` for job B at a workstation with a current session (job A, active or paused) suspends A's session and starts B, in one transaction with one idempotency key (R14). A stays open (`SUSPENDED`) and can be resumed later with `start`.
+- **Parallel production** is not part of Phase 3 (Decision 4). Automatic equal splitting was rejected. If it is introduced later, a workstation can only run parallel sessions under an allocation policy an administrator has explicitly configured, results are labelled as allocated, and the system never invents an allocation (P5). Phase 3 records exact session intervals, which any future policy would need.
 
 ## 14. Operator workflow
 
-Screens (React, touch-first, large targets, no metrics beyond progress):
+Operators sign in with their own account (Decision 5); the signed-in name is shown on every screen, and signing out does not end production sessions. Screens (React, touch-first, large targets, no metrics beyond progress):
 
 1. **Workstation setup** (once per device, administrator or supervisor): pick the workstation; stored in the browser's local storage, changeable from a menu.
 2. **Job list:** open jobs for this workstation; a search box; a scan field that accepts keyboard-wedge scanners (a scan is typed text followed by Enter, so it works with or without a scanner, R2). Selecting a job opens the job panel.
 3. **Job panel:** job number, product, operation, "35 of 40" progress and big state buttons:
    - Not started or suspended: **Start**.
    - Active: **Pause**, **Record quantity**, **Complete**, **Switch job** (back to the list).
-   - Paused: **Resume** and the reason picker (opened automatically on Pause; can be skipped and filled later).
+   - Paused: **Resume** and the reason picker (opened automatically on Pause; can be skipped and filled in once later; lists only operator-selectable reasons).
 4. **Record quantity dialog:** two clearly labelled tabs, "Add units" (additional) and "Total so far" (cumulative), and a number pad.
 5. **Complete dialog:** shows the total; offers a final quantity entry; asks for confirmation when the total is below plan.
 6. **History tab:** the job's events in plain words ("09:12 Started by Sam on Cell 1 workstation").
@@ -330,7 +346,7 @@ Every button disables while its command is in flight, and the result comes from 
 1. All endpoints require authentication except health and login; CSRF is enforced on every state-changing request (Phase 2 behaviour).
 2. Role checks per endpoint (§7): operators run production commands; supervisors create jobs, revise quantities, void events and reconcile; administrators configure workstations and reasons.
 3. Object-level checks: the job, workstation and reason must belong to the same site, and the user must be allowed at that site (single-site in practice; the check exists for multi-site installs).
-4. `recorded_by` is always the authenticated user, never taken from the request body. `source` is set by the server from the endpoint and trigger.
+4. `recorded_by` is always the authenticated user, never taken from the request body. `source` is set by the server from the endpoint and trigger. Commands receive an actor (user and identification method) built by the API layer, so badge or PIN identification can be added later without changing them (Decision 5).
 5. The runtime database role can only INSERT events (Phase 2.1); projections are ordinary tables. No endpoint updates or deletes events; corrections are new events.
 6. Input limits: string lengths, integer ranges (quantities ≤ 1,000,000 per entry), page sizes, and the request body limit (nginx 2 MB).
 7. The login throttle remains; command endpoints get a per-user rate limit (proposed 120/min) to contain runaway clients.
@@ -360,7 +376,7 @@ CI keeps all existing jobs (secret scan, backend, frontend, Compose, upgrade, ar
 **Goal:** a supervisor creates a job and an operator at one workstation can run it from start to completion with pauses, quantities and a job switch, with every action stored as idempotent, append-only events, and visible in the job history.
 
 **In scope:**
-1. Migrations: station settings, pause reason fields, event `session_id`, `JobState`, `ProductionSession`, `PauseInterval`.
+1. Migrations: remove the single-unit quantity constraint, pause reason fields, event `session_id`, `JobState`, `ProductionSession`, `PauseInterval`. (No station settings in 3a.)
 2. Jobs projector registered in the projection registry; rebuild support.
 3. Read endpoints (§7.1) and production commands (§7.2); `POST /jobs/` for supervisors.
 4. Operator screens 1–6 (§14) in the existing React app, replacing the operator placeholder page.
@@ -368,16 +384,30 @@ CI keeps all existing jobs (secret scan, backend, frontend, Compose, upgrade, ar
 6. Tests per §17 (except 3b/3c rows); the smoke test extended with one full job flow through nginx.
 7. Admin guide sections 6 (jobs), 8 (pause reasons) and the workstation part of 4 move from "planned" to "implemented".
 
-**Explicitly out of scope for 3a:** OEE, ETA, Target Learning, downtime module, quality dispositions, calendars and shifts, team participation, planned-quantity revisions, scan-to-start, parallel sessions, corrections, recovery mode, MQTT and sensors.
+**Explicitly out of scope for 3a:** OEE, ETA, Target Learning, downtime module, quality dispositions, calendars, shifts and shift attribution, team participation and handover prompts, planned-quantity revisions, scan-to-start, parallel sessions, supervisor corrections, recovery mode, badge/PIN identification and shared-workstation sessions, MQTT and sensors.
+
+The ordered PR slices, test plan and acceptance criteria are in [11](11-phase-3a-implementation-plan.md).
 
 **Exit criteria:** the operator flow works by touch alone and with a keyboard-wedge scanner; duplicate taps and network retries never duplicate events; two simultaneous starts at one workstation leave one current session; a full projection rebuild reproduces the same state; CI green; walkthrough video attached.
 
-## 19. Decisions needed before Phase 3 starts
+## 19. Decisions recorded and items to confirm
+
+The open questions from Phase 2.1 were decided on 2026-12-09 ([07 §4](07-manufacturing-requirements.md#4-approved-decisions-on-technical-conflicts)):
+
+| Decision | Was | Effect on this design |
+|---|---|---|
+| 1 Single-unit quantity is a default | C1 | Constraint removed in 3a; planned quantity locked after start; revisions (3b) audited per R16 |
+| 2 Cross-shift quantities | C2 | Entry timestamps (3a); handover counts (entry 3a, prompt 3b); shift attribution events (Phase 4); uncertain attribution flagged and shift OEE provisional (Phase 7) |
+| 3 Pause reasons | C3 | `operator_selectable` (default off); reason set once by the operator; corrections audited (3b); planned non-production validated against the calendar (Phases 4/7) |
+| 4 Parallel jobs | C4 | Equal split rejected; one current session per workstation; parallel production unscheduled, explicit policy only |
+| 5 Operator identification | D1 | Personal login in 3a; actor and `actor_method` extension points; badge, PIN and shared sessions later |
+
+Still to confirm with the 3a implementation approval (proposals unchanged from Phase 2.1, plus points from 07 §4.6):
 
 | Id | Question | Proposed answer |
 |---|---|---|
-| C1 | Single-unit planned quantity: default 1 or exactly 1? | Default 1; single-unit means per-unit observations ([07 §4](07-manufacturing-requirements.md#4-technical-conflicts-and-interpretations-needing-a-decision)) |
-| C3 | Operator choice of planned-non-production pause reasons | Operator-selectable list; planned non-production needs calendar support or supervisor confirmation |
-| D1 | Operator identification on shared workstations | Personal login in 3a; badge or PIN switching in 3b |
 | U15 | Completing below plan and over-production | Both allowed; short close needs operator confirmation; both flagged |
 | – | Who creates jobs in 3a | Supervisors, through the API (and the Django admin for administrators); ERP import is out of scope |
+| P2 | Order changes during 3a, before the revision command exists | Complete short or create a follow-up job; or move the revision command into 3a |
+| P3 | Planned non-production pauses before a calendar exists | Recorded as unvalidated and treated as unplanned loss until validated |
+| P6 | Wrong pause reasons before supervisor corrections exist | Accept; corrected in 3b, before any OEE is calculated |

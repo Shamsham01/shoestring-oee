@@ -1,6 +1,6 @@
 # 07 – Manufacturing Requirements Baseline
 
-Phase 2.1 deliverable. This is the formal requirements baseline for Shoestring OEE: the 16 manufacturing rules approved by Przem on 2026-12-09, plus the cross-cutting data safeguards. They are **permanent requirements**. Later phases implement them; they do not reinterpret them. If an implementation finds a technical conflict, it records it in §4 and asks for a decision instead of choosing silently.
+Phase 2.1 deliverable. This is the formal requirements baseline for Shoestring OEE: the 16 manufacturing rules approved by Przem on 2026-12-09, plus the cross-cutting data safeguards. They are **permanent requirements**. Later phases implement them; they do not reinterpret them. If an implementation finds a technical conflict, it records it in §4 and asks for a decision instead of choosing silently. The five conflicts found in Phase 2.1 were decided by Przem on 2026-12-09; §4 records those decisions, which are approved requirements with the same standing as the rules.
 
 How to read each rule:
 
@@ -20,9 +20,9 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 ## Contents
 
 1. [The 16 rules](#1-the-16-rules)
-2. [Additional data safeguards](#2-additional-data-safeguards-a-h)
+2. [Additional data safeguards](#2-additional-data-safeguards-ah)
 3. [Traceability: rules to phases](#3-traceability-rules-to-phases)
-4. [Technical conflicts and interpretations needing a decision](#4-technical-conflicts-and-interpretations-needing-a-decision)
+4. [Approved decisions on technical conflicts](#4-approved-decisions-on-technical-conflicts)
 5. [Phase 2 open questions (04 §12) resolved by these rules](#5-phase-2-open-questions-04-12-resolved-by-these-rules)
 
 ## 1. The 16 rules
@@ -35,7 +35,7 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 
 **Approved behaviour.**
 - One job model with a quantity mode: `SINGLE_UNIT` or `BATCH`.
-- A new single-unit job gets planned quantity 1 unless the user enters another value (see conflict C1 in §4: Phase 2 currently forces exactly 1).
+- A new single-unit job gets planned quantity 1 unless the user enters another value. 1 is a default, not a restriction (Decision 1, §4). Phase 2's database constraint forcing exactly 1 is removed in Phase 3a.
 - A batch job takes the planned quantity entered by the user.
 - A batch produces **one** cycle-time observation (elapsed productive time divided by units gives time per unit, but the observation carries a weight of one, not N).
 
@@ -43,10 +43,10 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 
 **Data requirements.** Job: quantity mode, planned quantity. Observation (Phase 5): job, units covered, observation count = 1 for a batch.
 
-**Validation safeguards.** Planned quantity ≥ 1. Learning code must never multiply a batch observation by its quantity when counting samples.
+**Validation safeguards.** Planned quantity ≥ 1. Learning code must never multiply a batch observation by its quantity when counting samples. Changes to the planned quantity after production starts follow R16 (Decision 1).
 
 **Acceptance criteria.**
-1. Creating a single-unit job without a quantity stores planned quantity 1.
+1. Creating a single-unit job without a quantity stores planned quantity 1; creating one with planned quantity 3 is accepted (Decision 1).
 2. A batch job stores the entered quantity.
 3. Both job types use the same start, pause, quantity and complete commands.
 4. A completed batch of N units yields exactly one observation with `units = N` and a sample weight of 1.
@@ -145,7 +145,7 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 
 **Data requirements.** Calendar periods in the site time zone. Reason code classification and OEE treatment. Correction events with who, when and why.
 
-**Validation safeguards.** Operators cannot change an existing classification. See conflict C3 (§4) for the operator's *first* choice of a pause reason. Calendar edits must not silently change already-reported periods (see safeguard G).
+**Validation safeguards.** Operators cannot change an existing classification. Operators choose a pause reason only from reasons approved as operator-selectable, and a scheduled non-production classification is validated against the production calendar (Decision 3, §4). Calendar edits must not silently change already-reported periods (see safeguard G).
 
 **Acceptance criteria.**
 1. A 30-minute scheduled break is excluded from PPT.
@@ -192,7 +192,7 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 - OEE Performance uses net productive elapsed time. Labour Productivity is a separate figure.
 - If one operator has overlapping intervals (for example recorded on two workstations), the overlap counts once for that operator.
 
-**Configuration options.** Per site: whether operator participation is recorded (planned; default on when operators are identified). See open decision D1 (§4) on how operators identify themselves.
+**Configuration options.** Per site: whether operator participation is recorded (planned; default on when operators are identified). Operators identify themselves by personal login in Phase 3a; badge, PIN and shared-workstation sessions are later extensions (Decision 5, §4).
 
 **Data requirements.** Session intervals, participation intervals (operator, session, start, end), derived elapsed, productive and labour minutes.
 
@@ -216,11 +216,11 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 - Reports split time, downtime and output at shift boundaries from the calendar.
 - A handover is recorded when the next shift's operator takes over the session.
 
-**Configuration options.** Shift patterns in the calendar (planned). Whether to prompt for a cumulative count at handover (planned; default off; see conflict C2).
+**Configuration options.** Shift patterns in the calendar (planned). Whether to prompt for a cumulative count at handover (planned; default off; Decision 2). Roles allowed to attribute quantities to shifts (planned; default supervisor and administrator; Decision 2).
 
-**Data requirements.** Shift definitions in the site time zone. Session and quantity events with times precise enough to split. Handover events (operator change).
+**Data requirements.** Shift definitions in the site time zone. Session and quantity events with times precise enough to split, including the actual time each quantity was entered (Decision 2). Handover events (operator change). Shift-attribution events that reference, and never replace, the original quantity event.
 
-**Validation safeguards.** Intervals crossing midnight or a daylight-saving change are split correctly (calendar stored in local time, computed in UTC). Output entered only at completion is attributed as described in C2 and flagged.
+**Validation safeguards.** Intervals crossing midnight or a daylight-saving change are split correctly (calendar stored in local time, computed in UTC). Output whose production shift is uncertain (for example entered only at completion of a cross-shift job) is flagged, and affected shift-level OEE is not published as final until the uncertainty is resolved (Decision 2).
 
 **Acceptance criteria.**
 1. A job running 06:00–18:00 across a 14:00 shift change remains open and appears in both shifts' productive time (8 h and 4 h).
@@ -313,7 +313,7 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 - Each reason belongs to a classification; the backend maps the classification to its OEE treatment. The operator never chooses an OEE treatment directly.
 - A pause without a reason is classified `UNKNOWN_INTERRUPTION` and, during planned production, counts as an Availability loss.
 
-**Configuration options.** Pause reasons and their classification (planned; four classifications fixed: `PLANNED_NON_PRODUCTION`, `UNPLANNED_DOWNTIME`, `TEMPORARY_PAUSE`, `UNKNOWN_INTERRUPTION`). OEE treatment per classification (planned; proposed defaults in [09 §6](09-phase-3-design.md)). Which reasons operators may choose (planned; see C3).
+**Configuration options.** Pause reasons and their classification (planned; four classifications fixed: `PLANNED_NON_PRODUCTION`, `UNPLANNED_DOWNTIME`, `TEMPORARY_PAUSE`, `UNKNOWN_INTERRUPTION`). OEE treatment per classification (planned; proposed defaults in [09 §6](09-phase-3-design.md)). Which reasons operators may choose (planned; an administrator approves each reason as operator-selectable; Decision 3).
 
 **Data requirements.** Pause events (start, end), reason-set events, classification and treatment version applied.
 
@@ -361,9 +361,9 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 **Approved behaviour.**
 - A workstation may have many open (started, unfinished) jobs, but by default only one **active** session.
 - Starting or resuming another job at that workstation suspends the active session in the same transaction (a `SESSION_SUSPENDED` event with reason "switched"), leaving its job open.
-- Where parallel production is enabled for a workstation, several sessions may be active at once and workstation time is allocated so that it is never counted more than once (see C4).
+- Parallel production (several active sessions at one workstation) is not part of Phase 3a. When it is introduced, it must use an explicitly configured allocation policy; the system never invents a productive-time allocation, and there is no automatic equal split (Decision 4).
 
-**Configuration options.** Per workstation: `max_active_sessions` (planned; default 1). Parallel time allocation method (planned; proposed default: equal split; see C4).
+**Configuration options.** None in Phase 3a: one active session per workstation is fixed. Later: per workstation, parallel production on/off and an explicitly chosen allocation policy (no default policy; Decision 4).
 
 **Data requirements.** Session events with workstation, job and suspension reason.
 
@@ -372,9 +372,9 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 **Acceptance criteria.**
 1. Start job A, then start job B on the same workstation: A is suspended and still open, B is active.
 2. Two simultaneous starts of different jobs at one workstation leave exactly one active session.
-3. With parallel production on, two sessions active for 60 minutes are attributed 60 workstation minutes in total.
+3. (When parallel production is introduced.) Parallel production cannot be enabled without an explicitly configured allocation policy, and under any policy two sessions active for 60 minutes are attributed at most 60 workstation minutes in total.
 
-**Implementation phase.** Phase 3.
+**Implementation phase.** Phase 3a: one active session per workstation, multiple unfinished jobs, switching with automatic suspension. Parallel production: not scheduled; needs an approved allocation policy first (Decision 4).
 
 ### R15 – Standard hierarchy
 
@@ -423,7 +423,7 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 2. Revising below processed is rejected (HTTP 409 with an explanation).
 3. An operator revision attempt is rejected (HTTP 403).
 
-**Implementation phase.** Phase 3 (Phase 2 already enforces a planned quantity ≥ 1; revisions arrive with the Phase 3 job commands).
+**Implementation phase.** Phase 3 (Phase 2 already enforces a planned quantity ≥ 1). Phase 3a locks the planned quantity once production starts, so it cannot be changed without an audit record; the authorised revision command arrives in milestone 3b (Decision 1).
 
 ## 2. Additional data safeguards (A–H)
 
@@ -451,40 +451,118 @@ These apply to every rule and every phase.
 | R5 Planned/unplanned | | Classifications, calendar model | | | PPT |
 | R6 Scrap and rework | | Recording | | | OEE Quality |
 | R7 Multiple operators | Participation | | | | Labour productivity |
-| R8 Multiple shifts | No auto-close, handover | Calendar | | | Shift reports |
+| R8 Multiple shifts | No auto-close, handover, entry timestamps | Calendar, shift attribution | | | Shift reports, provisional flags |
 | R9 Observation quality | | | Flags | Review | |
 | R10 Approval policy | | | | All | Version references |
 | R11 Staffing-aware | Staffing capture | | | Learning | |
 | R12 Pauses | Workflow | | | | OEE treatment |
 | R13 Recovery | Detection, reconciliation | | Exclusion | | Provisional flags |
-| R14 Multiple open jobs | All | | | | |
+| R14 Multiple open jobs | Default, switching (parallel deferred, Decision 4) | | | | |
 | R15 Standard hierarchy | | | | All | |
 | R16 Planned quantity | Revisions | | | | ETA |
 
-## 4. Technical conflicts and interpretations needing a decision
+## 4. Approved decisions on technical conflicts
 
-None of these change an approved rule. Each is a place where two rules, or a rule and the existing Phase 2 implementation, cannot both be satisfied literally, or where the rules leave a choice that affects data. A proposed resolution is given; **Przem's confirmation is requested before the related Phase 3 work starts.**
+Phase 2.1 found five places where two rules, or a rule and the Phase 2 implementation, could not both be satisfied literally, or where the rules left a choice that affects data (originally numbered C1–C4 and D1). **Przem decided all five on 2026-12-09.** The decisions below are approved requirements. They do not change any rule's approved text in §1; they settle how the rules are applied. The earlier IDs are kept in brackets for traceability.
 
-**C1 – Single-unit planned quantity (R1, R16 vs the Phase 2 database).** R1 and R16 say single-unit jobs *default* to quantity 1. Phase 2 added a database constraint (`job_single_unit_quantity_is_one`) that forces *exactly* 1. A default allows other values; the constraint does not.
-*Proposed resolution:* in Phase 3, replace the constraint with a default of 1, and define single-unit mode as "each unit is timed as its own observation" (so a single-unit job of 3 yields three observations, while a batch of 3 yields one). *Alternative:* keep exactly 1 and treat "default" as "always", which needs the rule wording confirmed. No change is made in Phase 2.1.
+Each entry gives the original conflict briefly, the approved decision as given, and what it means for implementation.
 
-**C2 – Completion-only quantities and shift-level output (R3, R8).** R3 allows quantities entered only at completion; R8 requires output recorded per shift. If a batch running across three shifts is counted only at the end, the system cannot know how many units each shift made.
-*Proposed resolution:* attribute completion-only quantities to the shift in which they were entered, mark that shift's output `reported_at_completion`, and mark Performance for the other affected shifts as provisional rather than estimating a proportional split. Offer an optional handover prompt for a cumulative count (R3 cumulative entry), which removes the problem when used. Proportional estimation could be added later as a separately labelled, versioned definition.
+### Decision 1 – Single-unit planned quantity (was C1; R1, R16)
 
-**C3 – Operator pause reasons and reclassification (R12, R5).** R12 has the operator select a pause reason, and the backend maps the reason to an OEE treatment. R5 says operators must not improve OEE by arbitrarily reclassifying downtime. An operator who picks a "planned non-production" reason for what was really a breakdown removes the loss from Availability.
-*Proposed resolution:* (a) operators may choose only reasons an administrator has marked operator-selectable; (b) during scheduled production, a reason classified as planned non-production that the calendar does not support is recorded as chosen but treated as an unplanned loss until a supervisor confirms it; (c) any change after the first selection is a supervisor correction with audit history. This keeps "the backend determines the OEE treatment" while preventing self-serving classification.
+**Conflict.** R1 and R16 say single-unit jobs *default* to quantity 1, but Phase 2 added a database constraint (`job_single_unit_quantity_is_one`) forcing *exactly* 1.
 
-**C4 – Parallel production and the Performance time base (R7, R14).** R7 makes OEE Performance use productive elapsed time; R14 allows configurable parallel sessions at one workstation and forbids double-counting workstation time. With two jobs active for one hour, each job cannot be given the full hour.
-*Proposed resolution:* allocate workstation time across concurrently active sessions by equal split (each of two sessions gets 30 minutes), configurable to a weighting by approved standard time later. Observations from periods of parallel work are flagged and, by default, excluded from learning (R9), since their per-job time is an allocation, not a measurement.
+**Approved decision.** The recommendation is accepted. Quantity 1 is the default, not an immutable restriction. Planned quantity revisions stay auditable and comply with Rule 16.
 
-**D1 – Operator identification on shared workstations (needed by R7, R11, R13).** Participation intervals need to know *who* is working. The rules do not say how operators identify themselves on a shared PC (Phase 2 open item U13).
-*Proposed resolution for the first milestone:* each operator signs in with their own account (the existing session login); the workstation is chosen once per device and stored in the browser. Badge scan or PIN switching between operators on one device is proposed for milestone 3b. Decision requested.
+**Implementation.**
+- Phase 3a removes the constraint `job_single_unit_quantity_is_one`. Job creation (API and admin) fills in 1 for single-unit jobs when no quantity is given; the `planned_quantity ≥ 1` constraint stays.
+- Single-unit and batch differ in how timings are learned, not in what quantity is allowed: single-unit work is timed unit by unit, a batch gives one observation (R1). See point P1 below for single-unit jobs with a planned quantity above 1.
+- The planned quantity becomes read-only once the job has its first production event, everywhere (API and Django admin), so the original value is preserved (R16). Changing it after that is only possible through the audited revision command (milestone 3b), which records the new value, time, reason and user and rejects values below the processed quantity.
+
+**Phase.** 3a (constraint, default, lock); 3b (revision command).
+
+### Decision 2 – Cross-shift quantities (was C2; R3, R8)
+
+**Conflict.** R3 allows quantities to be entered only at completion; R8 requires output recorded per shift. A batch spanning three shifts and counted only at the end does not say which shift made which units.
+
+**Approved decision.** The recommendation is accepted with extra safeguards:
+- Record the actual quantity-entry timestamp.
+- Allow authorised shift attribution when the production shift is known.
+- Support optional handover counts.
+- Flag uncertain attribution.
+- Do not publish affected shift-level OEE as final until the uncertainty is resolved.
+- Preserve the original event.
+
+**Implementation.**
+- Every quantity event records when the operator entered it (`occurred_at`: the moment of entry, from the client for commands queued during a network drop, within the limits in [09 §8](09-phase-3-design.md#8-validation-rules)) as well as when the server received it (`received_at`). Neither is ever edited. *(Phase 3a.)*
+- Optional handover counts are cumulative quantity entries made at a handover; they need no new event type. The handover prompt is a configurable UI feature (default off). *(Entry: 3a. Prompt: 3b, with handover.)*
+- When the production shift is known, a supervisor or administrator (configurable) records a **shift-attribution event** referencing the original quantity event. It may split the quantity across shifts; the parts must add up to the original quantity and fall within shifts in which the job was actually being worked. The original quantity event is never changed. *(Phase 4, with the calendar; attribution needs shifts to exist.)*
+- Output whose shift cannot be determined from the data (for example entered only at completion of a job that ran across shifts, with no handover count and no attribution) is flagged `uncertain_shift_attribution`. *(Phase 7 reporting; the data needed is captured from 3a.)*
+- Shift-level OEE for affected shifts is shown as **provisional**, never as final, until the uncertainty is resolved by attribution. No proportional estimate is used in its place. *(Phase 7.)*
+
+### Decision 3 – Operator pause reasons (was C3; R12, R5)
+
+**Conflict.** R12 has operators pick a pause reason, from which the backend derives the OEE treatment. R5 says operators must not improve OEE by reclassifying downtime. Choosing a "planned non-production" reason for a breakdown would remove a real loss from Availability.
+
+**Approved decision.** The recommendation is accepted:
+- Operators may select only approved operator-selectable reasons.
+- Scheduled non-production is validated against the production calendar.
+- Supervisor corrections require an audit trail.
+
+**Implementation.**
+- Each pause reason has an `operator_selectable` flag set by an administrator. It defaults to **off**, so a reason is only offered to operators once it has been approved. Operators submitting any other reason get `reason_not_permitted` (HTTP 403). *(3a.)*
+- An operator sets the reason for a pause once. Changing a reason that has been set is a supervisor correction: a new event referencing the original, with who, when and why. *(Recording: 3a. Corrections: 3b.)*
+- A pause classified `PLANNED_NON_PRODUCTION` only counts as scheduled non-production where the production calendar (version in effect at the time) has scheduled non-production, or after a supervisor confirms it. Otherwise it is treated as an unplanned loss. The operator's choice is always kept as recorded. *(Recording: 3a. Calendar validation: Phases 4 and 7; see P3.)*
+
+### Decision 4 – Parallel jobs (was C4; R7, R14)
+
+**Conflict.** R7 bases Performance on productive elapsed time; R14 allows configurable parallel production and forbids double-counting workstation time. Two jobs active together for an hour cannot both receive the full hour.
+
+**Approved decision.** Automatic equal time splitting is **rejected**.
+- Default to one active production session per workstation.
+- Allow multiple unfinished jobs, and support switching between them.
+- Do not implement simultaneous active jobs at one workstation in Phase 3a.
+- Future parallel production must use an explicitly configured allocation policy.
+- Never invent productive-time allocation.
+
+**Implementation.**
+- Phase 3a enforces exactly one current session (active or paused) per workstation, in the service layer and with a database partial unique index. There is no `max_active_sessions` setting in 3a.
+- A workstation may have any number of unfinished jobs. Starting another job suspends the current session in the same transaction; the suspended job stays open (R14).
+- Parallel production is removed from milestone 3b and is **not scheduled**. Before it is built, the allocation policies on offer must be defined and approved (see P5). No default policy will exist; a workstation cannot run parallel sessions until an administrator has explicitly chosen one.
+- No code path, report or learning step may split or estimate productive time between jobs except under such an explicitly configured policy.
+
+### Decision 5 – Operator identification (was D1; R7, R11, R13)
+
+**Conflict.** Participation intervals need to know who is working; the rules do not say how operators identify themselves on a shared workstation.
+
+**Approved decision.** Personal login for Phase 3a is accepted. Preserve extension points for badge identification, operator PIN and shared-workstation sessions, but do not implement them yet.
+
+**Implementation.**
+- In Phase 3a each operator signs in with their own account (the existing session login). Every event's `recorded_by` is the signed-in user, taken from the session, never from the request body.
+- The workstation is chosen once per device and stored in the browser; it is not tied to a user account, and the server validates it on every command.
+- Extension points, built in 3a without the features themselves:
+  - Production commands receive an *actor* (user plus identification method), not the raw request, so badge or PIN identification can supply the actor later without changing the commands.
+  - Events record the identification method in their payload (`actor_method`, value `SESSION_LOGIN` in 3a), so later methods (`BADGE`, `PIN`) are distinguishable in history without a schema change.
+  - Signing out never ends a production session (R8), so a later shared-workstation session that switches operators can sit on top of the same model.
+- Badge identification, operator PINs and shared-workstation sessions are **not implemented** in Phase 3.
+
+### 4.6 Points raised by the decisions (for confirmation)
+
+The decisions create no conflict with any rule's approved text. They do raise the following points of interpretation or sequencing. Each has a recommendation; none blocks Phase 3a unless marked.
+
+| Id | Point | Recommendation | Needed by |
+|---|---|---|---|
+| P1 | **Single-unit jobs with planned quantity above 1** (Decision 1 with R1). If an operator of a single-unit job of 3 enters "3" in one go, the three units were not timed separately. | One observation per quantity entry. An entry of more than one unit is a single observation with weight 1, exactly as R1 requires for batches, flagged `multi_unit_entry`. The 3a operator screen offers a one-tap "+1" for single-unit jobs to encourage per-unit entry. | Phase 5 (3a only records) |
+| P2 | **No revision command until 3b** (Decision 1 with R16). In 3a the planned quantity is locked once production starts, so an order change during 3a cannot be reflected. | Accept for 3a: complete short (flagged) or create a follow-up job. The 3b revision command is small and could be moved into 3a if wanted. | 3a approval |
+| P3 | **No calendar until Phase 4** (Decisions 2 and 3). Shift attribution and calendar validation of planned non-production cannot happen in 3a. | 3a records everything they need (entry timestamps, the reason as chosen, its classification). Planned non-production selections are stored as unvalidated and treated as unplanned loss until validated. The example data does not mark planned non-production reasons operator-selectable. | 3a approval |
+| P4 | **Attribution that can never be resolved** (Decision 2). Sometimes nobody knows which shift made the units. | A supervisor can record "cannot be determined". Affected shift figures then stay provisional permanently and are labelled as such. Job totals, and totals for any period that contains the job's whole production window, are unaffected and can be final. | Phase 7 |
+| P5 | **What counts as an explicitly configured allocation policy** (Decision 4 with R14). Any policy that divides one period between jobs is a rule, not a measurement. R14's "configurable parallel production" part therefore has no delivery phase. | Allow only policies an administrator selects per workstation. Every result computed under one is labelled with the policy and version as *allocated*, not *measured*. Observations from allocated time are excluded from learning by default (R9). Policy options to be proposed and approved before parallel production is scheduled. | Before parallel production is scheduled |
+| P6 | **Correcting a wrong pause reason before 3b** (Decision 3). In 3a an operator cannot change a reason once set, and supervisor corrections arrive in 3b. | Accept: OEE is not calculated until Phase 7, so no figure is published from an uncorrected reason in the meantime. Corrections in 3b apply to 3a data. | 3a approval |
 
 ## 5. Phase 2 open questions (04 §12) resolved by these rules
 
 | Phase 2 item | Status after this baseline |
 |---|---|
-| U1 Which reasons are planned stops | Resolved by R5/R12: configurable classifications; operator limits per C3 |
+| U1 Which reasons are planned stops | Resolved by R5/R12 and Decision 3: configurable classifications; operators choose only approved reasons |
 | U2 Source of PPT | Resolved by R5: production calendar |
 | U3 Downtime outside planned time | Resolved by R5: excluded per calendar, still reported |
 | U4 FPY or final yield | Resolved by R6: FPY default, final yield separate, versioned alternatives |
@@ -492,11 +570,11 @@ None of these change an approved rule. Each is a place where two rules, or a rul
 | U6 Rework at another cell | Open; Phase 4 |
 | U7 One command, several categories | Compatible with R3/R6; design in [09 §5](09-phase-3-design.md) (one command, several events with derived keys) |
 | U8 Disposition waiting time | Open; Phase 4 |
-| U9 Concurrent jobs at a cell | **Superseded by R14**: the unit is the workstation, not the cell; switching suspends; parallel is configurable |
+| U9 Concurrent jobs at a cell | **Superseded by R14 and Decision 4**: the unit is the workstation, not the cell; one active session by default; switching suspends; parallel only with an explicit allocation policy |
 | U10 Standards by crew size | **Superseded by R11**: staffing-aware learning on by default |
-| U11 Late counts across shifts | Covered by R8 together with R3; see C2 |
+| U11 Late counts across shifts | Resolved by Decision 2 |
 | U12 Short stops threshold | Open; Phase 4 |
-| U13 Operator identification | Open; see D1 |
+| U13 Operator identification | Resolved by Decision 5: personal login in Phase 3a |
 | U14 Midnight and daylight saving | Covered by R8 (split at boundaries); computation approach as proposed in 04 |
 | U15 Short-closed and over-produced jobs | R16 forbids open-ended jobs; completing below plan and over-production remain allowed and flagged (proposal, [09 §4](09-phase-3-design.md)) |
 | U16 Scrap found later | Open; Phase 4 |
