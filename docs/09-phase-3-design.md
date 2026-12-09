@@ -1,8 +1,8 @@
 # 09 – Phase 3 Design: Production Tracking
 
-Phase 2.1 deliverable: **design only**. Nothing in this document is implemented yet. It builds on the Phase 2 foundation (event store, idempotency, projections, roles; see [04 §8](04-data-architecture.md#8-production-event-model-as-implemented) and [06](06-phase-2-implementation.md)) and on the approved rules in [07](07-manufacturing-requirements.md). Rule references (R1–R16), approved Decisions 1–5 and points P1–P6 refer to 07.
+Phase 3a slice 2 implements the production schema in [§3.1](#31-existing-tables-changed), [§3.2](#32-new-projection-tables-appsjobs) and [§3.4](#34-event-ordering): the tables, constraints, ordering columns and state rows. Command services, the jobs projector, the REST API and the operator UI in this document are not implemented. It builds on the Phase 2 foundation (event store, idempotency, projections, roles; see [04 §8](04-data-architecture.md#8-production-event-model-as-implemented) and [06](06-phase-2-implementation.md)) and on the approved rules in [07](07-manufacturing-requirements.md). Rule references (R1–R16), approved Decisions 1–5 and points P1–P6 refer to 07.
 
-> **Updated 2026-12-09 for the approved decisions** ([07 §4](07-manufacturing-requirements.md#4-approved-decisions-on-technical-conflicts)): single-unit quantity is a default (Decision 1); quantity entry times and shift attribution (Decision 2); operator-selectable pause reasons and calendar validation (Decision 3); no automatic time splitting and no parallel sessions in 3a (Decision 4); personal login with extension points (Decision 5). The step-by-step plan for milestone 3a is [11-phase-3a-implementation-plan.md](11-phase-3a-implementation-plan.md).
+> **Updated 2026-12-09 for the approved decisions** ([07 §4](07-manufacturing-requirements.md#4-approved-decisions-on-technical-conflicts)): single-unit quantity is a default (Decision 1); quantity entry times and shift attribution (Decision 2); operator-selectable pause reasons and calendar validation (Decision 3); no automatic time splitting and no parallel sessions in 3a (Decision 4); personal login with extension points (Decision 5). The step-by-step plan for milestone 3a is [11-phase-3a-implementation-plan.md](11-phase-3a-implementation-plan.md). Slice 2 of that plan (schema and master data) is built; slice 3 (command services and the projector) is not.
 
 Phase 3 will eventually deliver: job creation, job selection, manual production start, a barcode-compatible start interface, pause and resume, job switching, quantity recording, job completion, production event history and recovery handling. **OEE, ETA and Target Learning are excluded from the first production-tracking milestone** (and from Phase 3 as a whole).
 
@@ -71,16 +71,18 @@ planned-quantity revision      event history ──► corrections ──► rec
 
 | Table | Change | Why |
 |---|---|---|
-| `jobs_productionjob` | `planned_quantity` becomes the **original** planned quantity and is read-only once the job has its first production event (service layer, API and Django admin). Constraint `job_single_unit_quantity_is_one` removed; single-unit jobs default to 1 at creation. Locking from the first production event until 3b is a temporary limitation, not a change to R16 (3a-D1). New nullable `station` (FK to the assigned workstation, required by the job creation API): operators see the jobs assigned to their workstation, and a job can still be started elsewhere (a move). | R16 (original preserved), R1, Decision 1, 3a-D1 |
-| `masterdata_station` | 3b: add `scan_to_start` (bool, default false). No `max_active_sessions` field: one current session per workstation is fixed (Decision 4). | R2, R14 |
-| `masterdata_reasoncode` | Add kind `PAUSE`; add `classification` (required for pause reasons, one of the four in §6; empty for other kinds) and `operator_selectable` (bool, default **false**: an administrator approves each reason). | R12, Decision 3 |
-| `events_productionevent` | Add nullable, indexed `session_id` (UUID) column, and `sequence` (`bigint`, unique, filled from a database sequence on insert) giving the recording order. A schema change only; existing rows keep their data (ALTER TABLE is allowed for the migrator, not the runtime role). | Session queries without JSON scans; replay in recording order (§3.3) |
+| `jobs_productionjob` | `planned_quantity` is the **original** planned quantity (default 1). Check `job_single_unit_quantity_is_one` is removed; check `job_planned_quantity_positive` (`≥ 1`) and `job_quantity_mode_valid` stay. A `BEFORE UPDATE OF planned_quantity, quantity_mode` trigger refuses a change once any production event exists for the job, and until then copies a new planned quantity onto `JobState`. The Django admin makes the same two fields read-only, and `load_example_site` will not change them. Locking until 3b is a temporary limitation, not a change to R16 (3a-D1). New nullable `station` (FK to the assigned workstation, `PROTECT`): operators will see the jobs assigned to their workstation, and a job can still be started elsewhere. New nullable unique `creation_key` (120 characters) for idempotent job creation in slice 3. | R16, R1, Decision 1, 3a-D1 |
+| `masterdata_station` | No new columns in 3a (no scan-to-start, no session limit). The admin label is "workstation". An `AFTER INSERT` trigger creates the workstation's `WorkstationState` row. 3b: add `scan_to_start` (bool, default false). | R2, R14, §3.3 |
+| `masterdata_reasoncode` | Kind `PAUSE`. `classification` (required for pause reasons, one of the four in §6; empty otherwise) and `operator_selectable` (bool, default **false**). Checks: a pause reason has a classification and nothing else does; `operator_selectable` only for pauses; `kind` is one of the four; a planned stop is downtime only. Unique per site is `(site, kind, code)`, so a pause reason may share a code with a downtime reason. | R12, Decision 3 |
+| `events_productionevent` | Ordering columns in [§3.4](#34-event-ordering): `sequence` (`bigint NOT NULL UNIQUE`), `command_id`, `command_index`, `job_sequence`, `station_sequence`, and nullable `session_id` (UUID, indexed with `sequence`; no foreign key, so events do not depend on projections). `EventType` gains `SESSION_SUSPENDED` and `PAUSE_REASON_SET` (choices only; no database check on event type). Existing rows are kept and numbered; their new columns other than `sequence` stay null. | Replay in recording order; one command's events share a timestamp |
 
 ### 3.2 New projection tables (`apps.jobs`)
 
-All are derived from events, written only by the jobs projector, and dropped and rebuilt by `rebuild_projections`. The runtime role gets ordinary DML on them through `apply_db_privileges`.
+The tables below are the structure of the engine state contract. Slice 2 does not project into them: the jobs projector is slice 3. It will write them in the same transaction as the events they derive from, and `rebuild_projections` will empty and rebuild them by `sequence` ([§3.4](#34-event-ordering)). The runtime role gets ordinary DML on them through `apply_db_privileges`; the reporting role gets `SELECT`.
 
-**`JobState`** (one row per job that has any event)
+`JobState` and `WorkstationState` are not created by the projector. An `AFTER INSERT` trigger creates one row for every new job (`NOT_STARTED`) and every new workstation (idle), including bulk and raw inserts, and migration `jobs 0003` creates the rows for jobs and workstations that already exist. A missing row is a fault ([§3.3](#33-engine-state-contract)).
+
+**`JobState`** (`jobs_jobstate`, one row per job, always)
 
 | Field | Notes |
 |---|---|
@@ -90,26 +92,29 @@ All are derived from events, written only by the jobs projector, and dropped and
 | `processed_total` | Sum of processed increments |
 | `current_session` (FK, nullable) | Set exactly while `IN_PROGRESS` |
 | `first_started_at`, `completed_at` | |
-| `last_event` (FK), `last_event_at` | Latest event of the job and its `occurred_at` (§3.3) |
-| `short_closed`, `short_close_reason`, `over_produced` | Completion flags (3a-D4) |
+| `last_event` (FK), `last_event_at` | Latest event of the job and its `occurred_at` (§3.3). Both null, with `last_job_sequence = 0`, until the first event |
+| `last_job_sequence` | `job_sequence` of that latest event (0 when none). Slice 3 increments it under the job row lock |
+| `short_closed`, `short_close_reason`, `over_produced` | `over_produced` once a confirmed quantity passes the plan; `short_closed` and its reason only when completed below plan (3a-D4) |
+
+Checks: `jobstate_status_valid`; `jobstate_planned_quantity_positive`; `jobstate_current_session_iff_in_progress`; `jobstate_last_event_fields_together`; `jobstate_started_job_has_last_event`; `jobstate_completed_at_iff_completed`; `jobstate_short_close_only_when_completed`; `jobstate_short_close_has_reason`; `jobstate_not_both_short_and_over`; `jobstate_completed_job_processed_something` (a completed job has `processed_total ≥ 1`). `processed_total ≥ 0` is the column type. Deleting a job deletes its state row; deleting an event or session it points at is refused (`PROTECT`).
 
 **`ProductionSession`** (a job being worked at one workstation)
 
 | Field | Notes |
 |---|---|
-| `id` (UUID) | Generated by the server at start; also stored on every related event |
-| `job`, `station`, `cell` | Cell taken from the station (or chosen) at start |
+| `id` (UUID) | Generated by the server at start; also stored on every related event as `session_id` |
+| `job`, `station`, `cell` | `PROTECT`. Cell taken from the station (or chosen) at start |
 | `state` | `ACTIVE`, `PAUSED`, `ENDED` (§4.2) |
-| `started_at`, `ended_at` | |
-| `last_event` (FK), `last_event_at` | Latest event of the session and its `occurred_at` (§3.3) |
-| `end_reason` | `SUSPENDED_SWITCH`, `SUSPENDED_MANUAL`, `COMPLETED` |
-| `started_by` | Operator |
+| `started_at`, `ended_at` | `ended_at` null exactly while current, and not before `started_at` |
+| `started_event`, `last_event` (FK), `last_event_at` | The `JOB_STARTED` event, the latest event, and that event's `occurred_at` (§3.3). `last_event_at` is not before `started_at` |
+| `end_reason` | Empty while current; `SUSPENDED_SWITCH`, `SUSPENDED_MANUAL` or `COMPLETED` when ended |
+| `started_by` | Operator, nullable |
 
-A partial unique index enforces one current session per workstation: `UNIQUE (station) WHERE state IN ('ACTIVE','PAUSED')` (Decision 4). If parallel production is ever introduced, this index changes together with the allocation-policy design. A second partial unique index, `UNIQUE (job) WHERE state IN ('ACTIVE','PAUSED')`, means a job is worked at one workstation at a time.
+Checks: `session_state_valid`, `session_end_reason_valid`, `session_end_matches_state`, `session_ends_after_start`, `session_last_event_after_start`. Partial unique indexes: `uniq_current_session_per_station` and `uniq_current_session_per_job`, both `WHERE state IN ('ACTIVE','PAUSED')` (Decision 4). If parallel production is ever introduced, the workstation index changes together with the allocation-policy design. The job index means a job is worked at one workstation at a time.
 
-**`WorkstationState`** (one row per workstation that has any event): `station` (PK, FK), `current_session` (FK to `ProductionSession`, nullable, unique), `last_event` (FK), `last_event_at`. It is what lets the service hand the engine the workstation's current session and latest event time without scanning events (§3.3).
+**`WorkstationState`** (`jobs_workstationstate`, one row per workstation, always): `station` (PK, FK, cascade on delete), `current_session` (FK to `ProductionSession`, nullable, unique), `last_event` (FK, `PROTECT`), `last_event_at`, `last_station_sequence` (0 when none). Checks `workstationstate_last_event_fields_together` and `workstationstate_current_session_has_history` (a current session implies a last event). This is what lets the service hand the engine the workstation's current session and latest event time without scanning events (§3.3).
 
-**`PauseInterval`**: `session`, `pause_event` (FK to the `JOB_PAUSED` event), `started_at`, `ended_at` (null while paused), `reason` (FK, nullable), `classification` (defaults to `UNKNOWN_INTERRUPTION`), `reason_set_by`, `reason_set_at`, `classification_status` (`UNVERIFIED` for every pause in 3a, because without a production calendar nothing can confirm whether the time was scheduled; Phases 4/7 add verified values, and a period with unverified time has no official Availability or OEE; 3a-D2). The operator is the actor on the pause event. A partial unique index allows one open pause per session.
+**`PauseInterval`** (`jobs_pauseinterval`): primary key `pause_event` (the `JOB_PAUSED` event), `session`, `started_at`, `ended_at` (null while open, and not before `started_at`), `reason` (FK, nullable), `classification` (default `UNKNOWN_INTERRUPTION`), `reason_event` (the `PAUSE_REASON_SET` event, nullable), `reason_set_by`, `reason_set_at`, `classification_status` (only `UNVERIFIED` in 3a, because without a production calendar nothing can confirm whether the time was scheduled; Phases 4/7 add verified values, and a period with unverified time has no official Availability or OEE; 3a-D2). The reason, its event and `reason_set_at` are all set or all null; with no reason the classification stays `UNKNOWN_INTERRUPTION`. Partial unique `uniq_open_pause_per_session`. The operator is the actor on the pause event.
 
 **`ParticipationInterval`** (3b): `session`, `operator`, `started_at`, `ended_at`.
 
@@ -138,15 +143,48 @@ Other records may be supplied; they are ignored except that any supplied session
 
 **Consistency the engine checks.** A current session must be referred to by both its job and its workstation, and vice versa; a referred-to session must be supplied, current, and belong to that job or workstation; a started job must have a `last_event_at`; all times must be timezone-aware; quantities must be whole numbers in range. Any failure is `engine_state_invalid`.
 
-**Required event history metadata.** Every production event stores: `id` (UUID; for `JOB_PAUSED` it is the pause id later events refer to, so the service generates it before calling the engine), `sequence` (recording order, §3.1), `event_type`, `occurred_at` (timezone-aware), `received_at`, `job`, `station`, `session_id`, `recorded_by`, `source`, the payload fields in §5 (including `classification_status`, `over_plan`, `short_close_reason`), `quantity` (increment, for quantity events) and `reason` (for reason events).
+**Required event history metadata.** Every production event stores: `id` (UUID; for `JOB_PAUSED` it is the pause id later events refer to, so the service generates it before calling the engine), `sequence` (recording order, [§3.4](#34-event-ordering)), `event_type`, `occurred_at` (timezone-aware), `received_at`, `job`, `station`, `session_id`, `recorded_by`, `source`, the payload fields in §5 (including `classification_status`, `over_plan`, `short_close_reason`), `quantity` (increment, for quantity events) and `reason` (for reason events).
 
 **Last-event timestamp requirements.** A command's `occurred_at` must not be earlier than the latest `last_event_at` of every record it touches: the session, its job and its workstation; for Start, also the target workstation and the session being switched away from. Equal times are allowed. This is stricter than "not before the session's previous event" and is what guarantees that sessions never overlap in time at a workstation or for a job; it also means a queued offline command dated before another action on the same job or workstation is rejected (`validation_error`) rather than inserted into the past. The 2-minute future limit and the `late_submission` flag (§8) are applied by the service, which has a clock; the engine has none.
 
-**How projections are reconstructed.** State is the fold of `evolve` over the events in **recording order** (`sequence`), starting from the master data alone: every job as `Job(id, quantity_mode, planned_quantity)` and every workstation as `Workstation(id)`. Events must never be re-sorted by `occurred_at`: the events of one command (a switch, or a completion with a final quantity) share a timestamp, and queued commands may carry earlier timestamps than events recorded before them at other workstations. Because each command locks its workstation and job rows (§9), `sequence` order equals commit order for every job and workstation. `rebuild_projections` therefore replays by `sequence`, and the rebuilt `JobState`, `WorkstationState`, `ProductionSession` and `PauseInterval` rows must equal the incrementally maintained ones (test in slice 3). The service builds the engine state from those rows: `JobState` (or the job's master data if it has no row), `WorkstationState` (or `Workstation(id)` if it has no row; correct because projections are written in the same transaction as their events and the workstation row is locked), and `ProductionSession` with its `PauseInterval` rows.
+**How projections are reconstructed.** State is the fold of `evolve` over the events in **recording order** (`sequence`, [§3.4](#34-event-ordering)), starting from the master data alone: every job as `Job(id, quantity_mode, planned_quantity)` and every workstation as `Workstation(id)`. Events must never be re-sorted by `occurred_at`: the events of one command (a switch, or a completion with a final quantity) share a timestamp, and a backdated event was decided after the events recorded before it. `rebuild_projections` replays by `sequence`. The rebuilt `JobState`, `WorkstationState`, `ProductionSession` and `PauseInterval` rows must equal the incrementally maintained ones (the equivalence test is slice 3; slice 2 proves the schema can hold a full engine state and that replaying stored events by `sequence` reproduces it).
 
-**Quantity limits.** `QuantityLimits(max_per_entry, max_total)` is passed to the engine from settings (`PRODUCTION_MAX_QUANTITY_PER_ENTRY`, default 1,000,000; `PRODUCTION_MAX_JOB_TOTAL`, default 100,000,000). `max_per_entry` limits what one entry adds (an additional value, or the increment a cumulative value implies); `max_total` limits a job's processed total and planned quantity. They guard against mistyped values, not real production limits.
+**How slice 3 loads this state.** Not implemented in slice 2. Inside the command's one transaction, after the locks in §9 (the workstation row, then the job rows):
 
-### 3.4 Not in Phase 3
+1. Read `JobState` for each locked job, `WorkstationState` for each locked workstation, the `ProductionSession` named by either row's `current_session`, and that session's `PauseInterval` rows. Read them in the same transaction as the locks, so the rows cannot change underneath the command.
+2. A missing `JobState` or `WorkstationState` row is `engine_state_invalid` (HTTP 500) and the transaction rolls back. It is never treated as "no active job" or as an idle workstation. The insert triggers and the upgrade backfill make a missing row a fault rather than a normal state.
+3. Map the rows onto the engine records. `Job` takes `status`, `processed_total`, `current_session`, `last_event_at` and the completion flags from `JobState`, `planned_quantity` from `current_planned_quantity`, and `quantity_mode` from the job. `Workstation` takes `current_session` and `last_event_at`. `Session` takes the session row; each `PauseRecord` takes `pause_event` as its id. `NOT_STARTED` with a null `last_event_at` is a job with no events. A workstation row with a null `current_session` and a null `last_event_at` is `Workstation(id)`. Both rows are present; neither is inferred from absence.
+4. Pass that state to `decide`. Do not scan events to discover the current session.
+5. Append the events `decide` yields, in that order, through `record_event`, still in the same transaction. Assign the ordering values in [§3.4](#34-event-ordering) while the locks are held. Leave `sequence` to the database.
+6. The jobs projector (slice 3) writes the resulting projection rows before commit, and advances `last_job_sequence` and `last_station_sequence`.
+
+Until that projector exists, a `JobState` row stays `NOT_STARTED` even if events have been stored another way. That row means "not projected yet", which a service must not read as a job that has never been started. Slice 3 is what makes the row follow the events.
+
+**Quantity limits.** `QuantityLimits(max_per_entry, max_total)` is passed to the engine from settings (`PRODUCTION_MAX_QUANTITY_PER_ENTRY`, default 1,000,000; `PRODUCTION_MAX_JOB_TOTAL`, default 100,000,000) by `apps.jobs.limits.production_limits()`. `max_per_entry` limits what one entry adds (an additional value, or the increment a cumulative value implies); `max_total` limits a job's processed total and planned quantity. They guard against mistyped values, not real production limits. The database itself only requires a planned quantity of at least 1; the ceiling is applied by the engine when slice 3 records quantities.
+
+### 3.4 Event ordering
+
+Timestamps are not an ordering key. The events of one command share `occurred_at`. `received_at` is the statement clock: several inserts in one transaction can share it, and it is not commit order. A device clock can be hours off. Replay by `occurred_at` would both reorder a backdated event to before the events it was decided after, and would leave same-timestamp events in an undefined order.
+
+`events_productionevent` carries five ordering values. `sequence` is the replay order. The other four say where an event sits inside one command, one job and one workstation; they are how slice 3 assigns order under the row locks, and how a rebuild can check that a job's or workstation's own history is gap-free.
+
+| Column | Meaning | Rule |
+|---|---|---|
+| `sequence` | Recording order, `bigint`, unique, at least 1 | The database draws it from `events_productionevent_sequence_seq` on insert. The append-only guard rejects a row whose `sequence` is anything else. Callers do not set it. This is insert order, not commit order |
+| `command_id`, `command_index` | Which command produced the event, and its position among that command's events (1, 2, …) | Both null or both set (`event_command_position_paired`). Unique together (`uniq_event_command_position`). One command's events share a timestamp; `command_index` is their order, and they are inserted in that order so it agrees with `sequence` |
+| `job_sequence` | Gap-free position in that job's history | Null, or at least 1 with a job (`event_job_sequence_needs_job`). Unique per job (`uniq_event_job_sequence`). Slice 3 sets it to `JobState.last_job_sequence + 1` while holding the job lock |
+| `station_sequence` | Gap-free position in that workstation's history | Null, or at least 1 with a workstation (`event_station_sequence_needs_station`). Unique per workstation (`uniq_event_station_sequence`). Assigned the same way from `WorkstationState.last_station_sequence` |
+| `session_id` | The production session, with no foreign key | An event with a `session_id` must also have its job, workstation, command position, `job_sequence` and `station_sequence` (`event_session_event_fully_ordered`). Events from Phase 2 have none of these |
+
+**Within one command.** Slice 3 inserts the events `decide` yields as one transaction, with one new `command_id` and `command_index` 1, 2, … in yield order. A switch is `SESSION_SUSPENDED` then `JOB_STARTED`. A completion with a final quantity is `QUANTITY_RECORDED` then `JOB_COMPLETED`. Replaying by `sequence` keeps that order. It is the order that matters where two events share a timestamp and do not commute: folding `PAUSE_REASON_SET` before its `JOB_PAUSED` does not produce the same state.
+
+**Within a job, and within a workstation.** Commands that share a job or a workstation take the row locks in §9 before they insert, so their `sequence` values and their `job_sequence` or `station_sequence` values increase together. Commands on disjoint jobs and workstations interleave freely. Folding every event by `sequence` still matches `evolve`, because an event only changes its own job and workstation, and each of those histories stays in order. `rebuild_projections` therefore orders by `sequence` and by nothing else.
+
+**Incremental reporting extraction.** `sequence` must not be used as a watermark. A transaction that commits late can hold a lower `sequence` than one that started after it and committed first, and a reader that has passed that later `sequence` would skip the earlier row for good. The same is true of a bigserial used as commit order. Extraction stays on the Phase 2 watermark (`apps/reporting/watermark.py`): events whose inserting transaction id is below `pg_snapshot_xmin(pg_current_snapshot())`, which cannot change underneath a reader. Within one closed batch the events are returned in `sequence` order. There is no reporting export service in this slice.
+
+**Upgrade.** Migration `events 0003` adds `sequence` nullable, numbers every existing row with `row_number() OVER (ORDER BY received_at, txid, occurred_at, id)` under the documented maintenance flag (`SET LOCAL shoestring_oee.allow_event_maintenance`), then sets the sequence, the `nextval` default and `NOT NULL`. No other column of an existing event changes. New inserts continue after the highest assigned value. The numbering order is deterministic and matches the order those rows were stored; it is not physical tuple order, which PostgreSQL does not promise.
+
+### 3.5 Not in Phase 3
 
 Calendars and shifts (Phase 4), shift attribution (Phase 4), downtime intervals (Phase 4), quality dispositions (Phase 4; the event categories already exist), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7).
 

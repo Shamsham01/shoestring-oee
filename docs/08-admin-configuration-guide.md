@@ -2,7 +2,7 @@
 
 For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
 
-> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. **Production tracking screens, downtime recording, quality recording, shift calendars, Target Learning and OEE are not available yet.** They are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
+> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. **Production tracking screens, downtime recording, quality recording, shift calendars, Target Learning and OEE are not available yet.** Operators cannot start, pause or complete a job in this release. Those items are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
 
 Status labels used throughout:
 
@@ -223,7 +223,7 @@ In the Django admin, open **Master data → Sites → Add**.
 | Name | Display name | – | Any time | None | None | `Main Works` |
 | Time zone | Local time for shift times and displays | `UTC` | Always set to your location | From Phase 7: shift boundaries and daily totals use it | Wrong zone shifts every shift boundary and daily total by hours | `Europe/London` |
 
-To try the system with fictional data first: `docker compose exec backend python manage.py load_example_site` (creates "Example Site" with cells, products and reason codes; safe to run repeatedly).
+To try the system with fictional data first: `docker compose exec backend python manage.py load_example_site` (creates "Example Site" with cells, products, downtime reasons and four pause reasons; safe to run repeatedly). Once a job has production events, running it again does not change that job's planned quantity or quantity mode.
 
 ## 4. Assembly Cell Configuration
 
@@ -284,8 +284,9 @@ In the Django admin: **Production jobs → Add**. Recording work against jobs ar
 | Job number | Identifier printed on the traveller or barcode | – | – | None | Duplicates are refused per site | `J-24017` |
 | Product, operation | What is made and which step | – | – | Determines the target used (Phase 6) | Wrong product gives the wrong target | `WIDGET-A100`, `OP20` |
 | Planned cell | Where the job is expected to run | empty | Optional | None (the actual cell is recorded on each action) | – | `CELL-01` |
-| Quantity mode | Single unit (one item at a time) or batch | – | – | A batch gives one cycle-time sample; single units each give one (rule R1) | Batches entered as single units overstate the number of samples | `BATCH` |
-| Planned quantity | How many to make | 1 for single unit | – | Progress and, later, ETA | Must be at least 1. In this release a single-unit job must have exactly 1; from Phase 3a, 1 is only the default ([07 Decision 1](07-manufacturing-requirements.md#decision-1--single-unit-planned-quantity-was-c1-r1-r16)). From Phase 3a it cannot be edited once production has started. | `40` |
+| Assigned workstation | The workstation whose operators will see this job first | empty | When the job belongs to one workstation. It can still be started at another | None until production tracking | – | `ST-01` |
+| Quantity mode | Single unit (one item at a time) or batch | – | – | A batch gives one cycle-time sample; single units each give one (rule R1) | Batches entered as single units overstate the number of samples. After the job's first production event this field is read-only | `BATCH` |
+| Planned quantity | How many to make | 1, including for a single-unit job. 1 is the default, not a limit ([07 Decision 1](07-manufacturing-requirements.md#decision-1--single-unit-planned-quantity-was-c1-r1-r16)) | Before any production is recorded against the job | Progress and, later, ETA | Must be at least 1. After the first production event the field is read-only in this screen and the database refuses a change. Changing it during production is **Planned** (milestone 3b): until then, complete the job short with a reason or create a follow-up job | `40` |
 | External reference | Order or ERP number | empty | Optional | None | – | `SO-55120` |
 
 ### 6.2 Job behaviour options — Planned (Phase 3)
@@ -322,20 +323,23 @@ In the Django admin: **Reason codes**, kind "Downtime". Recording downtime arriv
 | Category | Groups reasons in reports | empty | – | Pareto charts by category (Phase 9) | – | `Material` |
 | Is planned stop | Marks a reason as a planned stop | Off | For agreed, scheduled stops only | Planned stops will be excluded from Planned Production Time (Phase 7) instead of reducing Availability | Marking real breakdowns as planned hides losses and inflates OEE | `PM` "Planned maintenance" = on |
 
-### 8.2 Pause reasons and classifications — Planned (Phase 3)
+### 8.2 Pause reason codes — Implemented (records only)
 
-Operators press **Pause**, choose a reason, then **Resume** (rule R12). Each reason belongs to one of four fixed classifications; the system, not the operator, decides how each affects OEE.
+In the Django admin: **Reason codes**, kind "Pause". You can store the reasons now. Operators cannot pause a job yet; that screen is **Planned** (Phase 3). When it arrives they will press **Pause**, choose a reason, then **Resume** (rule R12). Each reason belongs to one of four fixed classifications; the system, not the operator, decides how each affects OEE.
 
-| Classification | Typical reasons | Proposed treatment during scheduled production |
+| Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Classification | Which of the four classes this pause belongs to. Required for a pause reason, and not available for other kinds | – | When the reason is created | Decides, later, whether the time reduces Availability | A breakdown classified as planned non-production hides a loss | `UNPLANNED_DOWNTIME` |
+| Operator-selectable | Whether operators will be offered this reason | **Off** | When you have checked the reason and want operators to use it ([07 Decision 3](07-manufacturing-requirements.md#decision-3--operator-pause-reasons-was-c3-r12-r5)) | None until pause recording exists | Leaving it off means operators cannot pick it. Turning it on for a planned reason lets an operator record planned time that nobody has confirmed | On for "Waiting for material"; off for "Planned team briefing" |
+
+The four classifications, and how they are intended to affect OEE once that is built. Nothing here changes a metric in this release. Recommend approving unplanned-downtime and temporary-pause reasons for operators, and leaving planned non-production for supervisors: an operator choosing "planned" could hide a bad shift, and even then a planned pause is only confirmed once a calendar exists.
+
+| Classification | Typical reasons | Intended treatment during scheduled production |
 |---|---|---|
 | Planned non-production | Team meeting, planned cleaning | Excluded only when the calendar or a supervisor confirms it |
 | Unplanned downtime | Breakdown, waiting for parts | Reduces Availability |
 | Temporary pause | Short personal break | Reduces Availability |
 | Unknown interruption | No reason given | Reduces Availability and is flagged |
-
-| Option | Recommended default | Risk if wrong |
-|---|---|---|
-| Operator-selectable (per reason) | **Off** until an administrator approves the reason for operators ([07 Decision 3](07-manufacturing-requirements.md#decision-3--operator-pause-reasons-was-c3-r12-r5)). Recommended: approve unplanned downtime and temporary pause reasons; leave planned non-production reasons for supervisors | Letting operators pick "planned" reasons freely lets bad shifts be hidden; even when allowed, planned non-production is checked against the calendar |
 
 ### 8.3 Sensor-detected downtime — Planned (Phase 4, optional)
 
