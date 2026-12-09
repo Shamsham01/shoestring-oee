@@ -1,0 +1,52 @@
+# 03 – Development Roadmap
+
+Phase 1 deliverable. It follows the 11 phases in the project brief. Each phase ends with a summary, the list of modified files, test results, open issues and a recommended next step, and then **waits for approval** before the next phase starts.
+
+## 1. Phase plan
+
+| # | Phase | Main outputs | Depends on | Exit criteria (milestone) |
+|---|---|---|---|---|
+| 1 | Repository audit | `docs/01`–`05` | – | **M1: architecture approved** (decisions in §4 answered) |
+| 2 | Architecture and data model | Solution skeleton (`recipe.toml`, module layout), Django models and migrations for masterdata, calendar, events and projections; `reporting` views stubbed; example site config; CI (lint + pytest); dev compose | M1 | `migrate` runs on PostgreSQL arm64 and amd64; model docs generated; CI green |
+| 3 | Integrated production workflow | Event ingest API (idempotent), job lifecycle projection, station tokens and roles, MQTT live publish | 2 | Job start, pause, resume, complete with quantities via API; duplicate-retry tests pass |
+| 4 | Downtime and quality integration | Port of the Downtime interval engine (characterisation tests first), reason codes, scrap/rework events, sensor MQTT handler compatible with `sm_analysis` | 3 | Upstream Downtime behaviour reproduced by tests; scrap and rework linked to jobs |
+| 5 | Cycle-time observation collection | Segment → observation derivation, downtime and break exclusion, validity flags | 4 | Observations match hand-calculated fixtures |
+| 6 | Target Learning Engine | Pure-Python learning engine, hierarchy resolution, proposal and approval workflow, standard versioning | 5 | Property-based and fixture tests; no automatic overwrite of the approved standard |
+| 7 | OEE calculation engine | Pure-Python OEE and ETA calculators, `OeePeriod` materialisation, "no standard means no OEE" rule | 6 | Calculation test suite (shift, breaks, mixed products, missing data, standard revisions) |
+| 8 | Operator interface | `react_ui` solution app: job scan/select, start/pause/resume, downtime, scrap/rework, complete, progress, ETA, learning status; touch-first, keyboard-wedge scanner; offline queue | 3, 4, 7 | Usability walk-through on a touchscreen; barcode-only flow without typing |
+| 9 | Unified dashboard | Grafana dashboards over `reporting` views (live ops, OEE, downtime Pareto, quality, learning); supervisor approval screens in the React app | 7, 8 | All brief §8 views and filters present |
+| 10 | Power BI integration | Read-only role, export API with watermarks, CSV export command, Power BI guide with sample `.pbit` | 7 | Incremental refresh demonstrated from Power BI Desktop |
+| 11 | Deployment and testing | Pi install guide, health checks, backup and restore scripts, resource measurement, security hardening, release `v0.1.0` | all | Fresh-Pi install, power-pull test, restore test, 8-hour soak |
+
+## 2. Recommended implementation order and rationale
+
+1. **Data model and event store first (2–3).** Everything else derives from events, so getting IDs, timestamps and idempotency right early avoids rework.
+2. **Port the Downtime engine before writing new downtime code (4).** It handles out-of-order inserts and interval splitting that took upstream several versions to get right. Write characterisation tests against the upstream behaviour first, then adapt.
+3. **Engines as pure Python with tests before the UI (5–7).** The OEE and learning rules are the differentiator and the riskiest logic. Tests here are cheap and catch definition disagreements early.
+4. **Operator UI after the API is stable (8).** It can start in parallel with 5–7 once the Phase 3 API contract is frozen, but per the brief we keep to one phase at a time unless Przem approves overlap.
+5. **Dashboards and Power BI last (9–10),** because they only read the `reporting` views.
+
+## 3. Risks to the roadmap
+
+| Risk | Phase | Mitigation |
+|---|---|---|
+| OEE definitions disputed late (rework, planned stops, PPT without a shift calendar) | 7 | Confirm the rules in 04 §4 during Phase 2; make them configurable flags |
+| Ported Downtime logic is complex and untested upstream | 4 | Characterisation tests; keep the algorithm structure and add audit fields around it |
+| Assembler behaviour or format changes (source not public) | 2, 11 | Pin the version; keep the dev compose path; contact the Shoestring team |
+| Pi resource limits with Grafana + Postgres + Daphne | 11 | Measure early in Phase 2 on real hardware; logging off by default |
+| Barcode formats vary per site | 3, 8 | Regex `IdentifierPattern` configuration (proven upstream) |
+| Shared-workstation identity (who did it) | 3 | Station token plus optional badge/PIN, decided in M1 |
+| Scope creep (location tracking, BOM, ERP integration) | all | Explicitly out of scope for v1 (02 §8) |
+| Grafana vs React dashboard choice changes late | 9 | Decide at M1. `reporting` views serve either. |
+
+## 4. Decisions required for M1 (Przem)
+
+1. **Database:** approve PostgreSQL as the single store (02 §4).
+2. **Licence:** GPL-3.0-or-later vs GPL-3.0-only (05 §2).
+3. **Dashboard technology:** Grafana for the unified dashboard plus React for supervisor actions (recommended), or a fully custom React dashboard.
+4. **Deployment path:** Shoestring Assembler recipe as the primary install (recommended, for community fit) plus a dev compose, or plain compose only.
+5. **Operator identity on shared PCs:** station-only attribution, badge scan, or PIN.
+6. **OEE rule defaults:** does rework count as good? Which reasons are planned stops? What is PPT when no shift calendar exists?
+7. **MQTT and Grafana hardening defaults:** anonymous on a trusted LAN (upstream behaviour) vs authenticated by default.
+8. **Optional modules in v1:** Pi-attached barcode scanner container, machine sensing, logging stack.
+9. **Upstream contributions:** whether to offer small PRs upstream (for example, Mosquitto auth config and a health-check endpoint in `django_relational_db`) instead of working around them locally.
