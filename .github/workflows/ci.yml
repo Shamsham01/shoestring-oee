@@ -128,38 +128,61 @@ jobs:
         run: docker compose down -v; rm -rf certs
 
   upgrade:
-    name: Upgrade a Phase 2 installation in place
+    name: Upgrade a ${{ matrix.source }} installation in place
     runs-on: ubuntu-24.04
     needs: [backend, frontend]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The merged Phase 2 release (PR #2), whose database is owned by the superuser.
+          - source: Phase 2
+            commit: 792a8904ad8d75dd169c42aa63222b7e508d9fa0
+          # The merged Phase 2.1 release (PR #4): migrator-owned schema, runtime role.
+          - source: Phase 2.1
+            commit: 476b3b1eba04643ed163439087d0f486b21bb675
     env:
-      # The merged Phase 2 release (PR #2), whose database is owned by the superuser.
-      PHASE2_COMMIT: 792a8904ad8d75dd169c42aa63222b7e508d9fa0
+      SOURCE_COMMIT: ${{ matrix.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Start Phase 2 and record data
+      - name: Start ${{ matrix.source }} and record data
         run: |
-          git worktree add /tmp/phase2 "$PHASE2_COMMIT"
-          cd /tmp/phase2
+          git worktree add /tmp/source "$SOURCE_COMMIT"
+          cd /tmp/source
           scripts/generate-env.sh
           docker compose up -d --build --wait --wait-timeout 300
           scripts/smoke-test.sh --persistence
           docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
             "SELECT count(*) FROM events_productionevent"' > /tmp/events-before
+          docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+            "SELECT string_agg(id::text, \$\$,\$\$ ORDER BY received_at, txid, occurred_at, id) FROM events_productionevent"' \
+            > /tmp/event-order-before
           cp .env "$GITHUB_WORKSPACE/.env"
       - name: Upgrade to this commit with the same volume and .env
         run: |
           scripts/generate-env.sh --upgrade
           docker compose up -d --build --wait --wait-timeout 300
           scripts/smoke-test.sh
-          docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
-            "SELECT count(*) FROM events_productionevent"' > /tmp/events-after
+          sql() { docker compose exec -T db sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -Atc \"$1\""; }
+          sql "SELECT count(*) FROM events_productionevent" > /tmp/events-after
           test "$(cat /tmp/events-before)" -ge 1
           diff /tmp/events-before /tmp/events-after
-          owners="$(docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
-            "SELECT string_agg(DISTINCT tableowner, \$\$,\$\$) FROM pg_tables WHERE schemaname = \$\$public\$\$"')"
+          owners="$(sql 'SELECT string_agg(DISTINCT tableowner, \$\$,\$\$) FROM pg_tables WHERE schemaname = \$\$public\$\$')"
           test "$owners" = shoestring_migrator
+          # Existing events keep their order and are numbered 1..n by the slice 2 migration.
+          sql "SELECT string_agg(id::text, ',' ORDER BY sequence) FROM events_productionevent WHERE sequence <= $(cat /tmp/events-before)" \
+            > /tmp/event-order-after
+          diff /tmp/event-order-before /tmp/event-order-after
+          test "$(sql 'SELECT count(*) = max(sequence) AND min(sequence) = 1 FROM events_productionevent')" = t
+          # Every job and workstation has its production state row.
+          test "$(sql 'SELECT (SELECT count(*) FROM jobs_productionjob) = (SELECT count(*) FROM jobs_jobstate)')" = t
+          test "$(sql 'SELECT (SELECT count(*) FROM masterdata_station) = (SELECT count(*) FROM jobs_workstationstate)')" = t
+          # Runtime role: writes projections, still only appends events.
+          test "$(sql 'SELECT has_table_privilege(\$\$shoestring_app\$\$, \$\$jobs_jobstate\$\$, \$\$UPDATE\$\$)')" = t
+          test "$(sql 'SELECT has_table_privilege(\$\$shoestring_app\$\$, \$\$events_productionevent\$\$, \$\$UPDATE\$\$)')" = f
+          test "$(sql 'SELECT has_sequence_privilege(\$\$shoestring_app\$\$, \$\$events_productionevent_sequence_seq\$\$, \$\$UPDATE\$\$)')" = f
       - name: Container logs
         if: failure()
         run: docker compose logs --no-color

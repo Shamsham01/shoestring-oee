@@ -68,12 +68,14 @@ class AssemblyCell(SiteScopedModel):
 
 
 class Station(SiteScopedModel):
-    """A shared workstation or tablet used to record production."""
+    """A workstation (or shared tablet) where production is recorded. It is the unit of
+    concurrency: at most one current production session at a time (Decision 4)."""
 
     cell = models.ForeignKey(AssemblyCell, on_delete=models.PROTECT, null=True, blank=True,
                              help_text="Default cell for this station, if fixed.")
 
     class Meta(SiteScopedModel.Meta):
+        verbose_name = "workstation"
         constraints = [models.UniqueConstraint(fields=["site", "code"],
                                                name="uniq_station_site_code")]
 
@@ -99,17 +101,36 @@ class Operation(SiteScopedModel):
                                                name="uniq_operation_site_code")]
 
 
+class PauseClassification(models.TextChoices):
+    """Fixed in code (R12); values match engines.production.PauseClassification."""
+
+    PLANNED_NON_PRODUCTION = "PLANNED_NON_PRODUCTION", "Planned non-production"
+    UNPLANNED_DOWNTIME = "UNPLANNED_DOWNTIME", "Unplanned downtime"
+    TEMPORARY_PAUSE = "TEMPORARY_PAUSE", "Temporary pause"
+    UNKNOWN_INTERRUPTION = "UNKNOWN_INTERRUPTION", "Unknown interruption"
+
+
 class ReasonCode(SiteScopedModel):
     class Kind(models.TextChoices):
         DOWNTIME = "DOWNTIME", "Downtime"
         SCRAP = "SCRAP", "Scrap"
         REWORK = "REWORK", "Rework"
+        PAUSE = "PAUSE", "Pause"
 
     kind = models.CharField(max_length=16, choices=Kind.choices)
     category = models.CharField(max_length=64, blank=True)
     is_planned_stop = models.BooleanField(
         default=False,
         help_text="Downtime only: planned stops are excluded from Planned Production Time.",
+    )
+    classification = models.CharField(
+        max_length=32, choices=PauseClassification.choices, blank=True,
+        help_text="Pause reasons only: how the pause is classified (required for pauses).",
+    )
+    operator_selectable = models.BooleanField(
+        default=False,
+        help_text="Pause reasons only: offered to operators. Off until an administrator "
+                  "approves the reason (Decision 3).",
     )
 
     class Meta(SiteScopedModel.Meta):
@@ -119,5 +140,18 @@ class ReasonCode(SiteScopedModel):
             models.CheckConstraint(
                 condition=models.Q(is_planned_stop=False) | models.Q(kind="DOWNTIME"),
                 name="reason_planned_stop_only_for_downtime",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(kind="PAUSE", classification__in=PauseClassification.values)
+                           | (~models.Q(kind="PAUSE") & models.Q(classification=""))),
+                name="reason_pause_has_valid_classification",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(operator_selectable=False) | models.Q(kind="PAUSE"),
+                name="reason_operator_selectable_only_for_pause",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=["DOWNTIME", "SCRAP", "REWORK", "PAUSE"]),
+                name="reason_kind_valid",
             ),
         ]

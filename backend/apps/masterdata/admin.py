@@ -22,5 +22,7 @@ for model in (models.Department, models.AssemblyCell, models.Station, models.Pro
 
 @admin.register(models.ReasonCode)
 class ReasonCodeAdmin(SiteScopedAdmin):
-    list_display = ("code", "name", "kind", "category", "is_planned_stop", "site", "is_active")
-    list_filter = ("site", "kind", "is_planned_stop", "is_active")
+    list_display = ("code", "name", "kind", "classification", "operator_selectable", "category",
+                    "is_planned_stop", "site", "is_active")
+    list_filter = ("site", "kind", "classification", "operator_selectable", "is_planned_stop",
+                   "is_active")

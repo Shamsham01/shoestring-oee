@@ -11,6 +11,22 @@ Identity and time fields are deliberately separate (docs/04 section 8):
 * ``txid`` – the PostgreSQL transaction id that inserted the row, set by trigger and
   used for safe incremental extraction (see apps/reporting/watermark.py).
 
+Ordering (docs/09 section 3.4). Timestamps are never an ordering key: one command's
+events share ``occurred_at``, separate commands can too, ``received_at`` is the
+statement time (not unique, and not commit order) and device clocks can be wrong.
+
+* ``sequence`` – recording order, assigned by the database at insert. It is the
+  replay order: projections are rebuilt by folding events in ``sequence`` order.
+  It is not commit order, so incremental extraction keeps using ``txid``.
+* ``command_id`` / ``command_index`` – which command produced the event and its
+  position (1, 2, ...) among that command's events.
+* ``job_sequence`` / ``station_sequence`` – gap-free position of the event in its
+  job's and its workstation's history, assigned under the row locks (slice 3).
+* ``session_id`` – the production session the event belongs to.
+
+Events written by the production engine carry all of these (a check constraint
+enforces it). Events from Phase 2 have only ``sequence``.
+
 Rows are never updated or deleted; a database trigger enforces this
 (migration 0002). Corrections are new events that reference ``supersedes``.
 """
@@ -19,6 +35,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Func
 from django.db.models.functions import Now
 
 from apps.jobs.models import ProductionJob
@@ -48,6 +65,8 @@ class EventType(models.TextChoices):
     STANDARD_REVISED = "STANDARD_REVISED"
     EVENT_CORRECTED = "EVENT_CORRECTED"
     EVENT_VOIDED = "EVENT_VOIDED"
+    SESSION_SUSPENDED = "SESSION_SUSPENDED"
+    PAUSE_REASON_SET = "PAUSE_REASON_SET"
 
 
 class EventSource(models.TextChoices):
@@ -76,6 +95,17 @@ class QuantityCategory(models.TextChoices):
 
 
 CORRECTION_TYPES = (EventType.EVENT_CORRECTED, EventType.EVENT_VOIDED)
+
+SEQUENCE_NAME = "events_productionevent_sequence_seq"
+
+
+class NextSequenceValue(Func):
+    """``nextval('<sequence>')`` for the event ``sequence`` column default."""
+
+    function = "nextval"
+    template = f"%(function)s('{SEQUENCE_NAME}')"
+    arity = 0
+    output_field = models.BigIntegerField()
 
 
 class ProductionEvent(models.Model):
@@ -113,9 +143,21 @@ class ProductionEvent(models.Model):
     txid = models.BigIntegerField(null=True, editable=False,
                                   help_text="Inserting transaction id (set by trigger).")
 
+    sequence = models.BigIntegerField(unique=True, editable=False,
+                                      db_default=NextSequenceValue(),
+                                      help_text="Recording order; the replay order.")
+    command_id = models.UUIDField(null=True, blank=True, editable=False)
+    command_index = models.PositiveSmallIntegerField(null=True, blank=True, editable=False)
+    job_sequence = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    station_sequence = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    session_id = models.UUIDField(null=True, blank=True, editable=False,
+                                  help_text="Production session (no foreign key: events "
+                                            "must not depend on projections).")
+
     class Meta:
-        ordering = ["occurred_at", "received_at", "id"]
+        ordering = ["sequence"]
         indexes = [
+            models.Index(fields=["session_id", "sequence"], name="event_session_seq_idx"),
             models.Index(fields=["job", "occurred_at"], name="event_job_time_idx"),
             models.Index(fields=["cell", "occurred_at"], name="event_cell_time_idx"),
             models.Index(fields=["txid"], name="event_txid_idx"),
@@ -137,6 +179,33 @@ class ProductionEvent(models.Model):
                 condition=~models.Q(supersedes=models.F("id")),
                 name="event_cannot_supersede_itself",
             ),
+            models.CheckConstraint(condition=models.Q(sequence__gte=1),
+                                   name="event_sequence_positive"),
+            models.CheckConstraint(
+                condition=(models.Q(command_id__isnull=True, command_index__isnull=True)
+                           | models.Q(command_id__isnull=False, command_index__isnull=False,
+                                      command_index__gte=1)),
+                name="event_command_position_paired"),
+            models.CheckConstraint(
+                condition=(models.Q(job_sequence__isnull=True)
+                           | models.Q(job__isnull=False, job_sequence__gte=1)),
+                name="event_job_sequence_needs_job"),
+            models.CheckConstraint(
+                condition=(models.Q(station_sequence__isnull=True)
+                           | models.Q(station__isnull=False, station_sequence__gte=1)),
+                name="event_station_sequence_needs_station"),
+            models.CheckConstraint(
+                condition=(models.Q(session_id__isnull=True)
+                           | models.Q(job__isnull=False, station__isnull=False,
+                                      command_id__isnull=False, job_sequence__isnull=False,
+                                      station_sequence__isnull=False)),
+                name="event_session_event_fully_ordered"),
+            models.UniqueConstraint(fields=["command_id", "command_index"],
+                                    name="uniq_event_command_position"),
+            models.UniqueConstraint(fields=["job", "job_sequence"],
+                                    name="uniq_event_job_sequence"),
+            models.UniqueConstraint(fields=["station", "station_sequence"],
+                                    name="uniq_event_station_sequence"),
         ]
 
     def __str__(self):

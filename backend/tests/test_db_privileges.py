@@ -137,6 +137,80 @@ def test_runtime_can_maintain_ordinary_tables(stored_event):
     assert row is not None
 
 
+PROJECTION_TABLES = ("jobs_jobstate", "jobs_workstationstate", "jobs_productionsession",
+                     "jobs_pauseinterval")
+
+
+def test_runtime_can_write_projection_tables(stored_event):
+    session_id, station_id = uuid.uuid4(), uuid.uuid4()
+    row = run(
+        APP_ROLE,
+        # The state-row trigger runs with the runtime role's own privileges.
+        ("INSERT INTO masterdata_station (id, site_id, code, name, is_active, created_at,"
+         " updated_at) SELECT %s, site_id, 'RT', 'Runtime', true, now(), now()"
+         f" FROM {EVENT_TABLE} WHERE id = %s", [station_id, stored_event.id]),
+        ("SELECT count(*) FROM jobs_workstationstate WHERE station_id = %s", [station_id]),
+        ("INSERT INTO jobs_productionsession (id, job_id, station_id, state, started_at,"
+         " last_event_at, end_reason, started_event_id, last_event_id)"
+         " SELECT %s, job_id, %s, 'ACTIVE', occurred_at, occurred_at, '', id, id"
+         f" FROM {EVENT_TABLE} WHERE id = %s", [session_id, station_id, stored_event.id]),
+        ("UPDATE jobs_jobstate SET status = 'IN_PROGRESS', current_session_id = %s,"
+         " last_event_id = %s, last_event_at = now(), last_job_sequence = 1"
+         " WHERE job_id = %s RETURNING status", [session_id, stored_event.id,
+                                                  stored_event.job_id]),
+        ("UPDATE jobs_jobstate SET status = 'NOT_STARTED', current_session_id = NULL,"
+         " last_event_id = NULL, last_event_at = NULL, last_job_sequence = 0"
+         " WHERE job_id = %s", [stored_event.job_id]),
+        ("DELETE FROM jobs_productionsession WHERE id = %s RETURNING id", [session_id]),
+    )
+    assert row == (session_id,)
+
+
+def test_runtime_cannot_change_a_started_jobs_plan(stored_event):
+    for column, value in (("planned_quantity", "planned_quantity + 1"),
+                          ("quantity_mode", "'SINGLE_UNIT'")):
+        with pytest.raises(errors.IntegrityConstraintViolation, match="cannot change"):
+            run(APP_ROLE, (f"UPDATE jobs_productionjob SET {column} = {value}"
+                           " WHERE id = %s", [stored_event.job_id]))
+
+
+@pytest.mark.parametrize("statement", [
+    "ALTER TABLE jobs_productionjob DISABLE TRIGGER production_job_lock_plan",
+    "DROP TRIGGER production_job_lock_plan ON jobs_productionjob",
+    "DROP TRIGGER production_job_create_state ON jobs_productionjob",
+    "DROP TRIGGER station_create_state ON masterdata_station",
+    "DROP FUNCTION shoestring_lock_job_plan()",
+    "CREATE OR REPLACE FUNCTION shoestring_lock_job_plan() RETURNS trigger "
+    "LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+    "ALTER TABLE jobs_jobstate DROP CONSTRAINT jobstate_current_session_iff_in_progress",
+    "DROP INDEX uniq_current_session_per_station",
+    "SELECT setval('events_productionevent_sequence_seq', 1)",
+    "ALTER SEQUENCE events_productionevent_sequence_seq RESTART",
+], ids=["disable-plan-lock", "drop-plan-lock", "drop-job-state-trigger",
+        "drop-station-state-trigger", "drop-lock-function", "replace-lock-function",
+        "drop-projection-check", "drop-session-index", "setval-sequence", "restart-sequence"])
+def test_runtime_cannot_weaken_slice_2_safeguards(stored_event, statement):
+    with pytest.raises(errors.InsufficientPrivilege):
+        run(APP_ROLE, (statement,))
+
+
+def test_runtime_cannot_choose_an_events_sequence(stored_event):
+    with pytest.raises(errors.IntegrityConstraintViolation, match="assigned by the database"):
+        run(APP_ROLE,
+            (f"INSERT INTO {EVENT_TABLE} (id, idempotency_key, request_fingerprint, event_type,"
+             " schema_version, occurred_at, source, site_id, payload, sequence)"
+             " SELECT gen_random_uuid(), 'forged-seq', 'f', event_type, 1, occurred_at,"
+             f" source, site_id, payload, 1 FROM {EVENT_TABLE} WHERE id = %s",
+             [stored_event.id]))
+
+
+def test_reporting_role_reads_projections_but_cannot_write_them(stored_event):
+    for table in PROJECTION_TABLES:
+        assert run(REPORTING_ROLE, (f"SELECT count(*) FROM {table}",))[0] >= 0
+        with pytest.raises(errors.InsufficientPrivilege):
+            run(REPORTING_ROLE, (f"DELETE FROM {table}",))
+
+
 def test_runtime_cannot_rewrite_migration_history(db_roles):
     assert run(APP_ROLE, ("SELECT count(*) FROM django_migrations",))[0] > 0
     with pytest.raises(errors.InsufficientPrivilege):
