@@ -100,7 +100,11 @@ run_checks() {
         fi
         ;;
     esac
-    production_flow
+    # The upgrade job compares the event count before and after this script.
+    # Only the persistence run, which is the Compose job, may record the job flow.
+    if [ "$PRODUCTION_FLOW" = 1 ]; then
+        production_flow
+    fi
     check "logout without CSRF token is rejected" 403 "$(status -b "$JAR" -X POST "$BASE/api/v1/auth/logout/")"
     check "logout" 204 "$(status -b "$JAR" -c "$JAR" -X POST -H "X-CSRFToken: $(csrf_token)" "$BASE/api/v1/auth/logout/")"
     check "session ended after logout" 401 "$(status -b "$JAR" "$BASE/api/v1/auth/me/")"
@@ -246,11 +250,19 @@ print('select', attempt(f'SELECT count(*) FROM {t}'))
     check "runtime role can read events" "select allowed" "$(echo "$out" | grep '^select ')"
 }
 
+# Set before run_checks. The plain smoke used after an upgrade must not insert events.
+PRODUCTION_FLOW=0
+if [ "${1:-}" = "--persistence" ]; then
+    PRODUCTION_FLOW=1
+fi
+
 echo "== Preparing smoke-test user"
 manage create_user "$SMOKE_USER" --role administrator --password-env SMOKE_PASSWORD >/dev/null
 
-echo "== Example site"
-manage load_example_site >/dev/null
+if [ "$PRODUCTION_FLOW" = 1 ]; then
+    echo "== Example site"
+    manage load_example_site >/dev/null
+fi
 
 echo "== API, auth and SPA checks"
 run_checks
