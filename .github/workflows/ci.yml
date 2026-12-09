@@ -163,7 +163,10 @@ jobs:
       - name: Upgrade to this commit with the same volume and .env
         run: |
           scripts/generate-env.sh --upgrade
-          docker compose up -d --build --wait --wait-timeout 300
+          # --force-recreate: the migrate service is a one-shot that has already
+          # exited. Without this, Compose starts that old container again and the
+          # new schema is never applied. The database volume is kept.
+          docker compose up -d --build --force-recreate --wait --wait-timeout 300
           scripts/smoke-test.sh
           sql() { docker compose exec -T db sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -Atc \"$1\""; }
           sql "SELECT count(*) FROM events_productionevent" > /tmp/events-after

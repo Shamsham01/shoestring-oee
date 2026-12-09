@@ -72,10 +72,10 @@ When the command finishes, open `http://localhost:8080` on that machine. Two sho
 
 ```sh
 scripts/generate-env.sh --upgrade    # adds the new settings to .env; never changes existing values
-docker compose up -d --build --wait
+docker compose up -d --build --force-recreate --wait
 ```
 
-Your data is kept. The upgrade changes which database account the application uses (§2.3).
+Your data is kept. `--force-recreate` runs the database update in a new `migrate` container; without it an already-finished `migrate` container would start again and skip the update. The upgrade also changes which database account the application uses (§2.3).
 
 ### 2.3 Settings in `.env`
 
