@@ -21,6 +21,15 @@ Invariants kept by `decide` (and checked by the tests):
 
 Identifiers (jobs, workstations, sessions, pause events, reasons) are opaque
 hashable values supplied by the caller, so the functions stay deterministic.
+
+State contract (docs/09 section 3.3). `decide` only sees the state it is given,
+so the caller must supply, for every command, the job records, the workstation
+records and the sessions the command touches, each as currently projected from
+the full event history. A workstation with no history is still passed, as
+`Workstation(id)`. Missing or contradictory state raises `InvalidEngineState`
+instead of silently skipping the one-session-per-workstation, switching or
+timestamp checks. Events must be folded with `evolve` in recording order, never
+re-sorted by `occurred_at`: events of one command share a timestamp.
 """
 
 from __future__ import annotations
@@ -31,8 +40,30 @@ from datetime import datetime
 from enum import StrEnum
 from types import MappingProxyType
 
-MAX_QUANTITY_PER_ENTRY = 1_000_000
 MAX_SHORT_CLOSE_REASON = 200
+
+
+@dataclass(frozen=True)
+class QuantityLimits:
+    """Safeguards against mistyped quantities, configurable per installation.
+
+    `max_per_entry` caps what one entry may add (an ADDITIONAL value, or the
+    increment a CUMULATIVE value implies). `max_total` caps a job's processed
+    total and planned quantity, and so also any CUMULATIVE value entered."""
+
+    max_per_entry: int = 1_000_000
+    max_total: int = 100_000_000
+
+    def __post_init__(self):
+        for name in ("max_per_entry", "max_total"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{name} must be a positive whole number, got {value!r}")
+        if self.max_per_entry > self.max_total:
+            raise ValueError("max_per_entry cannot exceed max_total")
+
+
+DEFAULT_LIMITS = QuantityLimits()
 
 
 class JobStatus(StrEnum):
@@ -113,6 +144,14 @@ class Rejected(Exception):
         self.details = details
 
 
+class InvalidEngineState(Rejected):
+    """The state passed to `decide` is incomplete or contradictory. This is a fault
+    in the caller (the service layer), not in the request."""
+
+    def __init__(self, message: str, **details):
+        super().__init__("engine_state_invalid", message, **details)
+
+
 # --- State -------------------------------------------------------------------
 
 
@@ -164,21 +203,31 @@ class Job:
     over_produced: bool = False
 
 
+@dataclass(frozen=True)
+class Workstation:
+    """A workstation's production state: its current session (at most one, Decision 4)
+    and the time of its latest event. `Workstation(id)` means no history yet."""
+
+    id: Hashable
+    current_session_id: Hashable | None = None
+    last_event_at: datetime | None = None
+
+
 def _frozen(mapping) -> Mapping:
     return MappingProxyType(dict(mapping))
 
 
 @dataclass(frozen=True)
 class ProductionState:
-    """The part of production state a command needs: jobs, their sessions, and the
-    last event time at each workstation."""
+    """The part of production state a command needs: jobs, workstations and sessions,
+    each keyed by id."""
 
     jobs: Mapping[Hashable, Job] = field(default_factory=dict)
     sessions: Mapping[Hashable, Session] = field(default_factory=dict)
-    station_last_event_at: Mapping[Hashable, datetime] = field(default_factory=dict)
+    workstations: Mapping[Hashable, Workstation] = field(default_factory=dict)
 
     def __post_init__(self):
-        for name in ("jobs", "sessions", "station_last_event_at"):
+        for name in ("jobs", "sessions", "workstations"):
             object.__setattr__(self, name, _frozen(getattr(self, name)))
 
     def with_job(self, job: Job) -> ProductionState:
@@ -187,9 +236,14 @@ class ProductionState:
     def with_session(self, session: Session) -> ProductionState:
         return replace(self, sessions={**self.sessions, session.id: session})
 
+    def with_workstation(self, workstation: Workstation) -> ProductionState:
+        return replace(self, workstations={**self.workstations, workstation.id: workstation})
+
     def current_session_at(self, station_id: Hashable) -> Session | None:
-        return next((s for s in self.sessions.values()
-                     if s.station_id == station_id and s.is_current), None)
+        workstation = self.workstations.get(station_id)
+        if workstation is None or workstation.current_session_id is None:
+            return None
+        return self.sessions.get(workstation.current_session_id)
 
 
 # --- Commands and events -----------------------------------------------------
@@ -278,7 +332,8 @@ class Event:
 # --- Job creation ------------------------------------------------------------
 
 
-def resolve_planned_quantity(mode: QuantityMode | str, planned_quantity: int | None) -> int:
+def resolve_planned_quantity(mode: QuantityMode | str, planned_quantity: int | None,
+                             limits: QuantityLimits = DEFAULT_LIMITS) -> int:
     """Planned quantity for a new job: single-unit jobs default to 1 (Decision 1),
     batch jobs must state theirs (R1, R16)."""
     mode = _enum(QuantityMode, mode, "quantity_mode")
@@ -287,29 +342,38 @@ def resolve_planned_quantity(mode: QuantityMode | str, planned_quantity: int | N
             return 1
         raise Rejected("validation_error", "A batch job needs a planned quantity.",
                        field="planned_quantity")
-    _check_whole_number(planned_quantity, "planned_quantity")
+    _check_whole_number(planned_quantity, "planned_quantity", limits.max_total)
     return planned_quantity
 
 
 # --- decide ------------------------------------------------------------------
 
 
-def decide(state: ProductionState, command: Command) -> tuple[Event, ...]:
+def decide(state: ProductionState, command: Command,
+           limits: QuantityLimits = DEFAULT_LIMITS) -> tuple[Event, ...]:
     """Events the command would record, or `Rejected`. Does not change `state`."""
-    _check_aware(command.at)
     handler = _HANDLERS.get(type(command))
     if handler is None:
-        raise TypeError(f"Unknown command {command!r}")
-    return tuple(handler(state, command))
+        raise Rejected("validation_error", f"Unknown command {type(command).__name__}.",
+                       field="command")
+    _check_aware(command.at)
+    return tuple(handler(state, command, limits))
 
 
-def _start(state: ProductionState, c: Start):
+def _start(state: ProductionState, c: Start, limits: QuantityLimits):
+    for value, name in ((c.job_id, "job"), (c.station_id, "station"), (c.session_id, "session")):
+        _check_id(value, name)
     job = _job(state, c.job_id)
+    workstation = _workstation(state, c.station_id)
     trigger = _enum(StartTrigger, c.trigger, "trigger")
+    for other in state.sessions.values():
+        if other.job_id == job.id and other.is_current and other.id != job.current_session_id:
+            raise InvalidEngineState("A session is current for the job but the job does not "
+                                     "refer to it.", job=job.id, session=other.id)
     if job.status is JobStatus.COMPLETED:
         raise Rejected("job_completed", "This job is already completed.")
     if job.current_session_id is not None:
-        current = state.sessions[job.current_session_id]
+        current = _current_session_of_job(state, job)
         if current.station_id == c.station_id:
             raise Rejected("invalid_state", "This job is already in progress at this workstation.",
                            current_state=str(current.state))
@@ -317,10 +381,11 @@ def _start(state: ProductionState, c: Start):
                        station=current.station_id)
     if c.session_id in state.sessions:
         raise Rejected("validation_error", "Session id already used.", field="session_id")
-    _not_before(c.at, job.last_event_at, state.station_last_event_at.get(c.station_id))
+    current = _current_session_at(state, workstation)
+    _not_before(c.at, job.last_event_at, workstation.last_event_at,
+                current.last_event_at if current else None)
 
     switched_from = None
-    current = state.current_session_at(c.station_id)
     if current is not None:
         switched_from = current.id
         yield Event(EventType.SESSION_SUSPENDED, c.at, current.job_id, current.station_id,
@@ -329,20 +394,23 @@ def _start(state: ProductionState, c: Start):
                 {"trigger": str(trigger), "switched_from_session": switched_from})
 
 
-def _pause(state: ProductionState, c: Pause):
-    session = _session(state, c.session_id)
+def _pause(state: ProductionState, c: Pause, limits: QuantityLimits):
+    session, job, workstation = _session_context(state, c.session_id)
+    _check_id(c.pause_event_id, "pause_event_id")
     _require_state(session, SessionState.ACTIVE, "Only a running job can be paused.")
     if session.pause(c.pause_event_id) is not None:
         raise Rejected("validation_error", "Pause id already used.", field="pause_event_id")
-    _not_before(c.at, session.last_event_at)
+    _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
     yield Event(EventType.JOB_PAUSED, c.at, session.job_id, session.station_id, session.id,
                 {"classification": str(PauseClassification.UNKNOWN_INTERRUPTION),
                  "classification_status": str(ClassificationStatus.UNVERIFIED)},
                 event_id=c.pause_event_id)
 
 
-def _set_pause_reason(state: ProductionState, c: SetPauseReason):
-    session = _session(state, c.session_id)
+def _set_pause_reason(state: ProductionState, c: SetPauseReason, limits: QuantityLimits):
+    session, job, workstation = _session_context(state, c.session_id)
+    _check_id(c.pause_event_id, "pause_event_id")
+    _check_id(c.reason_id, "reason")
     if not session.is_current:
         raise Rejected("invalid_state",
                        "This job's session has ended; its pause reasons can no longer be set.",
@@ -353,7 +421,7 @@ def _set_pause_reason(state: ProductionState, c: SetPauseReason):
     if pause.reason_id is not None:
         raise Rejected("reason_already_set", "A reason has already been set for this pause.")
     classification = _enum(PauseClassification, c.classification, "classification")
-    _not_before(c.at, session.last_event_at)
+    _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
     yield Event(EventType.PAUSE_REASON_SET, c.at, session.job_id, session.station_id, session.id,
                 {"pause_event_id": pause.pause_event_id,
                  "classification": str(classification),
@@ -361,54 +429,78 @@ def _set_pause_reason(state: ProductionState, c: SetPauseReason):
                 reason_id=c.reason_id)
 
 
-def _resume(state: ProductionState, c: Resume):
-    session = _session(state, c.session_id)
+def _resume(state: ProductionState, c: Resume, limits: QuantityLimits):
+    session, job, workstation = _session_context(state, c.session_id)
     _require_state(session, SessionState.PAUSED, "Only a paused job can be resumed.")
-    _not_before(c.at, session.last_event_at)
+    _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
     yield Event(EventType.JOB_RESUMED, c.at, session.job_id, session.station_id, session.id,
                 {"pause_event_id": session.open_pause.pause_event_id})
 
 
-def _suspend(state: ProductionState, c: Suspend):
-    session = _session(state, c.session_id)
+def _suspend(state: ProductionState, c: Suspend, limits: QuantityLimits):
+    session, job, workstation = _session_context(state, c.session_id)
     if not session.is_current:
         raise Rejected("invalid_state", "This job's session has already ended.",
                        current_state=str(session.state))
-    _not_before(c.at, session.last_event_at)
+    _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
     yield Event(EventType.SESSION_SUSPENDED, c.at, session.job_id, session.station_id,
                 session.id, {"reason": str(SuspendReason.MANUAL)})
 
 
-def _record_quantity(state: ProductionState, c: RecordQuantity):
-    session = _session(state, c.session_id)
-    _require_state(session, SessionState.ACTIVE,
-                   "Quantities can only be recorded while the job is running.")
+def _record_quantity(state: ProductionState, c: RecordQuantity, limits: QuantityLimits):
+    session, job, workstation = _session_context(state, c.session_id)
+    _check_entry(c.entry, "entry")
+    method = _enum(QuantityMethod, c.entry.method, "method")
     context = _enum(QuantityContext, c.context, "context")
+    confirmed = _check_flag(c.confirm_over_production, "confirm_over_production")
     if context is QuantityContext.AT_COMPLETION:
         raise Rejected("validation_error", "Use completion to record a final quantity.",
                        field="context")
-    _not_before(c.at, session.last_event_at)
-    job = state.jobs[session.job_id]
-    yield _quantity_event(job, session, c.entry, context, c.confirm_over_production, c.at)
+    if context is QuantityContext.HANDOVER and method is not QuantityMethod.CUMULATIVE:
+        raise Rejected("validation_error",
+                       "A handover count is the total so far: enter it as a cumulative total.",
+                       field="method")
+    _require_state(session, SessionState.ACTIVE,
+                   "Quantities can only be recorded while the job is running.")
+    _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
+    yield _quantity_event(job, session, c.entry, context, confirmed, c.at, limits)
 
 
-def _complete(state: ProductionState, c: Complete):
-    session = _session(state, c.session_id)
+def _complete(state: ProductionState, c: Complete, limits: QuantityLimits):
+    session, job, workstation = _session_context(state, c.session_id)
+    confirmed = _check_flag(c.confirm_over_production, "confirm_over_production")
+    final = c.final_quantity
+    if final is not None:
+        _check_entry(final, "final_quantity")
+        method = _enum(QuantityMethod, final.method, "method")
+        if (method is QuantityMethod.CUMULATIVE and _is_whole_number(final.value)
+                and final.value == job.processed_total and final.value >= 1):
+            final = None  # confirms the total already recorded; adds nothing
+    if not isinstance(c.short_close_reason, str):
+        raise Rejected("validation_error", "The short-close reason must be text.",
+                       field="short_close_reason")
+    reason = c.short_close_reason.strip()
+    if not reason.isprintable():
+        raise Rejected("validation_error",
+                       "The short-close reason must be a single line of plain text.",
+                       field="short_close_reason")
+    if len(reason) > MAX_SHORT_CLOSE_REASON:
+        raise Rejected("validation_error",
+                       f"The reason must be at most {MAX_SHORT_CLOSE_REASON} characters.",
+                       field="short_close_reason")
     if not session.is_current:
         raise Rejected("invalid_state", "Only a job in progress can be completed.",
                        current_state=str(session.state))
-    _not_before(c.at, session.last_event_at)
-    job = state.jobs[session.job_id]
+    _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
     total = job.processed_total
-    if c.final_quantity is not None:
-        event = _quantity_event(job, session, c.final_quantity, QuantityContext.AT_COMPLETION,
-                                c.confirm_over_production, c.at)
+    if final is not None:
+        event = _quantity_event(job, session, final, QuantityContext.AT_COMPLETION,
+                                confirmed, c.at, limits)
         total = event.payload["total_after"]
         yield event
     if total == 0:
         raise Rejected("quantity_required",
                        "Record the quantity processed before completing the job.")
-    reason = (c.short_close_reason or "").strip()
     short = total < job.planned_quantity
     if short and not reason:
         raise Rejected("short_close_reason_required",
@@ -417,10 +509,6 @@ def _complete(state: ProductionState, c: Complete):
     if not short and reason:
         raise Rejected("validation_error",
                        "A short-close reason only applies when completing below plan.",
-                       field="short_close_reason")
-    if len(reason) > MAX_SHORT_CLOSE_REASON:
-        raise Rejected("validation_error",
-                       f"The reason must be at most {MAX_SHORT_CLOSE_REASON} characters.",
                        field="short_close_reason")
     yield Event(EventType.JOB_COMPLETED, c.at, job.id, session.station_id, session.id,
                 {"processed_total": total, "planned_quantity": job.planned_quantity,
@@ -434,25 +522,40 @@ _HANDLERS = {
 }
 
 
-def quantity_increment(processed_total: int, entry: QuantityEntry) -> tuple[int, int]:
+def quantity_increment(processed_total: int, entry: QuantityEntry,
+                       limits: QuantityLimits = DEFAULT_LIMITS) -> tuple[int, int]:
     """(increment, total after) for an entry. ADDITIONAL adds; CUMULATIVE states the
-    new total, which must be above the current one (R3)."""
+    new total, which must be above the current one (R3). The increment is limited
+    by `limits.max_per_entry` and the total by `limits.max_total`."""
+    _check_entry(entry, "entry")
     method = _enum(QuantityMethod, entry.method, "method")
-    _check_whole_number(entry.value, "value")
     if method is QuantityMethod.ADDITIONAL:
-        return entry.value, processed_total + entry.value
-    if entry.value < processed_total:
-        raise Rejected("quantity_below_total",
-                       "The total entered is below the total already recorded.",
-                       current_total=processed_total)
-    if entry.value == processed_total:
-        raise Rejected("validation_error", "That total is already recorded.", field="value")
-    return entry.value - processed_total, entry.value
+        _check_whole_number(entry.value, "value", limits.max_per_entry)
+        increment, total_after = entry.value, processed_total + entry.value
+    else:
+        _check_whole_number(entry.value, "value", limits.max_total)
+        if entry.value < processed_total:
+            raise Rejected("quantity_below_total",
+                           "The total entered is below the total already recorded.",
+                           current_total=processed_total)
+        if entry.value == processed_total:
+            raise Rejected("validation_error", "That total is already recorded.", field="value")
+        increment, total_after = entry.value - processed_total, entry.value
+        if increment > limits.max_per_entry:
+            raise Rejected("validation_error",
+                           f"One entry can add at most {limits.max_per_entry:,} units.",
+                           field="value", max_per_entry=limits.max_per_entry,
+                           increment=increment)
+    if total_after > limits.max_total:
+        raise Rejected("validation_error",
+                       f"A job's total cannot exceed {limits.max_total:,} units.",
+                       field="value", max_total=limits.max_total)
+    return increment, total_after
 
 
-def _quantity_event(job, session, entry, context, confirmed, at) -> Event:
+def _quantity_event(job, session, entry, context, confirmed, at, limits) -> Event:
     method = _enum(QuantityMethod, entry.method, "method")
-    increment, total_after = quantity_increment(job.processed_total, entry)
+    increment, total_after = quantity_increment(job.processed_total, entry, limits)
     over_plan = total_after > job.planned_quantity
     if over_plan and not confirmed:
         raise Rejected("over_production_unconfirmed",
@@ -469,22 +572,32 @@ def _quantity_event(job, session, entry, context, confirmed, at) -> Event:
 
 def evolve(state: ProductionState, event: Event) -> ProductionState:
     """Apply one event recorded by `decide`. Events are trusted (they were validated
-    when recorded), so this only folds them into state."""
+    when recorded), so this only folds them into state, in recording order."""
     at = event.occurred_at
+    workstation = state.workstations.get(event.station_id) or Workstation(event.station_id)
     if event.type is EventType.JOB_STARTED:
         session = Session(event.session_id, event.job_id, event.station_id,
                           SessionState.ACTIVE, started_at=at, last_event_at=at)
         job = replace(state.jobs[event.job_id], status=JobStatus.IN_PROGRESS,
                       current_session_id=session.id)
+        workstation = replace(workstation, current_session_id=session.id)
     else:
         session = state.sessions[event.session_id]
         job = state.jobs[session.job_id]
         session, job = _APPLY[event.type](session, job, event)
         session = replace(session, last_event_at=at)
+        if not session.is_current and workstation.current_session_id == session.id:
+            workstation = replace(workstation, current_session_id=None)
     job = replace(job, last_event_at=at)
-    return replace(state.with_job(job).with_session(session),
-                   station_last_event_at={**state.station_last_event_at,
-                                          session.station_id: at})
+    workstation = replace(workstation, last_event_at=at)
+    return state.with_job(job).with_session(session).with_workstation(workstation)
+
+
+def replay(state: ProductionState, events) -> ProductionState:
+    """Fold events into `state` in the order given, which must be recording order."""
+    for event in events:
+        state = evolve(state, event)
+    return state
 
 
 def _close_pause(session: Session, at: datetime) -> tuple[PauseRecord, ...]:
@@ -547,29 +660,135 @@ _APPLY = {
 }
 
 
-def execute(state: ProductionState, command: Command) -> tuple[tuple[Event, ...], ProductionState]:
+def execute(state: ProductionState, command: Command,
+            limits: QuantityLimits = DEFAULT_LIMITS) -> tuple[tuple[Event, ...], ProductionState]:
     """`decide`, then fold the resulting events into a new state."""
-    events = decide(state, command)
-    for event in events:
-        state = evolve(state, event)
-    return events, state
+    events = decide(state, command, limits)
+    return events, replay(state, events)
 
 
 # --- helpers -----------------------------------------------------------------
 
 
 def _job(state: ProductionState, job_id) -> Job:
-    try:
-        return state.jobs[job_id]
-    except KeyError:
-        raise Rejected("not_found", "Unknown job.", field="job") from None
+    job = state.jobs.get(job_id)
+    if job is None:
+        raise Rejected("not_found", "Unknown job.", field="job")
+    _check_job(job_id, job)
+    return job
 
 
 def _session(state: ProductionState, session_id) -> Session:
-    try:
-        return state.sessions[session_id]
-    except KeyError:
-        raise Rejected("not_found", "Unknown session.", field="session") from None
+    session = state.sessions.get(session_id)
+    if session is None:
+        raise Rejected("not_found", "Unknown session.", field="session")
+    _check_session(session_id, session)
+    return session
+
+
+def _workstation(state: ProductionState, station_id) -> Workstation:
+    workstation = state.workstations.get(station_id)
+    if workstation is None:
+        raise InvalidEngineState("Workstation state was not supplied.", station=station_id)
+    if workstation.id != station_id or not _is_aware_or_none(workstation.last_event_at):
+        raise InvalidEngineState("Workstation state is malformed.", station=station_id)
+    return workstation
+
+
+def _session_context(state: ProductionState, session_id) -> tuple[Session, Job, Workstation]:
+    """The session a command addresses, with its job and workstation, checked for
+    consistency. Commands on a completed job get `job_completed` (docs/11 section 6)."""
+    _check_id(session_id, "session")
+    session = _session(state, session_id)
+    job = state.jobs.get(session.job_id)
+    if job is None:
+        raise InvalidEngineState("The session's job state was not supplied.",
+                                 session=session.id, job=session.job_id)
+    _check_job(session.job_id, job)
+    workstation = _workstation(state, session.station_id)
+    if job.status is JobStatus.COMPLETED:
+        raise Rejected("job_completed", "This job is already completed.")
+    if session.is_current:
+        if job.current_session_id != session.id:
+            raise InvalidEngineState("The session is current but its job does not refer to it.",
+                                     session=session.id, job=job.id)
+        if workstation.current_session_id != session.id:
+            raise InvalidEngineState(
+                "The session is current but its workstation does not refer to it.",
+                session=session.id, station=workstation.id)
+    return session, job, workstation
+
+
+def _current_session_of_job(state: ProductionState, job: Job) -> Session:
+    session = state.sessions.get(job.current_session_id)
+    if session is None:
+        raise InvalidEngineState("The job's current session was not supplied.",
+                                 job=job.id, session=job.current_session_id)
+    _check_session(job.current_session_id, session)
+    if not session.is_current or session.job_id != job.id:
+        raise InvalidEngineState("The job's current session is ended or belongs to another job.",
+                                 job=job.id, session=session.id)
+    workstation = _workstation(state, session.station_id)
+    if workstation.current_session_id != session.id:
+        raise InvalidEngineState("The job's current session is not current at its workstation.",
+                                 job=job.id, session=session.id, station=workstation.id)
+    return session
+
+
+def _current_session_at(state: ProductionState, workstation: Workstation) -> Session | None:
+    for other in state.sessions.values():
+        if (other.station_id == workstation.id and other.is_current
+                and other.id != workstation.current_session_id):
+            raise InvalidEngineState("A session is current at the workstation but the "
+                                     "workstation does not refer to it.",
+                                     station=workstation.id, session=other.id)
+    if workstation.current_session_id is None:
+        return None
+    session = state.sessions.get(workstation.current_session_id)
+    if session is None:
+        raise InvalidEngineState("The workstation's current session was not supplied.",
+                                 station=workstation.id, session=workstation.current_session_id)
+    _check_session(workstation.current_session_id, session)
+    if not session.is_current or session.station_id != workstation.id:
+        raise InvalidEngineState("The workstation's current session is ended or belongs to "
+                                 "another workstation.", station=workstation.id,
+                                 session=session.id)
+    job = state.jobs.get(session.job_id)
+    if job is None:
+        raise InvalidEngineState("The job of the workstation's current session was not supplied.",
+                                 station=workstation.id, job=session.job_id)
+    _check_job(session.job_id, job)
+    if job.current_session_id != session.id:
+        raise InvalidEngineState("The workstation's current session is not its job's current "
+                                 "session.", station=workstation.id, session=session.id)
+    return session
+
+
+def _check_job(job_id, job: Job) -> None:
+    def fail(problem):
+        raise InvalidEngineState(f"Job state is malformed: {problem}.", job=job_id)
+
+    if not isinstance(job, Job) or job.id != job_id:
+        fail("wrong record")
+    if not isinstance(job.status, JobStatus):
+        fail("unknown status")
+    if not _is_whole_number(job.planned_quantity) or job.planned_quantity < 1:
+        fail("planned quantity must be a whole number of at least 1")
+    if not _is_whole_number(job.processed_total) or job.processed_total < 0:
+        fail("processed total must be a whole number of at least 0")
+    if not _is_aware_or_none(job.last_event_at):
+        fail("last event time must be timezone-aware")
+    if job.status is not JobStatus.NOT_STARTED and job.last_event_at is None:
+        fail("a started job needs the time of its last event")
+    if (job.status is JobStatus.IN_PROGRESS) != (job.current_session_id is not None):
+        fail("only a job in progress has a current session")
+
+
+def _check_session(session_id, session: Session) -> None:
+    if (not isinstance(session, Session) or session.id != session_id
+            or not isinstance(session.state, SessionState)
+            or not _is_aware(session.started_at) or not _is_aware(session.last_event_at)):
+        raise InvalidEngineState("Session state is malformed.", session=session_id)
 
 
 def _require_state(session: Session, expected: SessionState, message: str) -> None:
@@ -577,8 +796,17 @@ def _require_state(session: Session, expected: SessionState, message: str) -> No
         raise Rejected("invalid_state", message, current_state=str(session.state))
 
 
+def _is_aware(value) -> bool:
+    return isinstance(value, datetime) and value.tzinfo is not None \
+        and value.tzinfo.utcoffset(value) is not None
+
+
+def _is_aware_or_none(value) -> bool:
+    return value is None or _is_aware(value)
+
+
 def _check_aware(at) -> None:
-    if not isinstance(at, datetime) or at.tzinfo is None:
+    if not _is_aware(at):
         raise Rejected("validation_error", "Time must be a timezone-aware datetime.", field="at")
 
 
@@ -590,16 +818,39 @@ def _not_before(at: datetime, *earlier: datetime | None) -> None:
                        "workstation.", field="occurred_at")
 
 
-def _check_whole_number(value, name: str) -> None:
-    if (not isinstance(value, int) or isinstance(value, bool)
-            or not 1 <= value <= MAX_QUANTITY_PER_ENTRY):
+def _check_id(value, name: str) -> None:
+    try:
+        hash(value)
+    except TypeError:
+        raise Rejected("validation_error", f"Invalid {name} id.", field=name) from None
+    if value is None or isinstance(value, bool):
+        raise Rejected("validation_error", f"Missing {name} id.", field=name)
+
+
+def _check_flag(value, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise Rejected("validation_error", f"{name} must be true or false.", field=name)
+    return value
+
+
+def _check_entry(entry, name: str) -> None:
+    if not isinstance(entry, QuantityEntry):
+        raise Rejected("validation_error", "Give a quantity method and value.", field=name)
+
+
+def _is_whole_number(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _check_whole_number(value, name: str, maximum: int) -> None:
+    if not _is_whole_number(value) or not 1 <= value <= maximum:
         raise Rejected("validation_error",
-                       f"{name} must be a whole number from 1 to {MAX_QUANTITY_PER_ENTRY:,}.",
-                       field=name)
+                       f"{name} must be a whole number from 1 to {maximum:,}.",
+                       field=name, maximum=maximum)
 
 
 def _enum(enum_cls, value, name: str):
     try:
         return enum_cls(value)
-    except ValueError:
+    except (ValueError, TypeError):
         raise Rejected("validation_error", f"Invalid {name}: {value!r}.", field=name) from None

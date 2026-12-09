@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from engines.production import (
-    MAX_QUANTITY_PER_ENTRY,
+    DEFAULT_LIMITS,
     ClassificationStatus,
     Complete,
     EndReason,
@@ -29,9 +29,11 @@ from engines.production import (
     Start,
     StartTrigger,
     Suspend,
+    Workstation,
     decide,
     evolve,
     execute,
+    replay,
     resolve_planned_quantity,
 )
 
@@ -44,9 +46,12 @@ def t(minutes):
     return T0 + timedelta(minutes=minutes)
 
 
+STATION_IDS = ("S1", "S2", "S3")
+
+
 def jobs(*specs):
-    """specs: (job_id, planned_quantity) pairs."""
-    state = ProductionState()
+    """specs: (job_id, planned_quantity) pairs; workstations S1-S3 with no history."""
+    state = ProductionState(workstations={s: Workstation(s) for s in STATION_IDS})
     for job_id, planned in specs:
         state = state.with_job(Job(job_id, QuantityMode.BATCH, planned))
     return state
@@ -85,7 +90,7 @@ def test_single_unit_defaults_to_one_and_accepts_other_quantities():
 
 @pytest.mark.parametrize("mode,quantity", [
     ("BATCH", None), ("BATCH", 0), ("SINGLE_UNIT", -1), ("BATCH", True), ("BATCH", 2.5),
-    ("BATCH", MAX_QUANTITY_PER_ENTRY + 1), ("WHATEVER", 1),
+    ("BATCH", DEFAULT_LIMITS.max_total + 1), ("WHATEVER", 1),
 ])
 def test_invalid_planned_quantities_are_rejected(mode, quantity):
     with pytest.raises(Rejected) as exc:
@@ -212,7 +217,7 @@ def test_cumulative_below_or_equal_to_total_is_rejected(started):
     rejected(state, RecordQuantity("s1", QuantityEntry(CUM, 5), t(2)), "validation_error")
 
 
-@pytest.mark.parametrize("value", [0, -1, True, 2.5, "3", MAX_QUANTITY_PER_ENTRY + 1])
+@pytest.mark.parametrize("value", [0, -1, True, 2.5, "3", DEFAULT_LIMITS.max_per_entry + 1])
 def test_invalid_quantity_values_are_rejected(started, value):
     rejected(started, RecordQuantity("s1", QuantityEntry(ADD, value), t(1)), "validation_error")
 
@@ -377,9 +382,9 @@ def _paused(state):
     (_suspended, Complete("s1", t(3), QuantityEntry(ADD, 10)), "invalid_state"),
     (_completed, Start("A", "S1", "s9", t(3)), "job_completed"),
     (_completed, Start("A", "S2", "s9", t(3)), "job_completed"),
-    (_completed, Complete("s1", t(3)), "invalid_state"),
-    (_completed, RecordQuantity("s1", QuantityEntry(ADD, 1), t(3)), "invalid_state"),
-    (_completed, Pause("s1", "p2", t(3)), "invalid_state"),
+    (_completed, Complete("s1", t(3)), "job_completed"),
+    (_completed, RecordQuantity("s1", QuantityEntry(ADD, 1), t(3)), "job_completed"),
+    (_completed, Pause("s1", "p2", t(3)), "job_completed"),
     (lambda s: s, Pause("nope", "p1", t(3)), "not_found"),
 ])
 def test_invalid_transitions(started, setup, command, code):
@@ -468,16 +473,88 @@ def _check_invariants(state, initial, recorded, now):
         for s in state.sessions.values():
             groups.setdefault(getattr(s, key), []).append((s.started_at, s.ended_at or now))
         assert not any(_intervals_overlap(g) for g in groups.values())
+    for workstation in state.workstations.values():
+        current_here = [s.id for s in current if s.station_id == workstation.id]
+        assert [workstation.current_session_id] == (current_here or [None])
+        times = [e.occurred_at for e in recorded if e.station_id == workstation.id]
+        assert workstation.last_event_at == max(times, default=None)
+    for job in state.jobs.values():
+        times = [e.occurred_at for e in recorded if e.job_id == job.id]
+        assert job.last_event_at == max(times, default=None)
+    for event in recorded:
+        if event.type is EventType.QUANTITY_RECORDED:
+            assert 1 <= event.quantity <= DEFAULT_LIMITS.max_per_entry
+            assert event.payload["total_after"] <= DEFAULT_LIMITS.max_total
 
 
+def _outcome(state, command):
+    try:
+        return "accepted", decide(state, command)
+    except Rejected as error:
+        return "rejected", error.code
+
+
+def _required_records(state, command):
+    """The records docs/09 §3.3 says the caller must supply for this command."""
+    jobs_, sessions, stations = set(), set(), set()
+
+    def add_session(session_id):
+        session = state.sessions.get(session_id)
+        if session is not None:
+            sessions.add(session_id)
+            jobs_.add(session.job_id)
+            stations.add(session.station_id)
+
+    if isinstance(command, Start):
+        jobs_.add(command.job_id)
+        stations.add(command.station_id)
+        job = state.jobs.get(command.job_id)
+        if job is not None and job.current_session_id is not None:
+            add_session(job.current_session_id)
+        workstation = state.workstations.get(command.station_id)
+        if workstation is not None and workstation.current_session_id is not None:
+            add_session(workstation.current_session_id)
+    else:
+        add_session(command.session_id)
+    return {"jobs": jobs_, "sessions": sessions, "workstations": stations}
+
+
+def _subset(state, records):
+    return ProductionState(**{
+        name: {k: getattr(state, name)[k] for k in keys if k in getattr(state, name)}
+        for name, keys in records.items()})
+
+
+def _check_state_contract(state, command):
+    """The minimal state gives the same answer as the full state, and dropping any one
+    required record makes the command fail instead of skipping a check."""
+    records = _required_records(state, command)
+    full = _outcome(state, command)
+    assert _outcome(_subset(state, records), command) == full
+    if full[0] != "accepted":
+        return
+    for name, keys in records.items():
+        for key in keys:
+            reduced = {**records, name: keys - {key}}
+            assert _outcome(_subset(state, reduced), command)[1] in {
+                "not_found", "engine_state_invalid"}
+
+
+FORWARD_STEPS = [0, 1, 1, 2, 5]
+# Backward steps exercise the backdating guard the non-overlap property relies on.
+MIXED_STEPS = [-10, -3, -1, 0, 0, 1, 1, 2, 2, 5, 5]
+
+
+@pytest.mark.parametrize("steps", [FORWARD_STEPS, MIXED_STEPS], ids=["forward", "backdated"])
 @pytest.mark.parametrize("seed", range(150))
-def test_random_command_sequences_keep_invariants(seed):
+def test_random_command_sequences_keep_invariants(seed, steps):
     rng = random.Random(seed)
     initial = state = jobs(*((j, rng.randint(1, 12)) for j in JOB_IDS))
     recorded, minute, accepted = [], 0, 0
     for step in range(60):
-        minute += rng.choice([0, 1, 1, 2, 5])
+        minute += rng.choice(steps)
         command = _random_command(rng, state, step, t(minute))
+        _check_state_contract(state, command)
         try:
             events, new_state = execute(state, command)
         except Rejected:
@@ -485,13 +562,14 @@ def test_random_command_sequences_keep_invariants(seed):
         accepted += 1
         recorded.extend(events)
         state = new_state
-        _check_invariants(state, initial, recorded, t(minute))
+        _check_invariants(state, initial, recorded, max(e.occurred_at for e in recorded))
 
     # Folding the recorded events from the initial state reproduces the final state.
     replayed = initial
     for event in recorded:
         replayed = evolve(replayed, event)
     assert replayed == state
+    assert replay(initial, recorded) == state
     assert accepted > 0
 
 
