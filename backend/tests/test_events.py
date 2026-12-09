@@ -173,7 +173,10 @@ def test_rebuild_projections_replays_in_recording_order(event_fields, projector)
         occurred_at=datetime(2026, 12, 9, 9, tzinfo=UTC))).event
     assert first.sequence < backdated.sequence
     projector.applied.append("stale")
-    assert rebuild_projections() == 2
+    report = rebuild_projections()
+    assert report.replayed == 2
+    assert report.folded == 0
+    assert report.incompatible == (str(first.id), str(backdated.id))
     assert projector.applied == [first.id, backdated.id]
 
 

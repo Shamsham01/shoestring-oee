@@ -7,7 +7,9 @@ fails, the event is rolled back too.
 
 Projections hold no information that is not in the event store, so they can be
 rebuilt at any time with ``manage.py rebuild_projections``. The jobs projector
-folds command-service events; events without its actor marker are left unchanged.
+folds command-service events. Engine events without its actor marker are
+reported as incompatible and are not counted as reconstructed; the command
+exits non-zero when any remain. It does not invent session data for them.
 """
 
 from __future__ import annotations

@@ -1,10 +1,12 @@
 """Production command services.
 
 One command, one database transaction. The transaction locks workstation state,
-then job state, then the job row, always in id order. It then rebuilds a stale
-projection before it will believe a ``NOT_STARTED`` row, loads that state, asks
-the pure engine, and appends the events the engine returns. A failure rolls the
-whole command back.
+then the job row, then job state, always in id order. That is the same order as
+the plan-lock trigger, which holds the job row and then updates job state. It
+then rebuilds a stale projection before it will believe a ``NOT_STARTED`` row,
+loads that state, asks the pure engine, and appends the events the engine
+returns. A failure rolls the whole command back. A deadlock or a lock timeout
+retries that same transaction, with the same idempotency key.
 
 ``sequence`` is left to the database. ``job_sequence`` and ``station_sequence``
 are assigned here, under the locks. The reporting watermark stays on ``txid``.
@@ -16,12 +18,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.utils import timezone
 
 from apps.core.errors import ApiError
@@ -43,9 +46,19 @@ from engines import production as engine
 
 logger = logging.getLogger(__name__)
 
+# Local to the command transaction. Held until commit or rollback.
+LOCK_TIMEOUT = "10s"
+# Whole-transaction retries after PostgreSQL deadlock (40P01) or lock_timeout
+# (55P03). Other database errors are not retried. The idempotency key is the
+# one the caller already passed; a retry does not mint a new one.
+LOCK_ATTEMPTS = 4
+LOCK_BACKOFF_SECONDS = 0.05
+WIDEN_ATTEMPTS = 8
+# How many lock conflicts the process has retried. Tests reset it.
+lock_conflict_retries = 0
+
 FUTURE_LIMIT = timedelta(minutes=2)
 LATE_LIMIT = timedelta(minutes=15)
-LOCK_TIMEOUT = "10s"
 _CREATION_CONSTRAINT = "jobs_productionjob_creation_key_key"
 _JOB_NUMBER_CONSTRAINT = "uniq_job_site_number"
 
@@ -344,14 +357,39 @@ def _run_session(key, fingerprint, session_id, at, late, actor, build):
 
 
 def _run(body, station_ids, job_ids):
+    """Run ``body`` in a fresh transaction, widening locks or retrying conflicts.
+
+    A deadlock or lock-timeout retry uses the same station and job sets and the
+    same idempotency key closed over by ``body``. The previous transaction has
+    already rolled back, so the retry cannot insert a second copy of an event
+    the first attempt stored.
+    """
+    global lock_conflict_retries
     stations, jobs = set(station_ids), set(job_ids)
-    for _ in range(8):
+    widen = 0
+    locks = 0
+    while widen < WIDEN_ATTEMPTS:
         try:
             with transaction.atomic():
                 return body(stations, jobs)
         except NeedWiderLock as need:
+            widen += 1
             stations |= need.stations
             jobs |= need.jobs
+        except OperationalError as exc:
+            code = _lock_conflict(exc)
+            if code is None:
+                raise
+            locks += 1
+            lock_conflict_retries += 1
+            if locks >= LOCK_ATTEMPTS:
+                raise _lock_exhausted(code) from exc
+            delay = LOCK_BACKOFF_SECONDS * (2 ** (locks - 1))
+            logger.warning(
+                "Production command hit %s; retrying the same request (%s/%s)",
+                code, locks, LOCK_ATTEMPTS)
+            if delay:
+                time.sleep(delay)
         except _Replay as replay:
             return _committed_replay(replay.event.idempotency_key, replay.fingerprint)
         except ProjectionInconsistent as exc:
@@ -360,6 +398,29 @@ def _run(body, station_ids, job_ids):
         except engine.Rejected as exc:
             raise _from_engine(exc) from exc
     raise _fault("Could not lock every row this command needs.")
+
+
+def _lock_conflict(exc: BaseException) -> str | None:
+    """Return ``40P01`` or ``55P03`` from ``exc``'s cause chain, or ``None``."""
+    cause: BaseException | None = exc
+    seen = 0
+    while cause is not None and seen < 6:
+        code = getattr(cause, "pgcode", None) or getattr(cause, "sqlstate", None)
+        if code in {"40P01", "55P03"}:
+            return code
+        cause = cause.__cause__
+        seen += 1
+    return None
+
+
+def _lock_exhausted(code: str) -> ApiError:
+    if code == "40P01":
+        return ApiError(
+            "This command conflicted with another update and did not complete. Try it again.",
+            code="deadlock", status_code=503)
+    return ApiError(
+        "This command waited too long for another update and did not complete. Try it again.",
+        code="lock_timeout", status_code=503)
 
 
 def _prepare(station_ids, job_ids, *, active, key, fingerprint):
@@ -418,9 +479,23 @@ def _lock_stations(station_ids, active):
 
 
 def _lock_jobs(job_ids):
+    """Lock each job row, then its state row.
+
+    ``shoestring_lock_job_plan`` and ``shoestring_copy_job_plan`` hold the job
+    row and then update ``JobState``. Locking the state row first deadlocks
+    with a plan edit. The job row is held through the event insert, so that
+    check cannot miss an insert in another transaction. Workstations are
+    already locked, and they stay first.
+    """
+    ordered = sorted(job_ids, key=str)
+    locked = {
+        row.pk: row
+        for row in ProductionJob.objects.select_for_update().filter(
+            pk__in=ordered).order_by("pk")
+    }
     rows = []
-    for job_id in sorted(job_ids, key=str):
-        if not ProductionJob.objects.filter(pk=job_id).exists():
+    for job_id in ordered:
+        if job_id not in locked:
             raise ApiError("Unknown job.", code="not_found", status_code=404,
                            details={"field": "job"})
         try:
@@ -428,9 +503,6 @@ def _lock_jobs(job_ids):
         except JobState.DoesNotExist:
             raise _fault("Job state is missing. This is not an unknown job.",
                          job=str(job_id)) from None
-    # The plan-lock trigger reads the job row. Lock it after the state row so a
-    # plan edit cannot commit beside an event insert.
-    list(ProductionJob.objects.select_for_update().filter(pk__in=job_ids).order_by("pk"))
     return rows
 
 
