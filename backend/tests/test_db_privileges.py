@@ -166,6 +166,24 @@ def test_runtime_can_write_projection_tables(stored_event):
     assert row == (session_id,)
 
 
+def test_runtime_cannot_delete_state_rows_or_retarget_the_plan(stored_event):
+    with pytest.raises(errors.InsufficientPrivilege):
+        run(APP_ROLE, ("DELETE FROM jobs_jobstate WHERE job_id = %s", [stored_event.job_id]))
+    with pytest.raises(errors.InsufficientPrivilege):
+        run(APP_ROLE, ("DELETE FROM jobs_workstationstate",))
+    with pytest.raises(errors.IntegrityConstraintViolation, match="current_planned_quantity"):
+        run(APP_ROLE, (
+            "UPDATE jobs_jobstate SET current_planned_quantity = current_planned_quantity + 1 "
+            "WHERE job_id = %s", [stored_event.job_id]))
+    plan = run(APP_ROLE, (
+        "SELECT planned_quantity FROM jobs_productionjob WHERE id = %s",
+        [stored_event.job_id]))[0]
+    row = run(APP_ROLE, (
+        "UPDATE jobs_jobstate SET current_planned_quantity = current_planned_quantity "
+        "WHERE job_id = %s RETURNING current_planned_quantity", [stored_event.job_id]))
+    assert row[0] == plan
+
+
 def test_runtime_cannot_change_a_started_jobs_plan(stored_event):
     for column, value in (("planned_quantity", "planned_quantity + 1"),
                           ("quantity_mode", "'SINGLE_UNIT'")):
@@ -182,12 +200,17 @@ def test_runtime_cannot_change_a_started_jobs_plan(stored_event):
     "DROP FUNCTION shoestring_lock_job_plan()",
     "CREATE OR REPLACE FUNCTION shoestring_lock_job_plan() RETURNS trigger "
     "LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+    "DROP TRIGGER jobstate_guard_planned_quantity ON jobs_jobstate",
+    "DROP FUNCTION shoestring_guard_planned_quantity()",
+    "CREATE OR REPLACE FUNCTION shoestring_guard_planned_quantity() RETURNS trigger "
+    "LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
     "ALTER TABLE jobs_jobstate DROP CONSTRAINT jobstate_current_session_iff_in_progress",
     "DROP INDEX uniq_current_session_per_station",
     "SELECT setval('events_productionevent_sequence_seq', 1)",
     "ALTER SEQUENCE events_productionevent_sequence_seq RESTART",
 ], ids=["disable-plan-lock", "drop-plan-lock", "drop-job-state-trigger",
         "drop-station-state-trigger", "drop-lock-function", "replace-lock-function",
+        "drop-plan-guard", "drop-plan-guard-function", "replace-plan-guard",
         "drop-projection-check", "drop-session-index", "setval-sequence", "restart-sequence"])
 def test_runtime_cannot_weaken_slice_2_safeguards(stored_event, statement):
     with pytest.raises(errors.InsufficientPrivilege):

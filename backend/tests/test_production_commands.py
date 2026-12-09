@@ -5,17 +5,21 @@ for them.
 """
 
 import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.contrib.auth.models import Group
 from django.core.exceptions import ImproperlyConfigured
-from django.db import close_old_connections, connection
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import OperationalError, close_old_connections, connection, transaction
 
 from apps.core.errors import ApiError
 from apps.events.models import ProductionEvent
 from apps.events.services import IdempotencyConflict, rebuild_projections, record_event
+from apps.jobs import services
 from apps.jobs.actor import Actor
 from apps.jobs.models import JobState, PauseInterval, ProductionSession, WorkstationState
 from apps.jobs.projector import JobsProjector
@@ -328,7 +332,11 @@ def test_rebuild_projections_reproduces_the_incremental_state(
     record_quantity(actor=operator, idempotency_key=key(), session_id=started.session.pk,
                     method="CUMULATIVE", value=12, now=NOW)
     before = _projection(job, station)
-    assert rebuild_projections() == ProductionEvent.objects.count()
+    report = rebuild_projections()
+    assert report.folded == ProductionEvent.objects.count()
+    assert report.replayed == report.folded
+    assert report.incompatible == ()
+    assert report.trusted
     assert _projection(job, station) == before
 
 
@@ -486,6 +494,325 @@ def test_concurrent_retries_of_one_command_store_one_event(site, make_user):
     assert JobState.objects.get(job=created.job).processed_total == 2
 
 
+@pytest.mark.django_db
+def test_retry_after_a_timeout_returns_the_original_events(job, station, operator):
+    """The client keeps the key and the original occurred_at and sends them again."""
+    shared = key()
+    at = NOW
+    first = start_job(actor=operator, idempotency_key=shared, job_id=job.pk,
+                      station_id=station.pk, occurred_at=at, now=NOW)
+    second = start_job(actor=operator, idempotency_key=shared, job_id=job.pk,
+                       station_id=station.pk, occurred_at=at,
+                       now=NOW + timedelta(hours=3))
+    assert second.created is False
+    assert [event.pk for event in second.events] == [event.pk for event in first.events]
+    assert ProductionEvent.objects.filter(job=job, event_type="JOB_STARTED").count() == 1
+
+
+@pytest.mark.django_db
+def test_the_same_key_with_a_new_client_time_conflicts(job, station, operator):
+    shared = key()
+    start_job(actor=operator, idempotency_key=shared, job_id=job.pk, station_id=station.pk,
+              occurred_at=NOW, now=NOW)
+    with pytest.raises(IdempotencyConflict):
+        start_job(actor=operator, idempotency_key=shared, job_id=job.pk, station_id=station.pk,
+                  occurred_at=NOW + timedelta(minutes=1), now=NOW + timedelta(hours=1))
+    assert ProductionEvent.objects.filter(job=job).count() == 1
+
+
+@pytest.mark.django_db
+def test_an_omitted_client_time_matches_after_the_server_clock_moves(job, station, operator):
+    shared = key()
+    first = start_job(actor=operator, idempotency_key=shared, job_id=job.pk,
+                      station_id=station.pk, now=NOW)
+    second = start_job(actor=operator, idempotency_key=shared, job_id=job.pk,
+                       station_id=station.pk, now=NOW + timedelta(hours=5))
+    assert second.created is False
+    assert second.events[0].pk == first.events[0].pk
+    assert ProductionEvent.objects.filter(job=job).count() == 1
+
+
+@pytest.mark.django_db
+def test_retry_after_rollback_reuses_the_same_key(job, station, operator, monkeypatch):
+    original = JobsProjector.apply
+    calls = {"n": 0}
+
+    def explode(self, event):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("simulated timeout")
+        return original(self, event)
+
+    monkeypatch.setattr(JobsProjector, "apply", explode)
+    shared = key()
+    with pytest.raises(RuntimeError, match="simulated timeout"):
+        start_job(actor=operator, idempotency_key=shared, job_id=job.pk,
+                  station_id=station.pk, now=NOW)
+    assert ProductionEvent.objects.filter(job=job).count() == 0
+    result = start_job(actor=operator, idempotency_key=shared, job_id=job.pk,
+                       station_id=station.pk, now=NOW)
+    assert result.created is True
+    assert ProductionEvent.objects.filter(job=job, event_type="JOB_STARTED").count() == 1
+
+
+@pytest.mark.django_db
+def test_other_database_errors_are_not_retried(job, station, operator, monkeypatch):
+    def boom(*args, **kwargs):
+        raise OperationalError("connection refused")
+
+    monkeypatch.setattr(services, "_prepare", boom)
+    services.lock_conflict_retries = 0
+    with pytest.raises(OperationalError, match="connection refused"):
+        start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
+                  station_id=station.pk, now=NOW)
+    assert services.lock_conflict_retries == 0
+    assert ProductionEvent.objects.filter(job=job).count() == 0
+
+
+@pytest.mark.django_db
+def test_rebuild_reports_unrebuildable_history_and_keeps_it(job, station, operator, event_fields):
+    stored = record_event(idempotency_key=key(), **event_fields()).event
+    snapshot = (stored.event_type, stored.sequence, dict(stored.payload), stored.session_id)
+    report = rebuild_projections()
+    stored.refresh_from_db()
+    assert (stored.event_type, stored.sequence, dict(stored.payload), stored.session_id) == snapshot
+    assert report.replayed == 1
+    assert report.folded == 0
+    assert report.skipped == ()
+    assert report.incompatible == (str(stored.id),)
+    assert report.trusted is False
+    assert JobState.objects.get(job=job).status == "NOT_STARTED"
+    assert JobState.objects.get(job=job).current_session_id is None
+    with pytest.raises(CommandError, match="cannot be trusted"):
+        call_command("rebuild_projections")
+    stored.refresh_from_db()
+    assert stored.sequence == snapshot[1]
+    assert dict(stored.payload) == snapshot[2]
+    with pytest.raises(ApiError) as exc:
+        start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
+                  station_id=station.pk, now=NOW)
+    assert exc.value.get_codes() == "projection_inconsistent"
+    assert ProductionEvent.objects.filter(job=job).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_held_lock_blocks_conflicting_starts_until_commit(site, make_user):
+    operator, supervisor, station, product, operation = _crew(site, make_user, "HOLD")
+    first = _batch(supervisor, site, product, operation, station, "HOLD-A")
+    second = _batch(supervisor, site, product, operation, station, "HOLD-B")
+    ready, release, pids = threading.Event(), threading.Event(), []
+    holder = threading.Thread(
+        target=_hold_workstation, args=(station.pk, ready, release, pids))
+    holder.start()
+    assert ready.wait(timeout=10)
+    results = []
+
+    def start(job):
+        close_old_connections()
+        try:
+            return start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
+                             station_id=station.pk, now=NOW)
+        finally:
+            connection.close()
+
+    waiters = [
+        threading.Thread(target=lambda job=job: results.append(_call(start, job)))
+        for job in (first, second)
+    ]
+    for thread in waiters:
+        thread.start()
+    assert _wait_until(lambda: _ungranted_locks(pids[0]) >= 2), _lock_rows(pids[0])
+    release.set()
+    for thread in waiters:
+        thread.join(timeout=20)
+        assert not thread.is_alive()
+    holder.join(timeout=10)
+    assert all(not isinstance(result, Exception) for result in results), results
+    assert ProductionSession.objects.filter(
+        station=station, state__in=["ACTIVE", "PAUSED"]).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_held_lock_blocks_a_switch_until_commit(site, make_user):
+    operator, supervisor, station, product, operation = _crew(site, make_user, "SW")
+    current = _batch(supervisor, site, product, operation, station, "SW-A")
+    incoming = _batch(supervisor, site, product, operation, station, "SW-B")
+    start_job(actor=operator, idempotency_key=key(), job_id=current.pk,
+              station_id=station.pk, now=NOW)
+    ready, release, pids = threading.Event(), threading.Event(), []
+    holder = threading.Thread(
+        target=_hold_workstation, args=(station.pk, ready, release, pids))
+    holder.start()
+    assert ready.wait(timeout=10)
+    outcome = []
+
+    def run():
+        close_old_connections()
+        try:
+            outcome.append(start_job(actor=operator, idempotency_key=key(), job_id=incoming.pk,
+                                     station_id=station.pk, now=NOW))
+        except Exception as exc:  # noqa: BLE001
+            outcome.append(exc)
+        finally:
+            connection.close()
+
+    waiter = threading.Thread(target=run)
+    waiter.start()
+    assert _wait_until(lambda: _ungranted_locks(pids[0]) >= 1), _lock_rows(pids[0])
+    release.set()
+    waiter.join(timeout=20)
+    holder.join(timeout=10)
+    assert not waiter.is_alive()
+    assert not isinstance(outcome[0], Exception), outcome
+    assert JobState.objects.get(job=current).status == "SUSPENDED"
+    assert JobState.objects.get(job=incoming).status == "IN_PROGRESS"
+    assert ProductionSession.objects.filter(
+        station=station, state__in=["ACTIVE", "PAUSED"]).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_held_lock_blocks_duplicate_quantities_until_commit(site, make_user):
+    operator, supervisor, station, product, operation = _crew(site, make_user, "QTY")
+    job = _batch(supervisor, site, product, operation, station, "QTY-1", planned=20)
+    started = start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
+                        station_id=station.pk, now=NOW)
+    ready, release, pids = threading.Event(), threading.Event(), []
+    holder = threading.Thread(
+        target=_hold_workstation, args=(station.pk, ready, release, pids))
+    holder.start()
+    assert ready.wait(timeout=10)
+    shared = key()
+    results = []
+
+    def record():
+        close_old_connections()
+        try:
+            return record_quantity(actor=operator, idempotency_key=shared,
+                                   session_id=started.session.pk, method="ADDITIONAL",
+                                   value=2, now=NOW)
+        finally:
+            connection.close()
+
+    waiters = [threading.Thread(target=lambda: results.append(_call(record))) for _ in range(2)]
+    for thread in waiters:
+        thread.start()
+    assert _wait_until(lambda: _ungranted_locks(pids[0]) >= 2), _lock_rows(pids[0])
+    release.set()
+    for thread in waiters:
+        thread.join(timeout=20)
+        assert not thread.is_alive()
+    holder.join(timeout=10)
+    assert all(not isinstance(result, Exception) for result in results), results
+    assert sum(1 for result in results if result.created) == 1
+    assert ProductionEvent.objects.filter(job=job, event_type="QUANTITY_RECORDED").count() == 1
+    assert JobState.objects.get(job=job).processed_total == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_deadlock_with_the_job_row_stores_one_event(site, make_user, monkeypatch):
+    monkeypatch.setattr(services, "LOCK_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(services, "LOCK_ATTEMPTS", 4)
+    services.lock_conflict_retries = 0
+    operator, supervisor, station, product, operation = _crew(site, make_user, "DL")
+    job = _batch(supervisor, site, product, operation, station, "DL-1")
+    got_job = threading.Event()
+    command_waiting = threading.Event()
+    holder_codes = []
+
+    def opposite():
+        close_old_connections()
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT id FROM jobs_productionjob WHERE id = %s FOR UPDATE", [job.pk])
+                got_job.set()
+                assert command_waiting.wait(timeout=15)
+                try:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT set_config('deadlock_timeout', '100ms', true)")
+                        cursor.execute("SELECT set_config('lock_timeout', '3s', true)")
+                        cursor.execute(
+                            "SELECT station_id FROM jobs_workstationstate "
+                            "WHERE station_id = %s FOR UPDATE", [station.pk])
+                except OperationalError as exc:
+                    holder_codes.append(services._lock_conflict(exc))
+                    raise
+        except OperationalError:
+            pass
+        finally:
+            connection.close()
+
+    outcome = []
+
+    def run():
+        close_old_connections()
+        try:
+            assert got_job.wait(timeout=15)
+            outcome.append(start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
+                                     station_id=station.pk, now=NOW))
+        except Exception as exc:  # noqa: BLE001
+            outcome.append(exc)
+        finally:
+            connection.close()
+
+    holder = threading.Thread(target=opposite)
+    worker = threading.Thread(target=run)
+    holder.start()
+    assert got_job.wait(timeout=10)
+    worker.start()
+    assert _wait_until(lambda: _ungranted_locks(None) >= 1 or bool(outcome))
+    command_waiting.set()
+    holder.join(timeout=20)
+    worker.join(timeout=20)
+    assert not holder.is_alive() and not worker.is_alive()
+    assert ProductionEvent.objects.filter(job=job, event_type="JOB_STARTED").count() == 1
+    assert holder_codes == ["40P01"] or services.lock_conflict_retries >= 1, (
+        holder_codes, services.lock_conflict_retries, outcome)
+    assert not isinstance(outcome[0], Exception), outcome
+
+
+@pytest.mark.django_db(transaction=True)
+def test_lock_timeout_stops_and_a_later_command_still_works(site, make_user, monkeypatch):
+    monkeypatch.setattr(services, "LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(services, "LOCK_ATTEMPTS", 2)
+    monkeypatch.setattr(services, "LOCK_BACKOFF_SECONDS", 0)
+    operator, supervisor, station, product, operation = _crew(site, make_user, "LT")
+    job = _batch(supervisor, site, product, operation, station, "LT-1")
+    ready, release, pids = threading.Event(), threading.Event(), []
+    holder = threading.Thread(
+        target=_hold_workstation, args=(station.pk, ready, release, pids))
+    holder.start()
+    assert ready.wait(timeout=10)
+    outcome = []
+
+    def run():
+        close_old_connections()
+        try:
+            outcome.append(start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
+                                     station_id=station.pk, now=NOW))
+        except Exception as exc:  # noqa: BLE001
+            outcome.append(exc)
+        finally:
+            connection.close()
+
+    waiter = threading.Thread(target=run)
+    waiter.start()
+    assert _wait_until(lambda: _ungranted_locks(pids[0]) >= 1), _lock_rows(pids[0])
+    waiter.join(timeout=15)
+    assert not waiter.is_alive()
+    release.set()
+    holder.join(timeout=10)
+    assert isinstance(outcome[0], ApiError), outcome
+    assert outcome[0].get_codes() == "lock_timeout"
+    assert outcome[0].status_code == 503
+    assert ProductionEvent.objects.filter(job=job).count() == 0
+    started = start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
+                        station_id=station.pk, now=NOW)
+    assert started.created is True
+    assert JobState.objects.get(job=job).status == "IN_PROGRESS"
+
+
 def _run_together(*functions):
     barrier = threading.Barrier(len(functions))
     results = [None] * len(functions)
@@ -539,3 +866,79 @@ def _product(site):
     product = Product.objects.create(site=site, code=f"P-{uuid.uuid4().hex[:6]}", name="Part")
     operation = Operation.objects.create(site=site, code=f"O-{uuid.uuid4().hex[:6]}", name="Op")
     return product, operation
+
+
+def _crew(site, make_user, code):
+    _ensure_roles()
+    operator = Actor(make_user(f"op-{code}", "operator"))
+    supervisor = Actor(make_user(f"sup-{code}", "supervisor"))
+    station = Station.objects.create(site=site, code=code, name=code)
+    product, operation = _product(site)
+    return operator, supervisor, station, product, operation
+
+
+def _batch(supervisor, site, product, operation, station, number, planned=2):
+    created = create_job(
+        actor=supervisor, idempotency_key=key(), site_id=site.pk, job_number=number,
+        product_id=product.pk, operation_id=operation.pk, station_id=station.pk,
+        quantity_mode="BATCH", planned_quantity=planned)
+    return created.job
+
+
+def _call(function, *args):
+    try:
+        return function(*args)
+    except Exception as exc:  # noqa: BLE001 — the assertion reports the real exception
+        return exc
+
+
+def _hold_workstation(station_id, ready, release, pids):
+    close_old_connections()
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                pids.append(cursor.fetchone()[0])
+                cursor.execute(
+                    "SELECT station_id FROM jobs_workstationstate "
+                    "WHERE station_id = %s FOR UPDATE", [station_id])
+            ready.set()
+            assert release.wait(timeout=20)
+    finally:
+        connection.close()
+
+
+def _ungranted_locks(holder_pid):
+    """How many other backends are waiting for a lock. One waiter can hold several."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT count(DISTINCT pid) FROM pg_locks
+            WHERE NOT granted
+              AND pid <> pg_backend_pid()
+              AND (%s IS NULL OR pid <> %s)
+            """,
+            [holder_pid, holder_pid])
+        return cursor.fetchone()[0]
+
+
+def _lock_rows(holder_pid):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT pid, granted, locktype, mode FROM pg_locks
+            WHERE pid <> pg_backend_pid()
+              AND (%s IS NULL OR pid <> %s OR NOT granted)
+            ORDER BY pid, granted
+            """,
+            [holder_pid, holder_pid])
+        return cursor.fetchall()
+
+
+def _wait_until(predicate, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False

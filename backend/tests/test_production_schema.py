@@ -181,6 +181,18 @@ def test_planned_quantity_follows_the_job_until_production_starts(job, event_fie
     assert JobState.objects.get(job=job).current_planned_quantity == 12
 
 
+def test_current_planned_quantity_must_equal_the_job_plan(job):
+    state = JobState.objects.get(job=job)
+    state.current_planned_quantity = job.planned_quantity
+    state.save()
+    state.current_planned_quantity = job.planned_quantity + 1
+    with transaction.atomic():
+        with pytest.raises(IntegrityError, match="current_planned_quantity"):
+            state.save()
+    state.refresh_from_db()
+    assert state.current_planned_quantity == job.planned_quantity
+
+
 # --- Projection constraints -------------------------------------------------------
 
 
@@ -367,7 +379,9 @@ def test_rebuild_uses_sequence_not_occurred_at(event_fields):
         tie = [record_event(idempotency_key=key(), **event_fields()).event for _ in range(3)]
         early = record_event(idempotency_key=key(), **event_fields(
             occurred_at=datetime(2026, 12, 9, 6, tzinfo=UTC))).event
-        assert rebuild_projections() == 5
+        report = rebuild_projections()
+        assert report.replayed == 5
+        assert set(report.incompatible) == {str(later.id), *[str(e.id) for e in tie], str(early.id)}
         assert recorder.seen == [later.id, *[e.id for e in tie], early.id]
     finally:
         projections.unregister("recorder")

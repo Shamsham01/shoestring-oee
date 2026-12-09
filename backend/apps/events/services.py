@@ -115,19 +115,58 @@ def record_event(*, idempotency_key: str, **fields) -> RecordResult:
     return RecordResult(event=existing, created=False)
 
 
-def rebuild_projections() -> int:
+@dataclass(frozen=True)
+class RebuildReport:
+    """What one rebuild did. Events themselves are never rewritten.
+
+    ``replayed`` is every event passed to projectors, in ``sequence`` order.
+    ``folded`` is how many of those the jobs projector applied. ``skipped``
+    events are not engine production events. ``incompatible`` events are engine
+    history the projector cannot rebuild (no session and no ``actor_method``).
+    They are not counted as reconstructed. ``trusted`` is false when any
+    incompatible event remains: the jobs those rows touch must not be treated
+    as rebuilt.
+    """
+
+    replayed: int
+    folded: int
+    skipped: tuple[str, ...]
+    incompatible: tuple[str, ...]
+
+    @property
+    def trusted(self) -> bool:
+        return not self.incompatible
+
+
+def rebuild_projections() -> RebuildReport:
     """Reset every projector and replay all events in recording (``sequence``) order.
 
     Never by ``occurred_at``: one command's events share timestamps, and a
     backdated event must not move ahead of the events it was decided after.
+    Incompatible events are reported and left as they are. This function does
+    not raise for them and does not invent session ids or sequences: a command
+    that later touches one of those jobs is refused, and the management command
+    exits non-zero when the report is not trusted.
     """
-    count = 0
+    from apps.jobs.projector import classify_event
+
+    replayed = 0
+    folded = 0
+    skipped: list[str] = []
+    incompatible: list[str] = []
     with transaction.atomic():
         for projector in projections.registered():
             projector.reset()
         events = ProductionEvent.objects.order_by("sequence")
         for event in events.iterator(chunk_size=2000):
+            kind = classify_event(event)
             for projector in projections.registered():
                 projector.apply(event)
-            count += 1
-    return count
+            replayed += 1
+            if kind == "folded":
+                folded += 1
+            elif kind == "incompatible":
+                incompatible.append(str(event.id))
+            else:
+                skipped.append(str(event.id))
+    return RebuildReport(replayed, folded, tuple(skipped), tuple(incompatible))

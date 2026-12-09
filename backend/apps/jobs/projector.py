@@ -81,6 +81,21 @@ def is_service_event(event) -> bool:
     return payload.get("actor_method") == SERVICE_ACTOR and event.session_id is not None
 
 
+def classify_event(event) -> str:
+    """How a rebuild should report this event. It does not invent a session.
+
+    ``folded`` is a command-service event. ``incompatible`` is an engine event
+    without ``actor_method`` and a session (Phase 2 history, or a row inserted
+    past the service). ``skipped`` is not an engine production event. None of
+    these labels rewrite the event.
+    """
+    if is_service_event(event):
+        return "folded"
+    if event.event_type in {item.value for item in engine.EventType}:
+        return "incompatible"
+    return "skipped"
+
+
 def service_events_for(job_ids, station_ids):
     return ProductionEvent.objects.filter(
         Q(job_id__in=job_ids) | Q(station_id__in=station_ids),

@@ -6,11 +6,14 @@ after ``migrate``, so tables added by new migrations are covered immediately.
 
 Privilege model:
 
-* runtime (``DB_APP_USER``): SELECT/INSERT/UPDATE/DELETE on application tables,
-  but only SELECT/INSERT on append-only tables and SELECT on ``django_migrations``.
-  It owns nothing, so it cannot ALTER, DROP or disable triggers, and it cannot
-  TRUNCATE. The append-only trigger is therefore a second line of defence rather
-  than the only one.
+* runtime (``DB_APP_USER``): SELECT/INSERT/UPDATE/DELETE on ordinary application
+  tables. ``jobs_jobstate`` and ``jobs_workstationstate`` are SELECT/INSERT/UPDATE
+  only: deleting either row would let a later command treat a real job or
+  workstation as missing. Sessions and pause intervals keep DELETE so a rebuild
+  can clear them. Append-only tables are SELECT/INSERT, and ``django_migrations``
+  is SELECT. The role owns nothing, so it cannot ALTER, DROP or disable
+  triggers, and it cannot TRUNCATE. The append-only trigger is therefore a
+  second line of defence rather than the only one.
 * reporting (``DB_REPORTING_USER``): SELECT on production-data tables only. It
   cannot read accounts, password hashes, sessions or the admin log.
 """
@@ -27,6 +30,9 @@ from django.db import connection
 APPEND_ONLY_TABLES = frozenset({"events_productionevent"})
 # Tables the runtime may only read.
 READ_ONLY_TABLES = frozenset({"django_migrations"})
+# Projection rows that must survive for the life of the job or workstation.
+# UPDATE stays, so a rebuild can still reset them. DELETE does not.
+NO_DELETE_TABLES = frozenset({"jobs_jobstate", "jobs_workstationstate"})
 # Apps whose tables hold production data that reporting tools may read.
 REPORTING_APP_LABELS = ("masterdata", "calendar", "jobs", "events", "downtime", "quality",
                         "standards", "reporting")
@@ -93,6 +99,8 @@ def apply_privileges(app_role: str | None = None, reporting_role: str | None = N
                 grant = "SELECT, INSERT"
             elif table in READ_ONLY_TABLES:
                 grant = "SELECT"
+            elif table in NO_DELETE_TABLES:
+                grant = "SELECT, INSERT, UPDATE"
             else:
                 grant = "SELECT, INSERT, UPDATE, DELETE"
             statements.append(f"GRANT {grant} ON TABLE {qn(table)} TO {app}")
@@ -104,7 +112,7 @@ def apply_privileges(app_role: str | None = None, reporting_role: str | None = N
             cursor.execute(statement)
 
     return {"tables": len(tables), "append_only": sorted(APPEND_ONLY_TABLES & tables),
-            "reporting_tables": len(readable)}
+            "no_delete": sorted(NO_DELETE_TABLES & tables), "reporting_tables": len(readable)}
 
 
 def check_current_role() -> RoleCheck:
