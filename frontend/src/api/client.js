@@ -40,8 +40,17 @@ async function send(path, { method, body, signal, headers }) {
 }
 
 /** Fetch JSON from the API and normalise every failure to an ApiError. */
-export async function request(path, { method = 'GET', body, signal } = {}) {
-  const headers = { Accept: 'application/json' }
+export function query(path, params = {}) {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value))
+  }
+  const text = search.toString()
+  return text ? `${path}?${text}` : path
+}
+
+export async function request(path, { method = 'GET', body, signal, headers: extra } = {}) {
+  const headers = { Accept: 'application/json', ...extra }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (!SAFE_METHODS.has(method)) {
     // Django rotates the token at login, so it is read fresh for every request.
@@ -76,4 +85,23 @@ export const api = {
   login: (username, password) => request('/auth/login/', { method: 'POST', body: { username, password } }),
   logout: () => request('/auth/logout/', { method: 'POST' }),
   systemStatus: (signal) => request('/system/status/', { signal }),
+  stations: (params, signal) => request(query('/stations/', params), { signal }),
+  station: (id, signal) => request(`/stations/${id}/`, { signal }),
+  jobs: (params, signal) => request(query('/jobs/', params), { signal }),
+  job: (id, signal) => request(`/jobs/${id}/`, { signal }),
+  jobByCode: (code, signal) => request(query('/jobs/lookup/', { code }), { signal }),
+  events: (id, signal) => request(query(`/jobs/${id}/events/`, { page_size: 50 }), { signal }),
+  reasons: (signal) => request(query('/reason-codes/', { kind: 'PAUSE', page_size: 100 }), { signal }),
+  /** Send one stored command. The key and body, including occurred_at, are the caller's. */
+  command: (command, signal) => request(command.path, {
+    method: 'POST',
+    body: command.body,
+    signal,
+    headers: { 'Idempotency-Key': command.key },
+  }),
+}
+
+export function pageRows(page) {
+  if (Array.isArray(page)) return page
+  return page?.results ?? []
 }

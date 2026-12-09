@@ -1,0 +1,146 @@
+const EVENT_WORDS = {
+  JOB_STARTED: 'Started',
+  JOB_PAUSED: 'Paused',
+  PAUSE_REASON_SET: 'Pause reason set',
+  JOB_RESUMED: 'Resumed',
+  JOB_SUSPENDED: 'Suspended',
+  QUANTITY_RECORDED: 'Quantity recorded',
+  JOB_COMPLETED: 'Completed',
+}
+
+export function formatWhen(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString(undefined, {
+    hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
+  })
+}
+
+export function describeEvent(event) {
+  const when = formatWhen(event.occurred_at)
+  const who = event.operator_name ? ` by ${event.operator_name}` : ''
+  const where = event.station_name ? ` at ${event.station_name}` : ''
+  if (event.event_type === 'QUANTITY_RECORDED') {
+    const method = event.quantity_method === 'CUMULATIVE' ? 'total so far' : 'added'
+    const entered = event.quantity_entered ?? event.quantity
+    return `${when} Quantity recorded: ${method} ${entered}${who}.`
+  }
+  if (event.event_type === 'PAUSE_REASON_SET') {
+    const reason = event.reason_name || 'the chosen reason'
+    return `${when} Pause reason set to ${reason}${who}.`
+  }
+  const verb = EVENT_WORDS[event.event_type] || 'Recorded'
+  return `${when} ${verb}${who}${where}.`
+}
+
+export function statusLabel(job) {
+  if (job.status === 'COMPLETED') {
+    if (job.short_closed) return 'Completed short'
+    if (job.over_produced) return 'Completed over plan'
+    return 'Completed'
+  }
+  if (job.current_session_status === 'ACTIVE') return 'Running'
+  if (job.current_session_status === 'PAUSED') return 'Paused'
+  if (job.status === 'SUSPENDED') return 'Suspended'
+  if (job.status === 'IN_PROGRESS') return 'In progress'
+  return 'Not started'
+}
+
+export function progressText(job) {
+  return `${job.processed_total} of ${job.planned_quantity}`
+}
+
+export function quantityProblem({ method, value, processed }) {
+  if (!Number.isInteger(value) || value < 0) return 'Enter a whole number.'
+  if (value > 1000000) return 'Enter 1,000,000 or less.'
+  if (method === 'ADDITIONAL' && value < 1) return 'Enter at least 1.'
+  if (method === 'CUMULATIVE' && value <= processed) {
+    return `Enter a total higher than ${processed}.`
+  }
+  return ''
+}
+
+export function nextTotal({ method, value, processed }) {
+  return method === 'CUMULATIVE' ? value : processed + value
+}
+
+export function wouldExceedPlan({ method, value, processed, planned }) {
+  return nextTotal({ method, value, processed }) > planned
+}
+
+export function completionPreview({ processed, planned, finalMethod, finalValue }) {
+  const hasFinal = finalValue !== '' && finalValue !== null && finalValue !== undefined
+  const value = hasFinal ? Number(finalValue) : null
+  if (hasFinal && !Number.isInteger(value)) {
+    return { error: 'Enter a whole number.', total: processed, short: false, over: false, empty: false }
+  }
+  if (hasFinal) {
+    const problem = quantityProblem({ method: finalMethod, value, processed })
+    if (problem) return { error: problem, total: processed, short: false, over: false, empty: false }
+  }
+  const total = hasFinal ? nextTotal({ method: finalMethod, value, processed }) : processed
+  return {
+    error: '',
+    total,
+    short: total < planned,
+    over: total > planned,
+    empty: total < 1,
+  }
+}
+
+export function sessionHere(job, station) {
+  return Boolean(
+    station?.current_session
+    && station.current_session.job === job.id
+    && (station.current_session.state === 'ACTIVE' || station.current_session.state === 'PAUSED'),
+  )
+}
+
+/** Which actions the job panel offers. Server fields only; nothing is guessed as saved. */
+export function panelMode(job, station) {
+  if (!job || job.status === 'COMPLETED') return 'done'
+  if (station?.current_session?.job === job.id) {
+    return station.current_session.state === 'PAUSED' ? 'paused' : 'active'
+  }
+  if (job.current_session_status === 'ACTIVE' || job.current_session_status === 'PAUSED') return 'elsewhere'
+  return 'start'
+}
+
+export function sessionIdFor(job, station) {
+  if (station?.current_session?.job === job.id) return station.current_session.id
+  if (panelMode(job, station) === 'elsewhere') return null
+  return job.current_session || null
+}
+
+export function jobRunningElsewhere(job, station) {
+  const current = job.current_session_status === 'ACTIVE' || job.current_session_status === 'PAUSED'
+  return current && !sessionHere(job, station)
+}
+
+export function orderJobs(stationJobs, cellJobs, stationId) {
+  const seen = new Set()
+  const assigned = []
+  const worked = []
+  for (const job of stationJobs) {
+    if (seen.has(job.id)) continue
+    seen.add(job.id)
+    if (job.station === stationId) assigned.push(job)
+    else worked.push(job)
+  }
+  const cell = []
+  for (const job of cellJobs) {
+    if (seen.has(job.id)) continue
+    seen.add(job.id)
+    cell.push(job)
+  }
+  return { assigned, worked, cell }
+}
+
+export function elapsedLabel(startedAt, now) {
+  const start = new Date(startedAt).getTime()
+  if (Number.isNaN(start)) return ''
+  const minutes = Math.max(0, Math.floor((now - start) / 60000))
+  const hours = Math.floor(minutes / 60)
+  if (hours) return `${hours} h ${minutes % 60} min`
+  return `${minutes} min`
+}

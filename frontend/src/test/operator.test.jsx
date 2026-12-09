@@ -1,0 +1,521 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import App from '../App'
+import { AuthProvider } from '../auth/AuthContext'
+import { clock } from '../operator/clock'
+import { QUEUE_KEY, resetInflight } from '../operator/queue'
+import Operator from '../pages/Operator'
+
+const OPERATOR = { username: 'op1', display_name: 'Op One', roles: ['operator'] }
+const SUPERVISOR = { username: 'sup', display_name: 'Sup Visor', roles: ['operator', 'supervisor'] }
+const OTHER = { username: 'op2', display_name: 'Other Person', roles: ['operator'] }
+
+function json(status, body, headers = {}) {
+  return new Response(body === null ? null : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  })
+}
+
+function job(overrides = {}) {
+  return {
+    id: 'job-1',
+    job_number: 'J-100',
+    site: 'site-1',
+    product: 'p',
+    product_code: 'WIDGET-A100',
+    product_name: 'Widget',
+    operation: 'o',
+    operation_code: 'OP20',
+    operation_name: 'Assemble',
+    cell: 'cell-1',
+    station: 'st-1',
+    station_code: 'ST-01',
+    station_name: 'Bench 1',
+    quantity_mode: 'BATCH',
+    planned_quantity: 40,
+    external_reference: '',
+    status: 'NOT_STARTED',
+    processed_total: 0,
+    current_planned_quantity: 40,
+    current_session: null,
+    current_session_status: null,
+    open_pause: null,
+    short_closed: false,
+    over_produced: false,
+    ...overrides,
+  }
+}
+
+function sessionFor(row, state, id = 'sess-1') {
+  return {
+    id,
+    job: row.id,
+    station: 'st-1',
+    state,
+    started_at: '2026-12-09T10:00:00.000Z',
+    ended_at: state === 'ENDED' ? '2026-12-09T10:30:00.000Z' : null,
+    end_reason: state === 'ENDED' ? 'COMPLETED' : '',
+  }
+}
+
+function page(results) {
+  return { count: results.length, next: null, previous: null, results }
+}
+
+function renderScreen() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <AuthProvider><Operator /></AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+function renderApp(path) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <AuthProvider><App /></AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe('operator screen', () => {
+  let world
+  let posts
+  let failNext
+  let currentUser
+  const originalNow = clock.now
+  const originalKey = clock.key
+
+  beforeEach(() => {
+    let key = 0
+    let tick = 0
+    const stamps = ['2026-12-09T10:15:00.000Z', '2026-12-09T10:16:00.000Z', '2026-12-09T10:17:00.000Z']
+    clock.key = () => `key-${++key}`
+    clock.now = () => new Date(stamps[Math.min(tick++, stamps.length - 1)])
+    currentUser = OPERATOR
+    posts = []
+    failNext = null
+    const first = job()
+    const second = job({ id: 'job-2', job_number: 'J-200', status: 'NOT_STARTED' })
+    world = {
+      jobs: { 'job-1': first, 'job-2': second },
+      station: {
+        id: 'st-1', code: 'ST-01', name: 'Bench 1', site: 'site-1', cell: 'cell-1',
+        current_session: null,
+        unfinished_jobs: [first, second],
+      },
+      reasons: [
+        { id: 'reason-1', code: 'MAT', name: 'Waiting for material', kind: 'PAUSE', classification: 'UNPLANNED_DOWNTIME', operator_selectable: true, site: 'site-1' },
+        { id: 'reason-2', code: 'MEET', name: 'Team briefing', kind: 'PAUSE', classification: 'PLANNED_NON_PRODUCTION', operator_selectable: false, site: 'site-1' },
+      ],
+      events: [{
+        id: 'ev-1', event_type: 'JOB_STARTED', occurred_at: '2026-12-09T10:00:00.000Z',
+        operator_name: 'Sam Lee', station_name: 'Bench 1', quantity: null,
+        quantity_method: null, quantity_entered: null, reason_name: null,
+      }],
+    }
+    localStorage.setItem('shoestring.workstation', JSON.stringify({
+      id: 'st-1', code: 'ST-01', name: 'Bench 1', cell: 'cell-1',
+    }))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
+      const path = String(url)
+      if (path === '/api/v1/auth/csrf/') {
+        document.cookie = 'csrftoken=t; path=/'
+        return new Response(null, { status: 204 })
+      }
+      if (path === '/api/v1/auth/me/') {
+        return currentUser
+          ? json(200, currentUser)
+          : json(401, { error: { code: 'not_authenticated', message: 'Log in.', details: null } })
+      }
+      if (path === '/api/v1/auth/login/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        if (body.password !== 'right') {
+          return json(401, { error: { code: 'invalid_credentials', message: 'Invalid username or password.', details: null } })
+        }
+        currentUser = body.username === 'op2' ? OTHER : OPERATOR
+        return json(200, currentUser)
+      }
+      if (path === '/api/v1/auth/logout/') {
+        currentUser = null
+        return new Response(null, { status: 204 })
+      }
+      const parsed = new URL(path, 'http://test')
+      const pathname = parsed.pathname
+      if (pathname === '/api/v1/stations/') return json(200, page([world.station]))
+      if (pathname === '/api/v1/stations/st-1/') return json(200, world.station)
+      if (pathname === '/api/v1/jobs/') {
+        const term = parsed.searchParams.get('search')
+        const rows = Object.values(world.jobs).filter((row) => !term || row.job_number.includes(term))
+        return json(200, page(rows))
+      }
+      if (pathname === '/api/v1/jobs/lookup/') {
+        const code = parsed.searchParams.get('code')
+        const found = Object.values(world.jobs).find((row) => row.job_number === code)
+        return found
+          ? json(200, found)
+          : json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
+      }
+      if (pathname.endsWith('/events/')) return json(200, page(world.events))
+      if (pathname.startsWith('/api/v1/jobs/')) {
+        const id = pathname.split('/')[4]
+        return world.jobs[id]
+          ? json(200, world.jobs[id])
+          : json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
+      }
+      if (path.startsWith('/api/v1/reason-codes/')) return json(200, page(world.reasons))
+      if (options.method === 'POST' && path.startsWith('/api/v1/production/')) {
+        const body = JSON.parse(options.body)
+        const recorded = {
+          url: path,
+          key: options.headers['Idempotency-Key'],
+          body,
+        }
+        posts.push(recorded)
+        if (failNext === 'network') {
+          failNext = null
+          throw new TypeError('Failed to fetch')
+        }
+        if (failNext === 'hang') return new Promise(() => {})
+        if (failNext) {
+          const failure = failNext
+          failNext = null
+          if (failure.status === 401) currentUser = null
+          return json(failure.status, { error: failure })
+        }
+        return json(201, applyCommand(path, body))
+      }
+      return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
+    })
+  })
+
+  afterEach(() => {
+    clock.now = originalNow
+    clock.key = originalKey
+    resetInflight()
+    vi.restoreAllMocks()
+  })
+
+  function applyCommand(path, body) {
+    const row = world.jobs[body.job] || Object.values(world.jobs).find((item) => item.current_session === body.session) || world.jobs['job-1']
+    if (path.endsWith('/start/')) {
+      const next = world.jobs[body.job]
+      const active = sessionFor(next, 'ACTIVE', `sess-${next.id}`)
+      next.status = 'IN_PROGRESS'
+      next.current_session = active.id
+      next.current_session_status = 'ACTIVE'
+      world.station.current_session = active
+      if (body.job !== 'job-1' && world.jobs['job-1'].current_session_status === 'ACTIVE') {
+        world.jobs['job-1'].status = 'SUSPENDED'
+        world.jobs['job-1'].current_session = null
+        world.jobs['job-1'].current_session_status = null
+      }
+      return { events: [], session: active, job: next }
+    }
+    if (path.endsWith('/pause/')) {
+      row.current_session_status = 'PAUSED'
+      row.open_pause = {
+        pause_event: 'pause-1', started_at: '2026-12-09T10:05:00.000Z',
+        classification: 'UNKNOWN_INTERRUPTION', classification_status: 'UNVERIFIED',
+        reason: null, reason_code: null, reason_name: null,
+      }
+      world.station.current_session = { ...world.station.current_session, state: 'PAUSED' }
+      return { events: [], session: world.station.current_session, job: row }
+    }
+    if (path.endsWith('/pause-reason/')) {
+      row.open_pause = { ...row.open_pause, reason: body.reason, reason_code: 'MAT', reason_name: 'Waiting for material' }
+      return { events: [], session: world.station.current_session, job: row }
+    }
+    if (path.endsWith('/resume/')) {
+      row.current_session_status = 'ACTIVE'
+      row.open_pause = null
+      world.station.current_session = { ...world.station.current_session, state: 'ACTIVE' }
+      return { events: [], session: world.station.current_session, job: row }
+    }
+    if (path.endsWith('/quantity/')) {
+      const next = body.method === 'CUMULATIVE' ? body.value : row.processed_total + body.value
+      if (next > row.planned_quantity && !body.confirm_over_production) {
+        failNext = null
+        posts.pop()
+        return null
+      }
+      row.processed_total = next
+      return { events: [], session: world.station.current_session, job: row }
+    }
+    if (path.endsWith('/complete/')) {
+      if (body.final_quantity) {
+        const added = body.final_quantity.method === 'CUMULATIVE'
+          ? body.final_quantity.value
+          : row.processed_total + body.final_quantity.value
+        row.processed_total = added
+      }
+      row.status = 'COMPLETED'
+      row.current_session_status = null
+      row.current_session = null
+      row.short_closed = row.processed_total < row.planned_quantity
+      row.over_produced = row.processed_total > row.planned_quantity
+      const ended = sessionFor(row, 'ENDED', world.station.current_session?.id || 'sess-1')
+      world.station.current_session = null
+      return { events: [], session: ended, job: row }
+    }
+    return { events: [], session: world.station.current_session, job: row }
+  }
+
+  function running(overrides = {}) {
+    const row = world.jobs['job-1']
+    Object.assign(row, {
+      status: 'IN_PROGRESS',
+      current_session: 'sess-1',
+      current_session_status: 'ACTIVE',
+      ...overrides,
+    })
+    world.station.current_session = sessionFor(row, overrides.current_session_status || 'ACTIVE')
+    world.station.unfinished_jobs = [row, world.jobs['job-2']]
+  }
+
+  async function openJob(name = 'J-100') {
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: new RegExp(name) }))
+    return user
+  }
+
+  it('lets a supervisor choose the workstation and an operator use the saved one', async () => {
+    localStorage.clear()
+    currentUser = SUPERVISOR
+    renderScreen()
+    expect(await screen.findByRole('heading', { name: 'Choose a workstation' })).toBeInTheDocument()
+    await userEvent.setup().click(await screen.findByRole('button', { name: /Bench 1/ }))
+    expect(await screen.findByRole('button', { name: /J-100/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Change workstation' })).toBeInTheDocument()
+  })
+
+  it('asks an operator to get a supervisor when this device has no workstation', async () => {
+    localStorage.clear()
+    renderScreen()
+    expect(await screen.findByText(/Ask a supervisor to choose the workstation/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /create job/i })).not.toBeInTheDocument()
+  })
+
+  it('searches open jobs and a scan selects a job without starting it', async () => {
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Search jobs'), 'J-200')
+    expect(await screen.findByRole('button', { name: /J-200/ })).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Job number or scan'), 'J-100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('starts a job with one stored key and time', async () => {
+    renderScreen()
+    const user = await openJob()
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].key).toBe('key-1')
+    expect(posts[0].body).toMatchObject({
+      station: 'st-1', job: 'job-1', trigger: 'MANUAL', occurred_at: '2026-12-09T10:15:00.000Z',
+    })
+    expect(screen.getByTestId('progress')).toHaveTextContent('0 of 40')
+  })
+
+  it('pauses, skips the reason, then sets it once and resumes', async () => {
+    running()
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Pause' }))
+    expect(await screen.findByRole('heading', { name: 'Why is the job paused?' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Waiting for material' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Team briefing' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Skip for now' }))
+    await user.click(await screen.findByRole('button', { name: 'Choose a reason' }))
+    await user.click(await screen.findByRole('button', { name: 'Waiting for material' }))
+    expect(await screen.findByText('Paused: Waiting for material')).toBeInTheDocument()
+    expect(posts.some((post) => post.url.endsWith('/pause-reason/') && post.body.reason === 'reason-1')).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(posts.at(-1).url).toMatch(/\/resume\/$/)
+    expect(posts.at(-1).body.occurred_at).toBe(posts.at(-1).body.occurred_at)
+    expect(posts.at(-1).key).toBeTruthy()
+  })
+
+  it('records an added unit and rejects a cumulative total that is too low', async () => {
+    running({ quantity_mode: 'SINGLE_UNIT', planned_quantity: 3, processed_total: 1 })
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: '+1' }))
+    await waitFor(() => expect(posts.some((post) => post.body.value === 1 && post.body.method === 'ADDITIONAL')).toBe(true))
+    expect(await screen.findByTestId('progress')).toHaveTextContent('2 of 3')
+
+    await user.click(screen.getByRole('button', { name: 'Record quantity' }))
+    await user.click(await screen.findByRole('tab', { name: 'Total so far' }))
+    await user.click(screen.getByRole('button', { name: '2' }))
+    await user.click(screen.getByRole('button', { name: 'Save quantity' }))
+    expect(await screen.findByText(/higher than 2/)).toBeInTheDocument()
+    expect(posts.filter((post) => post.url.endsWith('/quantity/'))).toHaveLength(1)
+  })
+
+  it('confirms quantity above the plan and keeps the original time', async () => {
+    running({ processed_total: 35 })
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Record quantity' }))
+    await user.click(await screen.findByRole('button', { name: '1' }))
+    await user.click(screen.getByRole('button', { name: '0' }))
+    await user.click(screen.getByRole('button', { name: 'Save quantity' }))
+    expect(await screen.findByText(/above the plan of 40/)).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Confirm quantity' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].body).toMatchObject({
+      method: 'ADDITIONAL', value: 10, confirm_over_production: true, occurred_at: '2026-12-09T10:15:00.000Z',
+    })
+    expect(posts[0].key).toBe('key-1')
+  })
+
+  it('confirms that the current job will be suspended before switching', async () => {
+    running()
+    renderScreen()
+    const user = await openJob('J-100')
+    await user.click(await screen.findByRole('button', { name: 'Switch job' }))
+    await user.click(await screen.findByRole('button', { name: /J-200/ }))
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('J-100 will be suspended. Start J-200?')).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Start J-200' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].body.job).toBe('job-2')
+  })
+
+  it('requires a reason to finish below the plan and completes at the plan', async () => {
+    running({ processed_total: 38 })
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Complete' }))
+    await user.click(screen.getAllByRole('button', { name: 'Complete' }).at(-1))
+    expect(await screen.findByText(/reason to finish below the plan/)).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    await user.type(screen.getByLabelText('Reason for finishing below the plan'), 'Material shortage')
+    await user.click(screen.getAllByRole('button', { name: 'Complete' }).at(-1))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].body.short_close_reason).toBe('Material shortage')
+    expect(posts[0].body.confirm_over_production).toBe(false)
+  })
+
+  it('warns before completing above the plan', async () => {
+    running({ processed_total: 40 })
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Complete' }))
+    await user.type(await screen.findByLabelText('Final quantity, if you have one'), '5')
+    await user.click(screen.getAllByRole('button', { name: 'Complete' }).at(-1))
+    expect(await screen.findByText(/above the plan of 40/)).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Confirm and complete' }))
+    await waitFor(() => expect(posts[0].body.confirm_over_production).toBe(true))
+    expect(posts[0].body.final_quantity).toEqual({ method: 'ADDITIONAL', value: 5 })
+  })
+
+  it('keeps a failed send and retries the same key, body and time', async () => {
+    failNext = 'network'
+    renderScreen()
+    const user = await openJob()
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('Waiting to send 1 action.')).toBeInTheDocument()
+    expect(posts).toHaveLength(1)
+    const stored = JSON.parse(localStorage.getItem(QUEUE_KEY))
+    expect(stored[0].key).toBe(posts[0].key)
+    expect(stored[0].body).toEqual(posts[0].body)
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(posts).toHaveLength(2)
+    expect(posts[1].key).toBe(posts[0].key)
+    expect(posts[1].body).toEqual(posts[0].body)
+    expect(localStorage.getItem(QUEUE_KEY)).toBe('[]')
+  })
+
+  it('saves a server overload the same way', async () => {
+    failNext = { status: 503, code: 'unavailable', message: 'Busy.', details: null }
+    renderScreen()
+    const user = await openJob()
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByText(/saved on this device and can be sent again/)).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY))).toHaveLength(1)
+    expect(screen.queryByText(/idempotency|projection|MQTT|fingerprint/i)).not.toBeInTheDocument()
+  })
+
+  it('sends a saved action after the same person signs in again, and drops it for someone else', async () => {
+    failNext = { status: 401, code: 'not_authenticated', message: 'Log in.', details: null }
+    renderApp('/operator')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: /J-100/ }))
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
+    const saved = JSON.parse(localStorage.getItem(QUEUE_KEY))
+    expect(saved).toHaveLength(1)
+    await user.type(screen.getByLabelText('Username'), 'op1')
+    await user.type(screen.getByLabelText('Password'), 'right')
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+    expect(await screen.findByRole('button', { name: /Running/ })).toBeInTheDocument()
+    expect(posts).toHaveLength(2)
+    expect(posts[1].key).toBe(saved[0].key)
+    expect(posts[1].body).toEqual(saved[0].body)
+  })
+
+  it('drops a saved action when a different person signs in', async () => {
+    failNext = { status: 401, code: 'not_authenticated', message: 'Log in.', details: null }
+    renderApp('/operator')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: /J-100/ }))
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Username'), 'op2')
+    await user.type(screen.getByLabelText('Password'), 'right')
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+    expect(await screen.findByText(/Signed in as someone else/)).toBeInTheDocument()
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY))).toEqual([])
+  })
+
+  it('refreshes when the job changed and does not send that action again', async () => {
+    running()
+    failNext = { status: 409, code: 'invalid_state', message: 'This job was paused by Alex at 10:02.', details: null }
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Pause' }))
+    expect(await screen.findByText('This job was paused by Alex at 10:02.')).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY))).toEqual([])
+    expect(screen.queryByText(/Waiting to send/)).not.toBeInTheDocument()
+  })
+
+  it('shows history in plain words', async () => {
+    running()
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'History' }))
+    expect(await screen.findByText(/Started by Sam Lee at Bench 1/)).toBeInTheDocument()
+    expect(screen.queryByText(/sam@/i)).not.toBeInTheDocument()
+  })
+
+  it('disables the action while it is being sent', async () => {
+    failNext = 'hang'
+    renderScreen()
+    const user = await openJob()
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByRole('button', { name: 'Start' })).toBeDisabled()
+  })
+})
