@@ -74,7 +74,7 @@ planned-quantity revision      event history ──► corrections ──► rec
 | `jobs_productionjob` | `planned_quantity` becomes the **original** planned quantity and is read-only once the job has its first production event (service layer, API and Django admin). Constraint `job_single_unit_quantity_is_one` removed; single-unit jobs default to 1 at creation. Locking from the first production event until 3b is a temporary limitation, not a change to R16 (3a-D1). New nullable `station` (FK to the assigned workstation, required by the job creation API): operators see the jobs assigned to their workstation, and a job can still be started elsewhere (a move). | R16 (original preserved), R1, Decision 1, 3a-D1 |
 | `masterdata_station` | 3b: add `scan_to_start` (bool, default false). No `max_active_sessions` field: one current session per workstation is fixed (Decision 4). | R2, R14 |
 | `masterdata_reasoncode` | Add kind `PAUSE`; add `classification` (required for pause reasons, one of the four in §6; empty for other kinds) and `operator_selectable` (bool, default **false**: an administrator approves each reason). | R12, Decision 3 |
-| `events_productionevent` | Add nullable, indexed `session_id` (UUID) column. A schema change only; existing rows stay untouched (ALTER TABLE is allowed for the migrator, not the runtime role). | Session queries without JSON scans |
+| `events_productionevent` | Add nullable, indexed `session_id` (UUID) column, and `sequence` (`bigint`, unique, filled from a database sequence on insert) giving the recording order. A schema change only; existing rows keep their data (ALTER TABLE is allowed for the migrator, not the runtime role). | Session queries without JSON scans; replay in recording order (§3.3) |
 
 ### 3.2 New projection tables (`apps.jobs`)
 
@@ -88,9 +88,10 @@ All are derived from events, written only by the jobs projector, and dropped and
 | `status` | `NOT_STARTED`, `IN_PROGRESS`, `SUSPENDED`, `COMPLETED` (§4.1) |
 | `current_planned_quantity` | Original, or the latest revision (3b) |
 | `processed_total` | Sum of processed increments |
+| `current_session` (FK, nullable) | Set exactly while `IN_PROGRESS` |
 | `first_started_at`, `completed_at` | |
-| `last_event` (FK) | Optimistic-concurrency marker |
-| `flags` | e.g. `over_produced`, `short_closed` |
+| `last_event` (FK), `last_event_at` | Latest event of the job and its `occurred_at` (§3.3) |
+| `short_closed`, `short_close_reason`, `over_produced` | Completion flags (3a-D4) |
 
 **`ProductionSession`** (a job being worked at one workstation)
 
@@ -100,12 +101,15 @@ All are derived from events, written only by the jobs projector, and dropped and
 | `job`, `station`, `cell` | Cell taken from the station (or chosen) at start |
 | `state` | `ACTIVE`, `PAUSED`, `ENDED` (§4.2) |
 | `started_at`, `ended_at` | |
+| `last_event` (FK), `last_event_at` | Latest event of the session and its `occurred_at` (§3.3) |
 | `end_reason` | `SUSPENDED_SWITCH`, `SUSPENDED_MANUAL`, `COMPLETED` |
 | `started_by` | Operator |
 
 A partial unique index enforces one current session per workstation: `UNIQUE (station) WHERE state IN ('ACTIVE','PAUSED')` (Decision 4). If parallel production is ever introduced, this index changes together with the allocation-policy design. A second partial unique index, `UNIQUE (job) WHERE state IN ('ACTIVE','PAUSED')`, means a job is worked at one workstation at a time.
 
-**`PauseInterval`**: `session`, `started_at`, `ended_at` (null while paused), `reason` (FK, nullable), `classification` (defaults to `UNKNOWN_INTERRUPTION`), `reason_set_by`, `reason_set_at`, `classification_status` (`UNVERIFIED` for every pause in 3a, because without a production calendar nothing can confirm whether the time was scheduled; Phases 4/7 add verified values, and a period with unverified time has no official Availability or OEE; 3a-D2). The operator is the actor on the pause event. A partial unique index allows one open pause per session.
+**`WorkstationState`** (one row per workstation that has any event): `station` (PK, FK), `current_session` (FK to `ProductionSession`, nullable, unique), `last_event` (FK), `last_event_at`. It is what lets the service hand the engine the workstation's current session and latest event time without scanning events (§3.3).
+
+**`PauseInterval`**: `session`, `pause_event` (FK to the `JOB_PAUSED` event), `started_at`, `ended_at` (null while paused), `reason` (FK, nullable), `classification` (defaults to `UNKNOWN_INTERRUPTION`), `reason_set_by`, `reason_set_at`, `classification_status` (`UNVERIFIED` for every pause in 3a, because without a production calendar nothing can confirm whether the time was scheduled; Phases 4/7 add verified values, and a period with unverified time has no official Availability or OEE; 3a-D2). The operator is the actor on the pause event. A partial unique index allows one open pause per session.
 
 **`ParticipationInterval`** (3b): `session`, `operator`, `started_at`, `ended_at`.
 
@@ -113,7 +117,36 @@ A partial unique index enforces one current session per workstation: `UNIQUE (st
 
 **`QuantityShiftAttribution`** (Phase 4, Decision 2): `quantity_event`, `shift`, `quantity`, `attributed_by`, `attributed_at`, `attribution_event`. Projected from attribution events; the parts for one quantity event add up to its quantity.
 
-### 3.3 Not in Phase 3
+### 3.3 Engine state contract
+
+The production engine (`backend/engines/production.py`) is pure: `decide(state, command)` sees only the state it is given. To make sure the one-session-per-workstation check, the switching rule and the timestamp checks can never be skipped by loading too little, the engine **rejects incomplete or contradictory state** with `InvalidEngineState` (code `engine_state_invalid`) instead of assuming that a missing record means "nothing there". That code means a server fault, not a bad request: the API returns it as HTTP 500 and logs it, and the transaction is rolled back.
+
+**What the caller must supply for each command.** Every record is the current projection, built from the complete event history (never a partial or time-filtered replay).
+
+| Command | Jobs | Workstations | Sessions |
+|---|---|---|---|
+| Start | The job being started; the job of the workstation's current session, if any | The target workstation (always, even with no history); the workstation of the job's current session, if any | The job's current session, if any; the target workstation's current session, if any |
+| Pause, set pause reason, resume, suspend, record quantity, complete | The session's job | The session's workstation | The addressed session |
+
+Other records may be supplied; they are ignored except that any supplied session that is current must agree with its job and workstation.
+
+**Required job state** (`Job`): `id`, `quantity_mode`, `planned_quantity` (whole number ≥ 1, the original value in 3a), `status`, `processed_total` (whole number ≥ 0, the sum of recorded increments), `current_session_id` (set exactly when the status is `IN_PROGRESS`), `last_event_at` (required once the job has any event), and the completion flags `short_closed`, `short_close_reason`, `over_produced`. A job with no events is passed as `Job(id, quantity_mode, planned_quantity)`.
+
+**Required workstation state** (`Workstation`): `id`, `current_session_id` (the one current session, or none) and `last_event_at` (time of the latest event at the workstation, or none). A workstation with no events is passed as `Workstation(id)`; it must still be passed, because a missing workstation cannot be told apart from an empty one.
+
+**Required session state** (`Session`): `id`, `job_id`, `station_id`, `state`, `started_at`, `last_event_at`, its pauses (each with its `JOB_PAUSED` event id, start, end, reason, classification and `classification_status`), `ended_at` and `end_reason`.
+
+**Consistency the engine checks.** A current session must be referred to by both its job and its workstation, and vice versa; a referred-to session must be supplied, current, and belong to that job or workstation; a started job must have a `last_event_at`; all times must be timezone-aware; quantities must be whole numbers in range. Any failure is `engine_state_invalid`.
+
+**Required event history metadata.** Every production event stores: `id` (UUID; for `JOB_PAUSED` it is the pause id later events refer to, so the service generates it before calling the engine), `sequence` (recording order, §3.1), `event_type`, `occurred_at` (timezone-aware), `received_at`, `job`, `station`, `session_id`, `recorded_by`, `source`, the payload fields in §5 (including `classification_status`, `over_plan`, `short_close_reason`), `quantity` (increment, for quantity events) and `reason` (for reason events).
+
+**Last-event timestamp requirements.** A command's `occurred_at` must not be earlier than the latest `last_event_at` of every record it touches: the session, its job and its workstation; for Start, also the target workstation and the session being switched away from. Equal times are allowed. This is stricter than "not before the session's previous event" and is what guarantees that sessions never overlap in time at a workstation or for a job; it also means a queued offline command dated before another action on the same job or workstation is rejected (`validation_error`) rather than inserted into the past. The 2-minute future limit and the `late_submission` flag (§8) are applied by the service, which has a clock; the engine has none.
+
+**How projections are reconstructed.** State is the fold of `evolve` over the events in **recording order** (`sequence`), starting from the master data alone: every job as `Job(id, quantity_mode, planned_quantity)` and every workstation as `Workstation(id)`. Events must never be re-sorted by `occurred_at`: the events of one command (a switch, or a completion with a final quantity) share a timestamp, and queued commands may carry earlier timestamps than events recorded before them at other workstations. Because each command locks its workstation and job rows (§9), `sequence` order equals commit order for every job and workstation. `rebuild_projections` therefore replays by `sequence`, and the rebuilt `JobState`, `WorkstationState`, `ProductionSession` and `PauseInterval` rows must equal the incrementally maintained ones (test in slice 3). The service builds the engine state from those rows: `JobState` (or the job's master data if it has no row), `WorkstationState` (or `Workstation(id)` if it has no row; correct because projections are written in the same transaction as their events and the workstation row is locked), and `ProductionSession` with its `PauseInterval` rows.
+
+**Quantity limits.** `QuantityLimits(max_per_entry, max_total)` is passed to the engine from settings (`PRODUCTION_MAX_QUANTITY_PER_ENTRY`, default 1,000,000; `PRODUCTION_MAX_JOB_TOTAL`, default 100,000,000). `max_per_entry` limits what one entry adds (an additional value, or the increment a cumulative value implies); `max_total` limits a job's processed total and planned quantity. They guard against mistyped values, not real production limits.
+
+### 3.4 Not in Phase 3
 
 Calendars and shifts (Phase 4), shift attribution (Phase 4), downtime intervals (Phase 4), quality dispositions (Phase 4; the event categories already exist), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7).
 
@@ -254,7 +287,9 @@ Station settings and reason codes stay in the Django admin in Phase 3 (administr
 | Command not allowed in current state (e.g. resume when not paused) | `invalid_state` (409), with `details.current_state` |
 | Job already completed | `job_completed` (409) |
 | Job has a current session at another workstation | `job_active_elsewhere` (409), with the workstation |
-| Quantity value < 1, or not an integer | `validation_error` (400) |
+| Quantity value < 1, or not an integer; one entry adding more than `max_per_entry`; a total above `max_total` (§3.3) | `validation_error` (400) |
+| Handover count entered as `ADDITIONAL` | `validation_error` (400): a handover count is cumulative |
+| `confirm_over_production` not a boolean; short-close reason not text, not a single printable line, or over 200 characters; missing or malformed ids | `validation_error` (400) |
 | Cumulative value below current total | `quantity_below_total` (409) |
 | Completion with zero processed and no final quantity | `quantity_required` (409) |
 | Completion below planned without a reason | `short_close_reason_required` (409); the UI asks the operator for a reason (3a-D4) |
@@ -263,8 +298,9 @@ Station settings and reason codes stay in the Django admin in Phase 3 (administr
 | Pause reason not operator-selectable for operators | `reason_not_permitted` (403) |
 | Operator setting a reason on a pause that already has one, or after the session ended | `reason_already_set` (409) / `invalid_state` (409) |
 | Request tries to set a classification or OEE treatment directly | `validation_error` (400) (R12) |
-| Client `occurred_at` (offline queue only) more than 2 minutes in the future, or older than the session start | `validation_error` (400); timestamps older than 15 minutes are accepted but flagged `late_submission` |
+| Client `occurred_at` (offline queue only) more than 2 minutes in the future, or before the latest event of the session, job or workstation (§3.3) | `validation_error` (400); timestamps older than 15 minutes are accepted but flagged `late_submission` |
 | Role not permitted | `permission_denied` (403) |
+| Incomplete or contradictory engine state (a server fault, §3.3) | `engine_state_invalid` (500) |
 
 Over-production is allowed after explicit confirmation and flagged (`over_plan` on the entry, `over_produced` on the job): real output must be recordable, but never silently. The planned quantity is never revised automatically (3a-D4).
 
@@ -274,9 +310,9 @@ Each command runs in one `transaction.atomic()` block:
 
 1. **Idempotency pre-check:** if the key exists with the same fingerprint, return the stored response; if it differs, return 409 (existing `record_event` behaviour, extended to multi-event commands).
 2. **Lock:** `SELECT … FOR UPDATE` on the `Station` row, then on the `ProductionJob` row (always in that order to avoid deadlocks). For commands addressed by session, lock the session's station and job.
-3. **Validate** against `JobState` and `ProductionSession` read under the locks.
+3. **Validate** with the engine against the state in §3.3, built from `JobState`, `WorkstationState`, `ProductionSession` and `PauseInterval` read under the locks. Incomplete state is a server fault (`engine_state_invalid`), never silently accepted.
 4. **Append events** via `record_event`. A multi-event command derives child keys deterministically: `"{key}:1"`, `"{key}:2"`, and so on (for example, a switch is `SESSION_SUSPENDED` then `JOB_STARTED`; a completion with a final quantity is `QUANTITY_RECORDED` then `JOB_COMPLETED`).
-5. **Project:** the jobs projector updates `JobState`, `ProductionSession` and `PauseInterval` from the new events.
+5. **Project:** the jobs projector updates `JobState`, `WorkstationState`, `ProductionSession` and `PauseInterval` from the new events, in `sequence` order.
 6. **Commit.** Any failure rolls everything back: no event without its projection, and no projection without its event.
 
 The partial unique indexes (§3.2) are the backstop: if a bug ever skipped the lock, the database would still refuse a second current session. The concurrency tests (§17) start the same and different jobs from parallel connections and assert exactly one success.
@@ -293,11 +329,12 @@ The partial unique indexes (§3.2) are the backstop: if a bug ever skipped the l
 
 - Phase 3 records **processed** quantities only. First-pass good, rework and scrap recording arrives in Phase 4, using the existing categories and engine.
 - `ADDITIONAL n`: increment = n.
-- `CUMULATIVE t`: increment = t − current total; t must be greater than the current total (equal is a no-op, rejected as `validation_error` to avoid empty events).
+- `CUMULATIVE t`: increment = t − current total; t must be greater than the current total (equal is a no-op, rejected as `validation_error` to avoid empty events). At completion, a final cumulative quantity equal to the recorded total confirms it: the job completes and no quantity event is recorded.
+- Limits: one entry adds at most `max_per_entry`, and a job's total (and any cumulative value) is at most `max_total`, both configurable (§3.3). The per-entry limit never stops a cumulative entry on a large job.
 - Every quantity event stores `method`, `entered` and `total_after` in its payload, and the increment in `quantity` (R3). The job's `processed_total` is the sum of increments, so replaying events reproduces it exactly.
 - Corrections (3b) are `EVENT_VOIDED` for a wrong entry, followed by a new entry; the projector subtracts voided increments.
 - Progress = `processed_total / current_planned_quantity`, shown as "35 of 40". No ETA in Phase 3.
-- The entry time is recorded on every quantity event and never edited (Decision 2). A handover count is a cumulative entry with `context = HANDOVER`.
+- The entry time is recorded on every quantity event and never edited (Decision 2). A handover count is a cumulative entry with `context = HANDOVER`; `ADDITIONAL` is rejected for handovers.
 - Single-unit jobs may have a planned quantity above 1 (Decision 1). The operator screen offers "+1" for them; how multi-unit entries become observations is P1 (Phase 5).
 
 ## 12. Shift handling
