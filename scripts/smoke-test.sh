@@ -8,7 +8,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 # Read only the port; sourcing .env would export values that override Compose's own.
-port="$(sed -n 's/^HTTP_PORT=//p' .env 2>/dev/null | tail -1)"
+port="${HTTP_PORT:-$(sed -n 's/^HTTP_PORT=//p' .env 2>/dev/null | tail -1)}"
 BASE="http://127.0.0.1:${port:-8080}"
 LOG="$(mktemp)"
 JAR="$(mktemp)"
