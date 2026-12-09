@@ -71,7 +71,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
 8. [Administrator configuration guide](docs/08-admin-configuration-guide.md)
 9. [Phase 3 design](docs/09-phase-3-design.md)
 10. [Phase 2.1 security hardening](docs/10-phase-2-1-security.md)
-11. [Phase 3a implementation plan](docs/11-phase-3a-implementation-plan.md) (awaiting approval)
+11. [Phase 3a implementation plan](docs/11-phase-3a-implementation-plan.md) (approved; in progress)
 
 ## Licence
 
