@@ -215,7 +215,7 @@ Use this account only for configuration. It has full rights.
 
 ### 3.3 Your site — Implemented
 
-In the Django admin, open **Master data → Sites → Add**.
+In the Django admin, open **Master data → Sites → Add**. This release runs one site. If a second site is added, the production API refuses every production read and command until only one site is left. It does not show both. People are not assigned to a site.
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
@@ -223,7 +223,7 @@ In the Django admin, open **Master data → Sites → Add**.
 | Name | Display name | – | Any time | None | None | `Main Works` |
 | Time zone | Local time for shift times and displays | `UTC` | Always set to your location | From Phase 7: shift boundaries and daily totals use it | Wrong zone shifts every shift boundary and daily total by hours | `Europe/London` |
 
-To try the system with fictional data first: `docker compose exec backend python manage.py load_example_site` (creates "Example Site" with cells, products, downtime reasons and four pause reasons; safe to run repeatedly). Once a job has production events, running it again does not change that job's planned quantity or quantity mode.
+To try the system with fictional data first: `docker compose exec backend python manage.py load_example_site` (creates one site, "Example Site", with cells, products, downtime reasons and four pause reasons; safe to run repeatedly). It does not create a second site. Loading it beside a site you already added leaves two sites, and the production API then refuses to run until one of them is removed. Once a job has production events, running it again does not change that job's planned quantity or quantity mode.
 
 ## 4. Assembly Cell Configuration
 

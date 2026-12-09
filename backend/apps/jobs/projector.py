@@ -32,7 +32,19 @@ PROJECTOR_NAME = "jobs"
 
 
 class ProjectionInconsistent(Exception):
-    """The event history cannot be folded into the projection tables."""
+    """The event history cannot be folded into the projection tables.
+
+    ``job``, ``station``, ``expected`` and ``found`` are for the server log.
+    ``str(self)`` stays the plain message the API returns. It does not include
+    those values.
+    """
+
+    def __init__(self, message, *, job=None, station=None, expected=None, found=None):
+        super().__init__(message)
+        self.job = job
+        self.station = station
+        self.expected = expected
+        self.found = found
 
 
 class JobsProjector:

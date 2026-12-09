@@ -86,8 +86,18 @@ class EventSerializer(serializers.Serializer):
     job_sequence = serializers.IntegerField(allow_null=True)
     station_sequence = serializers.IntegerField(allow_null=True)
     session_id = serializers.UUIDField(allow_null=True)
+    station = serializers.UUIDField(allow_null=True)
+    station_code = serializers.CharField(allow_null=True)
+    station_name = serializers.CharField(allow_null=True)
+    operator_id = serializers.IntegerField(allow_null=True)
+    operator_name = serializers.CharField(allow_null=True)
+    reason = serializers.UUIDField(allow_null=True)
+    reason_code = serializers.CharField(allow_null=True)
+    reason_name = serializers.CharField(allow_null=True)
     quantity = serializers.IntegerField(allow_null=True)
     quantity_category = serializers.CharField(allow_null=True)
+    quantity_method = serializers.CharField(allow_null=True)
+    quantity_entered = serializers.IntegerField(allow_null=True)
     supersedes = serializers.UUIDField(allow_null=True)
     client_occurred_at = serializers.CharField(allow_null=True)
 
@@ -108,6 +118,8 @@ class OpenPauseSerializer(serializers.Serializer):
     classification = serializers.CharField()
     classification_status = serializers.CharField()
     reason = serializers.UUIDField(allow_null=True)
+    reason_code = serializers.CharField(allow_null=True)
+    reason_name = serializers.CharField(allow_null=True)
 
 
 class JobSerializer(serializers.Serializer):
@@ -115,9 +127,15 @@ class JobSerializer(serializers.Serializer):
     job_number = serializers.CharField()
     site = serializers.UUIDField()
     product = serializers.UUIDField()
+    product_code = serializers.CharField()
+    product_name = serializers.CharField()
     operation = serializers.UUIDField()
+    operation_code = serializers.CharField()
+    operation_name = serializers.CharField()
     cell = serializers.UUIDField(allow_null=True)
     station = serializers.UUIDField(allow_null=True)
+    station_code = serializers.CharField(allow_null=True)
+    station_name = serializers.CharField(allow_null=True)
     quantity_mode = serializers.CharField()
     planned_quantity = serializers.IntegerField()
     external_reference = serializers.CharField()
@@ -125,6 +143,7 @@ class JobSerializer(serializers.Serializer):
     processed_total = serializers.IntegerField()
     current_planned_quantity = serializers.IntegerField()
     current_session = serializers.UUIDField(allow_null=True)
+    current_session_status = serializers.CharField(allow_null=True)
     open_pause = OpenPauseSerializer(allow_null=True)
     short_closed = serializers.BooleanField()
     over_produced = serializers.BooleanField()
@@ -147,6 +166,13 @@ class StationSerializer(serializers.Serializer):
 
 class StationDetailSerializer(StationSerializer):
     unfinished_jobs = JobSerializer(many=True)
+
+
+class CatalogueSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    code = serializers.CharField()
+    name = serializers.CharField()
+    site = serializers.UUIDField()
 
 
 class ReasonCodeSerializer(serializers.Serializer):

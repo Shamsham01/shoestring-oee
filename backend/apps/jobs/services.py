@@ -399,7 +399,9 @@ def _run(body, station_ids, job_ids):
         except _Replay as replay:
             return _committed_replay(replay.event.idempotency_key, replay.fingerprint)
         except ProjectionInconsistent as exc:
-            logger.error("Production history cannot be rebuilt: %s", exc)
+            logger.error(
+                "Production history cannot be rebuilt: %s (job=%s station=%s expected=%s found=%s)",
+                exc, exc.job, exc.station, exc.expected, exc.found)
             raise ApiError(str(exc), code="projection_inconsistent", status_code=500) from exc
         except engine.Rejected as exc:
             raise _from_engine(exc) from exc
