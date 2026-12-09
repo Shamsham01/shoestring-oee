@@ -1,0 +1,11 @@
+# Optional: runs shoestring-oee-backup.service once a day.
+[Unit]
+Description=Daily Shoestring OEE database backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,7 +1,16 @@
 # Shoestring OEE: PostgreSQL + Django API + React/nginx.
 # Configure with a .env file next to this file (see .env.example and
 # scripts/generate-env.sh). Only the frontend port is published.
+#
+# Start-up order: db -> db-init (roles) -> migrate (schema, grants) -> backend -> frontend.
+# db-init and migrate are one-shot containers that exit once their work is done.
+# For HTTPS add the overlay: docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
 name: shoestring-oee
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
 
 services:
   db:
@@ -9,6 +18,8 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-shoestring_oee}
+      # Bootstrap administrator (superuser). Used only for role provisioning,
+      # backup and restore; the application never connects as this role.
       POSTGRES_USER: ${POSTGRES_USER:-shoestring_oee}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_INITDB_ARGS: --data-checksums
@@ -25,13 +36,58 @@ services:
       retries: 6
       start_period: 30s
 
+  db-init:
+    image: postgres:17.9-bookworm
+    restart: "no"
+    user: postgres
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["sh", "/provision/provision-roles.sh"]
+    environment:
+      PGHOST: db
+      POSTGRES_DB: ${POSTGRES_DB:-shoestring_oee}
+      POSTGRES_USER: ${POSTGRES_USER:-shoestring_oee}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:-shoestring_migrator}
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:?Set DB_MIGRATOR_PASSWORD in .env (scripts/generate-env.sh --upgrade)}
+      DB_APP_USER: ${DB_APP_USER:-shoestring_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env (scripts/generate-env.sh --upgrade)}
+      DB_REPORTING_USER: ${DB_REPORTING_USER:-shoestring_reporting}
+      DB_REPORTING_PASSWORD: ${DB_REPORTING_PASSWORD:-}
+    volumes:
+      - ./db/provision-roles.sh:/provision/provision-roles.sh:ro
+    networks: [internal]
+    <<: *hardening
+
+  migrate:
+    build: ./backend
+    image: shoestring-oee-backend:${IMAGE_TAG:-dev}
+    restart: "no"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    command: ["migrate"]
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+      DJANGO_DEBUG: "false"
+      DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${POSTGRES_DB:-shoestring_oee}
+      POSTGRES_USER: ${DB_MIGRATOR_USER:-shoestring_migrator}
+      POSTGRES_PASSWORD: ${DB_MIGRATOR_PASSWORD:?Set DB_MIGRATOR_PASSWORD in .env (scripts/generate-env.sh --upgrade)}
+      DB_APP_USER: ${DB_APP_USER:-shoestring_app}
+      DB_REPORTING_USER: ${DB_REPORTING_USER:-shoestring_reporting}
+    networks: [internal]
+    <<: *hardening
+
   backend:
     build: ./backend
     image: shoestring-oee-backend:${IMAGE_TAG:-dev}
     restart: unless-stopped
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
       DJANGO_DEBUG: "false"
@@ -42,14 +98,12 @@ services:
       DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
       POSTGRES_HOST: db
       POSTGRES_DB: ${POSTGRES_DB:-shoestring_oee}
-      POSTGRES_USER: ${POSTGRES_USER:-shoestring_oee}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_USER: ${DB_APP_USER:-shoestring_app}
+      POSTGRES_PASSWORD: ${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env (scripts/generate-env.sh --upgrade)}
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
       GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
     networks: [internal]
-    read_only: true
-    tmpfs: [/tmp]
-    security_opt: [no-new-privileges:true]
+    <<: *hardening
 
   frontend:
     build: ./frontend
@@ -62,9 +116,7 @@ services:
       # Defaults to this machine only. Set HTTP_BIND=0.0.0.0 to serve tablets on the LAN.
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
     networks: [internal, edge]
-    read_only: true
-    tmpfs: [/tmp]
-    security_opt: [no-new-privileges:true]
+    <<: *hardening
 
 networks:
   # No outbound route: the database and API are reachable only through nginx.

@@ -4,9 +4,11 @@ Open-source production tracking and OEE (Overall Equipment Effectiveness) for
 small manufacturers, designed for a Raspberry Pi (64-bit) on the factory network
 and for the [Digital Shoestring](https://www.digitalshoestring.net/) ecosystem.
 
-> **Status: foundation build (Phase 2).** The platform runs (database, API,
-> authentication, app shell), but production tracking screens, downtime, quality
-> and OEE features are not implemented yet. See [docs/03](docs/03-development-roadmap.md).
+> **Status: foundation build (Phases 2 and 2.1).** The platform runs (database, API,
+> authentication, app shell) with least-privilege database roles, secret scanning,
+> optional HTTPS and verified backups. Production tracking screens, downtime, quality
+> and OEE features are not implemented yet. See [docs/03](docs/03-development-roadmap.md)
+> and the requirements baseline in [docs/07](docs/07-manufacturing-requirements.md).
 
 ## What is here
 
@@ -15,7 +17,7 @@ and for the [Digital Shoestring](https://www.digitalshoestring.net/) ecosystem.
 | Backend | Django 5.2 LTS + Django REST Framework, one modular service (`backend/`) |
 | Database | PostgreSQL 17, the only authoritative store |
 | Frontend | React 19 single-page app served by nginx (`frontend/`) |
-| Deployment | Docker Compose: `db`, `backend`, `frontend` |
+| Deployment | Docker Compose: `db`, `backend`, `frontend`, plus two one-shot setup containers (`db-init` creates the database roles, `migrate` applies migrations) |
 
 The API is versioned under `/api/v1/` and documented at `/api/v1/docs/` (log in first).
 
@@ -25,7 +27,7 @@ Requirements: Docker Engine with the Compose plugin, on 64-bit Linux (amd64 or a
 
 ```sh
 scripts/generate-env.sh              # creates .env with random secrets
-docker compose up -d --build --wait  # builds and starts all three services
+docker compose up -d --build --wait  # builds and starts the stack
 
 # create the first administrator (prompts for a password)
 docker compose exec backend python manage.py create_user admin --role administrator
@@ -41,13 +43,20 @@ Open <http://localhost:8080>. To serve tablets on the local network, set
 Stop with `docker compose down` (data is kept in the `pgdata` volume).
 `docker compose down -v` **deletes all data**.
 
-Backups: `scripts/backup.sh` writes a dump to `backups/`, and
-`scripts/restore.sh <file> --yes` restores one. See
-[docs/06](docs/06-phase-2-implementation.md#backup-and-restore).
+Upgrading from Phase 2: run `scripts/generate-env.sh --upgrade` (adds the new
+database role passwords to `.env`), then `docker compose up -d --build --wait`.
+
+HTTPS: optional, with a certificate you provide; see
+[docs/10 §3](docs/10-phase-2-1-security.md#3-tls-and-https).
+
+Backups: `scripts/backup.sh [DEST] [--keep N]` writes a checksummed dump,
+`scripts/verify-backup.sh <file> [--full]` checks it, and
+`scripts/restore.sh <file> --yes` restores one. Keep backups off the Pi's SD card.
+See [docs/10 §4](docs/10-phase-2-1-security.md#4-database-backups).
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
 [docs/06-phase-2-implementation.md](docs/06-phase-2-implementation.md).
 
 ## Documentation
@@ -58,6 +67,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and
 4. [Data architecture](docs/04-data-architecture.md)
 5. [Open-source strategy](docs/05-open-source-strategy.md)
 6. [Phase 2 implementation](docs/06-phase-2-implementation.md)
+7. [Manufacturing requirements baseline](docs/07-manufacturing-requirements.md)
+8. [Administrator configuration guide](docs/08-admin-configuration-guide.md)
+9. [Phase 3 design](docs/09-phase-3-design.md)
+10. [Phase 2.1 security hardening](docs/10-phase-2-1-security.md)
 
 ## Licence
 

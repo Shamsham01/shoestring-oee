@@ -104,6 +104,11 @@ DATABASES = {
     }
 }
 
+# PostgreSQL role names that apply_db_privileges grants to. The connection above
+# uses the runtime role in production; the migrate service connects as the migrator.
+DB_APP_USER = env("DB_APP_USER", "shoestring_app")
+DB_REPORTING_USER = env("DB_REPORTING_USER", "shoestring_reporting")
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 AUTH_PASSWORD_VALIDATORS = [

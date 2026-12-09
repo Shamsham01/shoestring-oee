@@ -124,6 +124,8 @@ Bugs found and fixed by this testing: the quantity check constraint accepted a N
 
 ## 7. Known issues and limitations
 
+> Phase 2.1 resolved items 2, 4, 5 and 6 (restricted database roles, optional HTTPS, backup retention, verification and a scheduled job, CI secret scanning) and narrowed item 3. See [10](10-phase-2-1-security.md) for what remains.
+
 1. Real Raspberry Pi hardware has not been tested (see §6).
 2. The database application user is the PostgreSQL superuser. A restricted application role (no `TRUNCATE`/`UPDATE`/`DELETE` on events, no superuser) plus a separate owner role for migrations is needed before production use; the watermark's `pg_control_system()` call then needs an explicit grant.
 3. The event-maintenance flag is an interlock, not a security boundary (04 §8.3).
@@ -137,4 +139,4 @@ Bugs found and fixed by this testing: the quantity check constraint accepted a N
 
 ## 8. Next milestone
 
-Phase 3, integrated production workflow: job-state projector, event ingest API with idempotency keys, operator read APIs, corrections, and the operator-identification decision. Details and exclusions are in [03 §0](03-development-roadmap.md#recommended-phase-3-scope-integrated-production-workflow). The rules marked "Phase 3" in [04 §12](04-data-architecture.md#12-unresolved-manufacturing-rules) (U7, U9, U13, U15) need decisions first.
+Phase 3, integrated production workflow: job-state projector, event ingest API with idempotency keys, operator read APIs, corrections, and the operator-identification decision. Details and exclusions are in [03 §0](03-development-roadmap.md#recommended-phase-3-scope-integrated-production-workflow). Updated by Phase 2.1: the approved rules are in [07](07-manufacturing-requirements.md) and the Phase 3 design in [09](09-phase-3-design.md).

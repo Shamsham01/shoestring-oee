@@ -256,7 +256,7 @@ A trigger on `events_productionevent` rejects `UPDATE`, `DELETE` and `TRUNCATE` 
 
 Legitimate maintenance (a data migration that must rewrite events, an approved retention purge, the post-restore re-stamp in §9) uses `apps.events.maintenance.event_maintenance()`. It opens a transaction and sets the transaction-local flag `shoestring_oee.allow_event_maintenance = on`, which is switched off again when the block exits. Procedure: take a backup first, run the change from a reviewed data migration or management command (never ad hoc SQL), and record the reason in the PR or change log.
 
-The flag is a **safety interlock against accidental mutation, not a security boundary**: any database role that can connect could set it. Separating a restricted application role from a migration/owner role is planned hardening (§12, 06 known issues).
+The flag is a **safety interlock against accidental mutation, not a security boundary**: any database role that can connect could set it. Since Phase 2.1 the boundary is privileges: the application runs as a role that has only `SELECT` and `INSERT` on the event table and does not own it, so it cannot update, delete, truncate or disable the trigger even with the flag set. Maintenance runs as the owner (migrator) role. See [10 §1](10-phase-2-1-security.md#1-postgresql-least-privilege-access).
 
 ### 8.4 Transactions and projections
 
@@ -277,7 +277,7 @@ Projectors register in `apps/events/projections.py` and run inside the same tran
 
 **Consumer rules.** Upsert by `id`. Batches are ordered by `txid`, not `occurred_at`, so a late-arriving event can have an old `occurred_at`; consumers recompute any aggregate period it touches. Corrections arrive as new rows with `supersedes`.
 
-**Limits.** A long-running or idle-in-transaction session holds `xmin` back and delays (but does not break) extraction. `pg_control_system()` needs superuser or an explicit `GRANT EXECUTE`; the Compose database user is the image's superuser, which must be revisited when a restricted application role is introduced. The export API itself is not implemented (Phase 10).
+**Limits.** A long-running or idle-in-transaction session holds `xmin` back and delays (but does not break) extraction. `pg_control_system()` is executable by ordinary roles on PostgreSQL 17 (verified in Phase 2.1 with the restricted application role); if a future PostgreSQL release restricts it, the application role will need an explicit `GRANT EXECUTE`. The export API itself is not implemented (Phase 10).
 
 ## 10. Cycle-time observation design (documented; not implemented)
 
@@ -311,6 +311,8 @@ Observations are always stored. Learning uses only those without exclusion flags
 - **OEE** = availability × performance × quality, published only when all three are available.
 
 ## 12. Unresolved manufacturing rules
+
+> **Superseded.** The 16 approved manufacturing rules in [07](07-manufacturing-requirements.md) answer these questions; [07 §5](07-manufacturing-requirements.md#5-phase-2-open-questions-04-12-resolved-by-these-rules) maps each U-number to the rule that resolves it. The table is kept for history.
 
 These need a decision from the site or project owner before the phase that depends on them. The data model can represent each option.
 

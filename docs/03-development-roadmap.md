@@ -9,8 +9,9 @@ Sections 1–4 are the original Phase 1 roadmap, kept for reference. Changes app
 | Phase | Status |
 |---|---|
 | 1 Repository audit | Done (PR #1) |
-| 2 Architecture and foundation | Done, awaiting review: Compose stack, PostgreSQL, Django apps, event store, watermark, quantity model, auth, React shell, CI (see 06) |
-| 3 onwards | Not started |
+| 2 Architecture and foundation | Done (PR #2): Compose stack, PostgreSQL, Django apps, event store, watermark, quantity model, auth, React shell, CI (see 06) |
+| 2.1 Security hardening and requirements baseline | In review: least-privilege database roles, secret scanning, optional HTTPS, verified backups (10); 16 approved manufacturing rules (07); admin guide (08); Phase 3 design (09) |
+| 3 onwards | Not started. Phase 3 is now specified by [09](09-phase-3-design.md), which supersedes the scope list below |
 
 M1 decisions (§4) as answered in the Phase 2 brief:
 
@@ -20,8 +21,8 @@ M1 decisions (§4) as answered in the Phase 2 brief:
 | 2 | Licence | GPL-3.0-only, provisional (05 §0) |
 | 3 | Dashboards | React only; Grafana optional and not deployed |
 | 4 | Deployment | Docker Compose primary; Assembler kept possible |
-| 5 | Operator identity on shared PCs | **Open.** Roles exist; badge, PIN or station attribution to be chosen (04 §12 U13) |
-| 6 | OEE rule defaults | Principles approved (04 §11); detailed rules **open** (04 §12) |
+| 5 | Operator identity on shared PCs | **Open.** Roles exist; badge, PIN or station attribution to be chosen (07 decision D1, 09 §12) |
+| 6 | OEE rule defaults | Principles approved (04 §11); detailed rules approved as the 16 manufacturing rules in [07](07-manufacturing-requirements.md), with four interpretations needing confirmation (07 §4) |
 | 7 | MQTT and Grafana hardening | Not deployed in Phase 2; MQTT must be authenticated when introduced |
 | 8 | Optional modules in v1 | Deferred |
 | 9 | Upstream contributions | **Open** (02 §0.3 suggests two) |
@@ -29,6 +30,8 @@ M1 decisions (§4) as answered in the Phase 2 brief:
 Adjustments to the phase plan: Phase 2's "solution skeleton (`recipe.toml`)" was replaced by Docker Compose. Phase 9 becomes a React dashboard instead of Grafana. Phase 11's backup and restore scripts already exist in basic form (`scripts/backup.sh`, `scripts/restore.sh`).
 
 ### Recommended Phase 3 scope (integrated production workflow)
+
+> Superseded by [09-phase-3-design.md](09-phase-3-design.md) after the manufacturing rules were approved. Kept for history.
 
 1. Job-state projector (the first real projector): job lifecycle state machine, open segments, quantity totals by category using `engines/quantities.py`, one active job per cell (U9).
 2. Event ingest API: `POST /api/v1/events/` (or per-command endpoints) with `Idempotency-Key`, role checks (operators record, supervisors correct), validation of state transitions, 409 for key reuse, and multi-category commands (U7).
