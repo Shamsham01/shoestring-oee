@@ -1,0 +1,661 @@
+"""Production command services.
+
+One command, one database transaction. The transaction locks workstation state,
+then job state, then the job row, always in id order. It then rebuilds a stale
+projection before it will believe a ``NOT_STARTED`` row, loads that state, asks
+the pure engine, and appends the events the engine returns. A failure rolls the
+whole command back.
+
+``sequence`` is left to the database. ``job_sequence`` and ``station_sequence``
+are assigned here, under the locks. The reporting watermark stays on ``txid``.
+There is no REST layer in this module.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from django.conf import settings
+from django.db import IntegrityError, connection, transaction
+from django.utils import timezone
+
+from apps.core.errors import ApiError
+from apps.events.models import ProductionEvent
+from apps.events.services import IdempotencyConflict, record_event
+from apps.jobs.actor import SESSION_LOGIN, Actor
+from apps.jobs.limits import production_limits
+from apps.jobs.models import JobState, ProductionJob, ProductionSession, WorkstationState
+from apps.jobs.projector import (
+    ProjectionInconsistent,
+    bare_production_events,
+    engine_state,
+    involved_ids,
+    projection_is_stale,
+    rebuild_locked,
+)
+from apps.masterdata.models import AssemblyCell, Operation, Product, ReasonCode, Station
+from engines import production as engine
+
+logger = logging.getLogger(__name__)
+
+FUTURE_LIMIT = timedelta(minutes=2)
+LATE_LIMIT = timedelta(minutes=15)
+LOCK_TIMEOUT = "10s"
+_CREATION_CONSTRAINT = "jobs_productionjob_creation_key_key"
+_JOB_NUMBER_CONSTRAINT = "uniq_job_site_number"
+
+_STATUS = {
+    "validation_error": 400,
+    "idempotency_key_required": 400,
+    "not_found": 404,
+    "permission_denied": 403,
+    "reason_not_permitted": 403,
+    "engine_state_invalid": 500,
+    "projection_inconsistent": 500,
+}
+
+
+class NeedWiderLock(Exception):
+    """The command needs more rows, and they must be locked in a fresh attempt."""
+
+    def __init__(self, stations, jobs):
+        super().__init__("lock set is incomplete")
+        self.stations = set(stations)
+        self.jobs = set(jobs)
+
+
+class _Replay(Exception):
+    def __init__(self, event, fingerprint):
+        super().__init__(event.idempotency_key)
+        self.event = event
+        self.fingerprint = fingerprint
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    created: bool
+    job: ProductionJob
+    session: ProductionSession | None
+    events: tuple
+
+
+def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
+               product_id, operation_id, quantity_mode, planned_quantity=None,
+               station_id=None, cell_id=None, external_reference: str = "") -> CommandResult:
+    """Create one job. This is master data, not an event. The plan is not revised later."""
+    _require_actor(actor)
+    _require_creator(actor)
+    key = _check_key(idempotency_key)
+    if not isinstance(job_number, str) or not job_number.strip():
+        raise _invalid("Job number is required.", field="job_number")
+    if not isinstance(external_reference, str):
+        raise _invalid("The external reference must be text.", field="external_reference")
+    site_id = _uuid(site_id, "site")
+    product = _master(Product, _uuid(product_id, "product"), "product")
+    operation = _master(Operation, _uuid(operation_id, "operation"), "operation")
+    station = _master(Station, _uuid(station_id, "station"), "station") if station_id else None
+    if station is None:
+        raise _invalid("A job needs an assigned workstation.", field="station")
+    cell = _master(AssemblyCell, _uuid(cell_id, "cell"), "cell") if cell_id else None
+    for record, field in ((product, "product"), (operation, "operation"),
+                          (station, "station"), (cell, "cell")):
+        if record is not None and record.site_id != site_id:
+            raise ApiError("The job's records are not all at one site.", code="site_mismatch",
+                           status_code=409, details={"field": field})
+    try:
+        mode = engine.QuantityMode(quantity_mode)
+        planned = engine.resolve_planned_quantity(mode, planned_quantity, production_limits())
+    except engine.Rejected as exc:
+        raise _from_engine(exc) from exc
+    fingerprint = _fingerprint({
+        "command": "create_job", "user_id": str(actor.user.pk), "site_id": str(site_id),
+        "job_number": job_number.strip(), "product_id": str(product.pk),
+        "operation_id": str(operation.pk), "station_id": str(station.pk),
+        "cell_id": str(cell.pk) if cell else None, "quantity_mode": str(quantity_mode),
+        "planned_quantity": planned_quantity, "external_reference": external_reference,
+    })
+    existing = ProductionJob.objects.filter(creation_key=key).first()
+    if existing is not None:
+        return _replay_job(existing, fingerprint)
+    try:
+        with transaction.atomic():
+            job = ProductionJob.objects.create(
+                site_id=site_id, job_number=job_number.strip(), product=product,
+                operation=operation, station=station, cell=cell,
+                quantity_mode=mode.value,
+                planned_quantity=planned, external_reference=external_reference,
+                creation_key=key, creation_fingerprint=fingerprint)
+    except engine.Rejected as exc:
+        raise _from_engine(exc) from exc
+    except IntegrityError as exc:
+        constraint = _constraint_name(exc)
+        if constraint == _CREATION_CONSTRAINT:
+            return _replay_job(ProductionJob.objects.get(creation_key=key), fingerprint)
+        if constraint == _JOB_NUMBER_CONSTRAINT:
+            raise ApiError("A job with this number already exists at the site.",
+                           code="job_number_exists", status_code=409) from exc
+        raise
+    return CommandResult(created=True, job=job, session=None, events=())
+
+
+def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
+              trigger: str = "MANUAL", occurred_at=None, now=None) -> CommandResult:
+    _require_actor(actor)
+    _require_production(actor)
+    key = _check_key(idempotency_key)
+    job_id, station_id = _uuid(job_id, "job"), _uuid(station_id, "station")
+    fingerprint = _request_fingerprint("start", actor, {
+        "job_id": str(job_id), "station_id": str(station_id), "trigger": trigger,
+        "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    at, late = _resolve_time(occurred_at, now)
+    source = "SCANNER" if trigger == "SCAN" else "OPERATOR_UI"
+
+    def body(station_ids, job_ids):
+        station_rows, job_rows = _prepare(station_ids, job_ids, active={station_id},
+                                          key=key, fingerprint=fingerprint)
+        _same_site(_job(job_id), _named_station(station_id))
+        state = engine_state(job_rows, station_rows)
+        session_id = uuid.uuid4()
+        events = engine.decide(state, engine.Start(
+            str(job_id), str(station_id), str(session_id), at, trigger), production_limits())
+        stored = _persist(events, key=key, fingerprint=fingerprint, late=late, actor=actor,
+                          source=source, job_rows=job_rows, station_rows=station_rows)
+        return _result(stored, created=True)
+
+    return _run(body, {station_id}, {job_id})
+
+
+def pause_job(*, actor: Actor, idempotency_key: str, session_id, occurred_at=None,
+              now=None) -> CommandResult:
+    return _session_command(
+        "pause", actor, idempotency_key, session_id, occurred_at, now,
+        lambda session, at: engine.Pause(str(session.pk), str(uuid.uuid4()), at))
+
+
+def resume_job(*, actor: Actor, idempotency_key: str, session_id, occurred_at=None,
+               now=None) -> CommandResult:
+    return _session_command(
+        "resume", actor, idempotency_key, session_id, occurred_at, now,
+        lambda session, at: engine.Resume(str(session.pk), at))
+
+
+def suspend_job(*, actor: Actor, idempotency_key: str, session_id, occurred_at=None,
+                now=None) -> CommandResult:
+    return _session_command(
+        "suspend", actor, idempotency_key, session_id, occurred_at, now,
+        lambda session, at: engine.Suspend(str(session.pk), at))
+
+
+def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_event_id,
+                     reason_id, occurred_at=None, now=None) -> CommandResult:
+    """The classification comes from the reason code. It is always unverified."""
+    _require_actor(actor)
+    _require_production(actor)
+    key = _check_key(idempotency_key)
+    session_id = _uuid(session_id, "session")
+    pause_event_id = _uuid(pause_event_id, "pause_event")
+    reason = ReasonCode.objects.filter(pk=_uuid(reason_id, "reason"), is_active=True).first()
+    if reason is None:
+        raise ApiError("Unknown reason.", code="not_found", status_code=404,
+                       details={"field": "reason"})
+    if reason.kind != ReasonCode.Kind.PAUSE:
+        raise ApiError("That is not a pause reason.", code="reason_not_permitted",
+                       status_code=403, details={"field": "reason"})
+    operator_only = (actor.has_role("operator")
+                     and not actor.has_role("supervisor", "administrator"))
+    if operator_only and not reason.operator_selectable:
+        raise ApiError("That pause reason is not available to operators.",
+                       code="reason_not_permitted", status_code=403, details={"field": "reason"})
+    fingerprint = _request_fingerprint("set_pause_reason", actor, {
+        "session_id": str(session_id), "pause_event_id": str(pause_event_id),
+        "reason_id": str(reason.pk), "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    at, late = _resolve_time(occurred_at, now)
+    classification = engine.PauseClassification(reason.classification)
+
+    def build(session, moment):
+        if reason.site_id != session.job.site_id:
+            raise ApiError("The reason is not at this job's site.", code="site_mismatch",
+                           status_code=409, details={"field": "reason"})
+        return engine.SetPauseReason(str(session.pk), str(pause_event_id), str(reason.pk),
+                                     classification, moment)
+
+    return _run_session(key, fingerprint, session_id, at, late, actor, build)
+
+
+def record_quantity(*, actor: Actor, idempotency_key: str, session_id, method, value,
+                    context: str = "DURING_JOB", confirm_over_production: bool = False,
+                    occurred_at=None, now=None) -> CommandResult:
+    _require_actor(actor)
+    _require_production(actor)
+    key = _check_key(idempotency_key)
+    session_id = _uuid(session_id, "session")
+    fingerprint = _request_fingerprint("record_quantity", actor, {
+        "session_id": str(session_id), "method": method, "value": value, "context": context,
+        "confirm_over_production": confirm_over_production,
+        "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    at, late = _resolve_time(occurred_at, now)
+
+    def build(session, moment):
+        return engine.RecordQuantity(
+            str(session.pk), engine.QuantityEntry(method, value), moment,
+            context=context, confirm_over_production=confirm_over_production)
+
+    return _run_session(key, fingerprint, session_id, at, late, actor, build)
+
+
+def complete_job(*, actor: Actor, idempotency_key: str, session_id, final_quantity=None,
+                 short_close_reason: str = "", confirm_over_production: bool = False,
+                 occurred_at=None, now=None) -> CommandResult:
+    """Complete the job. Below plan needs a reason. Above plan needs confirmation.
+
+    Neither changes the planned quantity.
+    """
+    _require_actor(actor)
+    _require_production(actor)
+    key = _check_key(idempotency_key)
+    session_id = _uuid(session_id, "session")
+    entry = None
+    if final_quantity is not None:
+        method, value = final_quantity
+        entry = {"method": method, "value": value}
+    fingerprint = _request_fingerprint("complete", actor, {
+        "session_id": str(session_id), "final_quantity": entry,
+        "short_close_reason": short_close_reason,
+        "confirm_over_production": confirm_over_production,
+        "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    at, late = _resolve_time(occurred_at, now)
+
+    def build(session, moment):
+        quantity = None
+        if entry is not None:
+            quantity = engine.QuantityEntry(entry["method"], entry["value"])
+        return engine.Complete(str(session.pk), moment, final_quantity=quantity,
+                               confirm_over_production=confirm_over_production,
+                               short_close_reason=short_close_reason)
+
+    return _run_session(key, fingerprint, session_id, at, late, actor, build)
+
+
+# --- transaction -------------------------------------------------------------
+
+
+def _session_command(name, actor, idempotency_key, session_id, occurred_at, now, build):
+    _require_actor(actor)
+    _require_production(actor)
+    key = _check_key(idempotency_key)
+    session_id = _uuid(session_id, "session")
+    fingerprint = _request_fingerprint(name, actor, {
+        "session_id": str(session_id), "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    at, late = _resolve_time(occurred_at, now)
+    return _run_session(key, fingerprint, session_id, at, late, actor, build)
+
+
+def _run_session(key, fingerprint, session_id, at, late, actor, build):
+    # The session row is a projection. An upgraded database can have the events and
+    # not the row; the rebuild inside the transaction creates it. The lock targets
+    # come from the row when it exists, and from the events when it does not.
+    session = ProductionSession.objects.filter(pk=session_id).first()
+    event = (ProductionEvent.objects.filter(session_id=session_id).order_by("sequence").first())
+    if session is None and event is None:
+        raise ApiError("Unknown session.", code="not_found", status_code=404,
+                       details={"field": "session"})
+    station_id = session.station_id if session is not None else event.station_id
+    job_id = session.job_id if session is not None else event.job_id
+
+    def body(station_ids, job_ids):
+        station_rows, job_rows = _prepare(station_ids, job_ids, active=set(),
+                                          key=key, fingerprint=fingerprint)
+        current = ProductionSession.objects.select_related("job").filter(pk=session_id).first()
+        if current is None:
+            raise ApiError("Unknown session.", code="not_found", status_code=404,
+                           details={"field": "session"})
+        state = engine_state(job_rows, station_rows, extra_session_id=current.pk)
+        events = engine.decide(state, build(current, at), production_limits())
+        stored = _persist(events, key=key, fingerprint=fingerprint, late=late, actor=actor,
+                          source="OPERATOR_UI", job_rows=job_rows, station_rows=station_rows)
+        return _result(stored, created=True)
+
+    return _run(body, {station_id}, {job_id})
+
+
+def _run(body, station_ids, job_ids):
+    stations, jobs = set(station_ids), set(job_ids)
+    for _ in range(8):
+        try:
+            with transaction.atomic():
+                return body(stations, jobs)
+        except NeedWiderLock as need:
+            stations |= need.stations
+            jobs |= need.jobs
+        except _Replay as replay:
+            return _committed_replay(replay.event.idempotency_key, replay.fingerprint)
+        except ProjectionInconsistent as exc:
+            logger.error("Production history cannot be rebuilt: %s", exc)
+            raise ApiError(str(exc), code="projection_inconsistent", status_code=500) from exc
+        except engine.Rejected as exc:
+            raise _from_engine(exc) from exc
+    raise _fault("Could not lock every row this command needs.")
+
+
+def _prepare(station_ids, job_ids, *, active, key, fingerprint):
+    """Lock, refuse a replay or a bare history, and rebuild a stale projection."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('lock_timeout', %s, true)", [LOCK_TIMEOUT])
+    station_rows = _lock_stations(station_ids, active)
+    job_rows = _lock_jobs(job_ids)
+    replay = _locked_replay(key, fingerprint)
+    if replay is not None:
+        raise _Replay(replay, fingerprint)
+    covered_stations, covered_jobs = _coverage(station_ids, job_ids, station_rows, job_rows)
+    if covered_stations - set(station_ids) or covered_jobs - set(job_ids):
+        raise NeedWiderLock(covered_stations, covered_jobs)
+    if bare_production_events(job_ids, station_ids).exists():
+        raise ProjectionInconsistent(
+            "This job or workstation already has production events that cannot be "
+            "rebuilt. They are not a job that has never been started.")
+    if projection_is_stale(job_ids, station_ids):
+        rebuild_locked(job_ids, station_ids)
+        if projection_is_stale(job_ids, station_ids):
+            raise ProjectionInconsistent(
+                "Rebuilding the production events did not produce a current projection.")
+    return station_rows, job_rows
+
+
+def _coverage(station_ids, job_ids, station_rows, job_rows):
+    event_jobs, event_stations = involved_ids(job_ids, station_ids)
+    stations = set(station_ids) | event_stations
+    jobs = set(job_ids) | event_jobs
+    for row in station_rows:
+        if row.current_session_id:
+            session = ProductionSession.objects.get(pk=row.current_session_id)
+            stations.add(session.station_id)
+            jobs.add(session.job_id)
+    for row in job_rows:
+        if row.current_session_id:
+            session = ProductionSession.objects.get(pk=row.current_session_id)
+            stations.add(session.station_id)
+            jobs.add(session.job_id)
+    return stations, jobs
+
+
+def _lock_stations(station_ids, active):
+    rows = []
+    for station_id in sorted(station_ids, key=str):
+        station = Station.objects.filter(pk=station_id).first()
+        if station is None or (station_id in active and not station.is_active):
+            raise ApiError("Unknown workstation.", code="not_found", status_code=404,
+                           details={"field": "station"})
+        try:
+            rows.append(WorkstationState.objects.select_for_update().get(station_id=station_id))
+        except WorkstationState.DoesNotExist:
+            raise _fault("Workstation state is missing.", station=str(station_id)) from None
+    return rows
+
+
+def _lock_jobs(job_ids):
+    rows = []
+    for job_id in sorted(job_ids, key=str):
+        if not ProductionJob.objects.filter(pk=job_id).exists():
+            raise ApiError("Unknown job.", code="not_found", status_code=404,
+                           details={"field": "job"})
+        try:
+            rows.append(JobState.objects.select_for_update().get(job_id=job_id))
+        except JobState.DoesNotExist:
+            raise _fault("Job state is missing. This is not an unknown job.",
+                         job=str(job_id)) from None
+    # The plan-lock trigger reads the job row. Lock it after the state row so a
+    # plan edit cannot commit beside an event insert.
+    list(ProductionJob.objects.select_for_update().filter(pk__in=job_ids).order_by("pk"))
+    return rows
+
+
+def _persist(events, *, key, fingerprint, late, actor, source, job_rows, station_rows):
+    command_id = uuid.uuid4()
+    by_job = {row.job_id: row for row in job_rows}
+    by_station = {row.station_id: row for row in station_rows}
+    for row in by_job.values():
+        row.refresh_from_db(fields=["last_job_sequence"])
+    for row in by_station.values():
+        row.refresh_from_db(fields=["last_station_sequence"])
+    stored = []
+    for index, event in enumerate(events, start=1):
+        job_row = by_job[uuid.UUID(str(event.job_id))]
+        station_row = by_station[uuid.UUID(str(event.station_id))]
+        job_row.last_job_sequence += 1
+        station_row.last_station_sequence += 1
+        job = ProductionJob.objects.get(pk=job_row.job_id)
+        payload = dict(event.payload)
+        payload["actor_method"] = SESSION_LOGIN
+        payload["command_fingerprint"] = fingerprint
+        if late:
+            payload["late_submission"] = True
+        fields = {
+            "event_type": event.type.value,
+            "occurred_at": event.occurred_at,
+            "source": source,
+            "site_id": job.site_id,
+            "station_id": station_row.station_id,
+            "recorded_by": actor.user,
+            "job": job,
+            "product_id": job.product_id,
+            "operation_id": job.operation_id,
+            "cell_id": job.cell_id,
+            "payload": json.loads(json.dumps(payload, default=str)),
+            "session_id": uuid.UUID(str(event.session_id)),
+            "command_id": command_id,
+            "command_index": index,
+            "job_sequence": job_row.last_job_sequence,
+            "station_sequence": station_row.last_station_sequence,
+        }
+        if event.quantity is not None:
+            fields["quantity"] = event.quantity
+            fields["quantity_category"] = "PROCESSED"
+        if event.reason_id is not None:
+            fields["reason_id"] = uuid.UUID(str(event.reason_id))
+        if event.event_id is not None:
+            fields["id"] = uuid.UUID(str(event.event_id))
+        idempotency_key = key if index == 1 else f"{key}:{index}"
+        result = record_event(idempotency_key=idempotency_key, **fields)
+        if not result.created:
+            raise _Replay(result.event, fingerprint)
+        stored.append(result.event)
+    return tuple(stored)
+
+
+def _result(events, *, created: bool) -> CommandResult:
+    job = ProductionJob.objects.get(pk=events[-1].job_id)
+    session = ProductionSession.objects.filter(pk=events[-1].session_id).first()
+    return CommandResult(created=created, job=job, session=session, events=events)
+
+
+# --- idempotency -------------------------------------------------------------
+
+
+def _committed_replay(key, fingerprint):
+    existing = ProductionEvent.objects.filter(idempotency_key=key).first()
+    if existing is None:
+        return None
+    return _replay_event(existing, fingerprint)
+
+
+def _locked_replay(key, fingerprint):
+    """The parent event, if this key was already accepted. Raises on a conflict."""
+    existing = ProductionEvent.objects.filter(idempotency_key=key).first()
+    if existing is None:
+        return None
+    stored = (existing.payload or {}).get("command_fingerprint")
+    if stored != fingerprint:
+        raise IdempotencyConflict(details={"event_id": str(existing.id)})
+    return existing
+
+
+def _replay_event(existing, fingerprint) -> CommandResult:
+    stored = (existing.payload or {}).get("command_fingerprint")
+    if stored != fingerprint:
+        raise IdempotencyConflict(details={"event_id": str(existing.id)})
+    if existing.command_id is None:
+        events = (existing,)
+    else:
+        events = tuple(ProductionEvent.objects.filter(command_id=existing.command_id)
+                       .order_by("command_index", "sequence"))
+    return _result(events, created=False)
+
+
+def _replay_job(job: ProductionJob, fingerprint: str) -> CommandResult:
+    if job.creation_fingerprint != fingerprint:
+        raise IdempotencyConflict(details={"job_id": str(job.id)})
+    return CommandResult(created=False, job=job, session=None, events=())
+
+
+def _request_fingerprint(command, actor, fields):
+    body = {"command": command, "user_id": str(actor.user.pk), **fields}
+    return _fingerprint(body)
+
+
+def _fingerprint(fields) -> str:
+    encoded = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=_canonical)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _canonical(value):
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    raise TypeError(f"Cannot fingerprint {value!r}")
+
+
+# --- checks ------------------------------------------------------------------
+
+
+def _require_actor(actor: Actor) -> None:
+    if not isinstance(actor, Actor) or actor.method != SESSION_LOGIN:
+        raise _invalid("Only a signed-in user can record production.", field="actor_method")
+    user = actor.user
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        raise ApiError("You are not allowed to record production.", code="permission_denied",
+                       status_code=403)
+
+
+def _require_production(actor: Actor) -> None:
+    if not actor.has_role("operator", "supervisor", "administrator"):
+        raise ApiError("You are not allowed to record production.", code="permission_denied",
+                       status_code=403)
+
+
+def _require_creator(actor: Actor) -> None:
+    if not any(actor.has_role(role) for role in settings.JOB_CREATION_ROLES):
+        raise ApiError("You are not allowed to create jobs.", code="permission_denied",
+                       status_code=403)
+
+
+def _check_key(key) -> str:
+    if not isinstance(key, str) or not 8 <= len(key) <= 120 or any(c.isspace() for c in key):
+        raise ApiError("Idempotency-Key must be 8–120 characters.",
+                       code="idempotency_key_required", status_code=400)
+    return key
+
+
+def _resolve_time(occurred_at, now):
+    moment = now or timezone.now()
+    if moment.tzinfo is None:
+        raise _invalid("The server clock must be timezone-aware.", field="occurred_at")
+    if occurred_at is None:
+        return moment, False
+    if not isinstance(occurred_at, datetime) or occurred_at.tzinfo is None:
+        raise _invalid("occurred_at must be a timezone-aware time.", field="occurred_at")
+    if occurred_at > moment + FUTURE_LIMIT:
+        raise _invalid("occurred_at is too far in the future.", field="occurred_at")
+    return occurred_at, occurred_at < moment - LATE_LIMIT
+
+
+def _client_time(occurred_at):
+    if occurred_at is None:
+        return None
+    if not isinstance(occurred_at, datetime) or occurred_at.tzinfo is None:
+        raise _invalid("occurred_at must be a timezone-aware time.", field="occurred_at")
+    return occurred_at.astimezone(UTC).isoformat()
+
+
+def _uuid(value, field):
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        raise _invalid(f"{field} must be an id.", field=field) from None
+
+
+def _master(model, pk, field):
+    record = model.objects.filter(pk=pk, is_active=True).first()
+    if record is None:
+        raise ApiError(f"Unknown {field}.", code="not_found", status_code=404,
+                       details={"field": field})
+    return record
+
+
+def _job(job_id):
+    job = ProductionJob.objects.filter(pk=job_id).first()
+    if job is None:
+        raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
+    return job
+
+
+def _named_station(station_id):
+    station = Station.objects.filter(pk=station_id, is_active=True).first()
+    if station is None:
+        raise ApiError("Unknown workstation.", code="not_found", status_code=404,
+                       details={"field": "station"})
+    return station
+
+
+def _same_site(job, station):
+    if job.site_id != station.site_id:
+        raise ApiError("The job and the workstation are not at the same site.",
+                       code="site_mismatch", status_code=409)
+
+
+def _constraint_name(exc: IntegrityError):
+    diag = getattr(getattr(exc, "__cause__", None), "diag", None)
+    return getattr(diag, "constraint_name", None)
+
+
+def _invalid(message, **details):
+    return ApiError(message, code="validation_error", status_code=400, details=details or None)
+
+
+def _fault(message, **details):
+    logger.error("Production command refused incomplete state: %s", message)
+    return ApiError(message, code="engine_state_invalid", status_code=500, details=details or None)
+
+
+def _from_engine(exc: engine.Rejected) -> ApiError:
+    status = _STATUS.get(exc.code, 409)
+    if exc.code == "engine_state_invalid":
+        logger.error("Production command refused incomplete state: %s", exc.message)
+    return ApiError(exc.message, code=exc.code, status_code=status, details=exc.details or None)

@@ -4,8 +4,8 @@ A job is what should be produced (product, operation, planned quantity). What ha
 happened to it is recorded only as production events. The projection tables below
 (job state, workstation state, sessions, pauses) hold the current state derived
 from those events: the state the production engine needs (docs/09 section 3.3).
-They are written only by the jobs projector (slice 3), in the same transaction as
-the events they derive from, and can be rebuilt from the events in `sequence`
+They are written only by the jobs projector, in the same transaction as the
+events they derive from, and can be rebuilt from the events in `sequence`
 order. They hold nothing that is not in the event store.
 
 Every job and every workstation always has its state row (created by database
@@ -58,7 +58,11 @@ class ProductionJob(models.Model):
                                           help_text="Order or ERP reference, if any.")
     creation_key = models.CharField(
         max_length=120, unique=True, null=True, blank=True, editable=False,
-        help_text="Idempotency key of the request that created the job, if created by API.")
+        help_text="Idempotency key of the request that created the job, if created by the "
+                  "command service.")
+    creation_fingerprint = models.CharField(
+        max_length=64, blank=True, default="", editable=False,
+        help_text="SHA-256 of that request. The same key with a different fingerprint is rejected.")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -6,8 +6,8 @@ as the event insert, so state and history can never disagree: if a projector
 fails, the event is rolled back too.
 
 Projections hold no information that is not in the event store, so they can be
-rebuilt at any time with ``manage.py rebuild_projections``. Phase 2 provides the
-mechanism; the first real projector (jobs) arrives in Phase 3.
+rebuilt at any time with ``manage.py rebuild_projections``. The jobs projector
+folds command-service events; events without its actor marker are left unchanged.
 """
 
 from __future__ import annotations
