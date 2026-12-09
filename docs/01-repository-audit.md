@@ -2,6 +2,8 @@
 
 Phase 1 deliverable. Read-only audit of the three Digital Shoestring solutions that Shoestring OEE combines, plus the service modules they pull in. No upstream code was modified.
 
+> **Phase 2 note.** The audit findings below are preserved as written. Phase 2 changed two reuse classifications in §4.1: `django_relational_db` and `react_ui` were classed "Reuse unchanged", but the foundation implements the same stack independently, because both modules force an MQTT connection at start-up and need the Assembler build context, and `django_relational_db` pins an unsupported Django release. `sm_mqtt_broker` and `sm_barcode_dc` remain planned for reuse when MQTT is introduced. The full comparison is in [02 §0.3](02-proposed-architecture.md#03-upstream-reuse-decision-brief-2d).
+
 ## 1. Scope and method
 
 Audited revisions (cloned 2026-12-09):

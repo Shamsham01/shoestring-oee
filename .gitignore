@@ -1,0 +1,29 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Backups may contain production data
+backups/
+*.dump
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+backend/staticfiles/
+
+# Frontend
+node_modules/
+frontend/dist/
+frontend/coverage/
+test-results/
+playwright-report/
+
+# Netlify / editors
+.netlify/
+.DS_Store
+.idea/
+.vscode/
