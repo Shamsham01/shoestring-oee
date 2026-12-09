@@ -2,6 +2,29 @@
 
 Phase 1 deliverable.
 
+## 0. Phase 2 status
+
+Sections 1–6 are the original Phase 1 proposal. Approved changes and what was actually done:
+
+- **Licence: GPL-3.0-only, provisional.** The brief asks for GPL-3.0-only if code requiring it is incorporated, and not to assume GPL-3.0-only code can be relicensed "or later". No upstream code is incorporated yet, so the choice is provisional. It is the conservative option: it is compatible with incorporating code from both GPL-3.0-only modules (for example `sm_SensingDC`) and GPL-3.0-or-later modules (`django_relational_db`, `sm_barcode_dc`). Moving to "or later" later would need the agreement of all contributors at that time. `LICENSE` is the unmodified GPL-3.0 text, identical to the upstream files.
+- **Upstream grants verified for the modules considered for reuse:** `django_relational_db` GPL-3.0-or-later (file headers), `react_ui` GPL-3.0 (LICENSE only, no "or later" grant, so treat as GPL-3.0-only), `sm_mqtt_broker` GPL-3.0 (LICENSE only), `sm_barcode_dc` GPL-3.0-or-later (file headers), `sm_ReportGeneration` no licence (excluded).
+- **Attribution:** `NOTICE.md` exists. It states that no upstream code has been incorporated, lists the designs consulted with revisions, and defines the fields to record when code is incorporated (repository, file, revision, licence, modifications, attribution).
+- **Repository structure as implemented** (replaces §1, which assumed an Assembler recipe):
+
+```
+shoestring-oee/
+├── backend/             Django project: shoestring_oee/ settings, apps/<domain>, engines/, tests/
+├── frontend/            React app (Vite), nginx.conf, tests in src/test/
+├── scripts/             generate-env.sh, backup.sh, restore.sh, smoke-test.sh
+├── docs/                01–06
+├── docker-compose.yml   primary install
+├── .env.example         configuration template (no secrets)
+├── .github/workflows/   ci.yml
+└── LICENSE  NOTICE.md  README.md  CONTRIBUTING.md
+```
+
+- **Site independence:** no company data; the only seed data is the fictional "Example Site" (`backend/apps/masterdata/example_data/example_site.json`). Secrets are generated locally into `.env` (git-ignored) by `scripts/generate-env.sh`. The CI secret scan and "forbidden strings" check from §4 are not implemented yet (06 known issues).
+
 ## 1. Repository structure (proposed for Phase 2 onwards)
 
 The layout follows the Shoestring Assembler solution convention (as in [DowntimeMonitoring](https://github.com/DigitalShoestringSolutions/DowntimeMonitoring)), so the project can later be listed in the Assembler like any other Shoestring solution.

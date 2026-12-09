@@ -2,6 +2,75 @@
 
 Phase 1 deliverable. This is a design proposal for approval. No code has been written.
 
+## 0. Approved architecture (Phase 2)
+
+Sections 1–8 below are the **original Phase 1 proposal**, preserved unchanged. The project owner approved the direction with the changes in this section, which take precedence. The foundation described here is implemented; see [06](06-phase-2-implementation.md).
+
+### 0.1 What changed from the proposal
+
+| Area | Original proposal | Approved and implemented | Reason |
+|---|---|---|---|
+| Install path | Shoestring Assembler recipe primary; dev compose secondary | **Docker Compose primary.** Assembler support kept possible, not required | The Assembler source repository was not publicly reachable during the audit (01 R7); no mandatory dependency on unavailable infrastructure |
+| Dashboards | Grafana over reporting views; React for supervisor actions | **React only** for operator app and dashboard. Grafana optional, not deployed. Dashboard features deferred | Owner decision; one UI stack |
+| MQTT | Broker in the minimum install for live push and sensor ingest | **Not deployed in Phase 2.** Stays in the target architecture for sensors, scanners and live updates; never authoritative. Operator commands use authenticated REST | No Phase 2 component needs it, and no adopted upstream module forces it (see 0.3) |
+| Backend runtime | `django_relational_db` base image (Django 5.0, Daphne, MQTT thread) | Own Django 5.2 LTS + DRF image, gunicorn (WSGI), same stack and layout | See 0.3 |
+| Frontend runtime | `react_ui` base image | Own React 19 + Vite + react-bootstrap + react-query build, nginx | See 0.3 |
+| Database | PostgreSQL 16/17 | PostgreSQL 17.9, internal network only, not published | As proposed, pinned |
+| Watermark | `seq` bigserial | Transaction-id watermark with epoch | Sequence order ≠ commit order (04 §9) |
+| Licence | GPL-3.0-or-later recommended | GPL-3.0-only, provisional | 05 §0 |
+
+### 0.2 Deployed components (Phase 2)
+
+```
+ browsers (operator PCs, tablets, supervisors)
+        │  HTTP :8080 (127.0.0.1 by default; LAN when HTTP_BIND=0.0.0.0)
+ ┌──────▼─────────────────────────────────────────────────────────┐
+ │ frontend   nginx 1.28: React SPA, CSP; proxies /api/,          │  edge network
+ │            /django-admin/, /static/ to backend (same origin)   │
+ ├──────┬─────────────────────────────────────────────────────────┤
+ │      ▼                                          internal network (no egress)
+ │ backend    Django 5.2 + DRF, gunicorn; migrations on start     │
+ │      │     apps: accounts masterdata calendar jobs events      │
+ │      │           downtime quality standards reporting          │
+ │      │     engines/ (pure Python, no Django imports)           │
+ │      ▼                                                         │
+ │ db         PostgreSQL 17.9, volume pgdata, data checksums      │
+ └────────────────────────────────────────────────────────────────┘
+```
+
+Only nginx publishes a port. The SPA and API share one origin, so CORS is not enabled at all (the most restrictive setting) and session and CSRF cookies stay same-site. All three images are multi-arch (amd64 and arm64).
+
+### 0.3 Upstream reuse decision (brief §2D)
+
+Each audited extension point was compared against implementing the same stack directly.
+
+| Upstream module (revision) | What it offers | Why not used as the base now | Status |
+|---|---|---|---|
+| `django_relational_db` v1.1.0 | Django + DRF + admin, MQTT event-handler registration, CSV renderer | Its `asgi.py` always starts the MQTT wrapper and a zmq event-handler thread, so it cannot run without a broker (contradicts "no MQTT in Phase 2"). It pins Django 5.0.6, which is out of security support. Its Dockerfile needs the Assembler's `solution_config` build context. Settings default to `ALLOWED_HOSTS=['*']` and open CORS. | **Implemented independently** on the same stack (Django, DRF, admin) and the same app-per-domain layout. No code copied. |
+| `react_ui` v1.1.2 | Vite build, react-bootstrap, react-query, routing overload, MQTT context | `core/App.jsx` always wraps the app in `MQTTProvider`, which connects to a broker websocket. Its Dockerfile also needs the `solution_config` build context. | **Implemented independently** with the same libraries (React, react-bootstrap, react-query, React Router). No code copied. |
+| `sm_mqtt_broker` v2.0.0 | Mosquitto with Shoestring config | Not needed until sensors, scanners or live push arrive. Anonymous by default. | **Deferred.** Intended for reuse when MQTT is introduced, with authentication. |
+| `sm_barcode_dc` v1.3.3 | Pi-attached scanner to MQTT, plugin hook | Depends on MQTT. Keyboard-wedge scanners need no container. | **Deferred.** Intended for reuse with a scan-event plugin. |
+
+Why this is preferable now: it removes the forced MQTT dependency and an unsupported Django release, and it builds with plain `docker compose`. The cost is that the backend and frontend are not literally the upstream images. The integration opportunities are preserved, because the stack, the app layout and the topic contract (`downtime/event/<id>/start|stop`, 02 §3.2) are unchanged. Two routes back to closer alignment stay open: contributing an "MQTT optional" switch and a Django LTS update to `django_relational_db`, or wrapping these images as Assembler service modules later.
+
+### 0.4 Mapping onto Shoestring service modules
+
+| Shoestring OEE service | Closest Shoestring module | Relationship |
+|---|---|---|
+| `backend` | `django_relational_db` | Same framework and role (domain service plus admin); independent image |
+| `frontend` | `react_ui` | Same framework and role (UI build served by nginx); independent image |
+| `db` | none (upstream uses SQLite per service) | New; PostgreSQL |
+| future `mqtt` | `sm_mqtt_broker` | Planned reuse |
+| future scanner | `sm_barcode_dc` | Planned reuse with a plugin |
+| future sensing | `sm_SensingDC`, `sm_analysis` | Planned reuse via the existing downtime topic contract |
+| dashboards | `sm_grafana_ui` | Optional and not deployed; React dashboard instead |
+
+A future Assembler recipe would declare these three services with their environment variables; nothing in the images depends on Compose-specific features beyond service names.
+
+### 0.5 Deferred features
+
+MQTT broker and live push, barcode-scanner container, machine sensing, Grafana, logging stack, event ingest API, job/downtime/quality projections, shift calendar, standards and target learning, OEE and ETA engines, operator screens, dashboard, reporting views and export API, station tokens and operator badge/PIN, multi-site central management, published multi-arch images.
+
 ## 1. Design summary
 
 Shoestring OEE is **one Shoestring Assembler solution** (`recipe.toml`) built from existing service modules, with **one authoritative production service** backed by **one PostgreSQL database**.

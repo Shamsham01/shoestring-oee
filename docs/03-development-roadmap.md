@@ -2,6 +2,44 @@
 
 Phase 1 deliverable. It follows the 11 phases in the project brief. Each phase ends with a summary, the list of modified files, test results, open issues and a recommended next step, and then **waits for approval** before the next phase starts.
 
+## 0. Status after Phase 2
+
+Sections 1–4 are the original Phase 1 roadmap, kept for reference. Changes approved at M1 and delivered in Phase 2:
+
+| Phase | Status |
+|---|---|
+| 1 Repository audit | Done (PR #1) |
+| 2 Architecture and foundation | Done, awaiting review: Compose stack, PostgreSQL, Django apps, event store, watermark, quantity model, auth, React shell, CI (see 06) |
+| 3 onwards | Not started |
+
+M1 decisions (§4) as answered in the Phase 2 brief:
+
+| # | Decision | Answer |
+|---|---|---|
+| 1 | Database | PostgreSQL, approved |
+| 2 | Licence | GPL-3.0-only, provisional (05 §0) |
+| 3 | Dashboards | React only; Grafana optional and not deployed |
+| 4 | Deployment | Docker Compose primary; Assembler kept possible |
+| 5 | Operator identity on shared PCs | **Open.** Roles exist; badge, PIN or station attribution to be chosen (04 §12 U13) |
+| 6 | OEE rule defaults | Principles approved (04 §11); detailed rules **open** (04 §12) |
+| 7 | MQTT and Grafana hardening | Not deployed in Phase 2; MQTT must be authenticated when introduced |
+| 8 | Optional modules in v1 | Deferred |
+| 9 | Upstream contributions | **Open** (02 §0.3 suggests two) |
+
+Adjustments to the phase plan: Phase 2's "solution skeleton (`recipe.toml`)" was replaced by Docker Compose. Phase 9 becomes a React dashboard instead of Grafana. Phase 11's backup and restore scripts already exist in basic form (`scripts/backup.sh`, `scripts/restore.sh`).
+
+### Recommended Phase 3 scope (integrated production workflow)
+
+1. Job-state projector (the first real projector): job lifecycle state machine, open segments, quantity totals by category using `engines/quantities.py`, one active job per cell (U9).
+2. Event ingest API: `POST /api/v1/events/` (or per-command endpoints) with `Idempotency-Key`, role checks (operators record, supervisors correct), validation of state transitions, 409 for key reuse, and multi-category commands (U7).
+3. Read APIs for the operator app: stations, cells, open jobs, job detail with totals.
+4. Master-data read APIs, plus a minimal admin for jobs (Django admin remains for the rest).
+5. Operator identification decision (U13) and station attribution.
+6. Correction flow (`EVENT_CORRECTED`, `EVENT_VOIDED`) for supervisors.
+7. Tests: API contract tests, state-machine tests, concurrency tests for duplicate commands, projection rebuild equivalence.
+
+Out of scope for Phase 3: downtime and quality projections (Phase 4), observations, standards and OEE, MQTT, and the final operator UI design.
+
 ## 1. Phase plan
 
 | # | Phase | Main outputs | Depends on | Exit criteria (milestone) |
