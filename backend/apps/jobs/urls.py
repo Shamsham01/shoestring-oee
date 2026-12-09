@@ -3,6 +3,10 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path("products/", views.ProductListView.as_view(), name="products"),
+    path("products/lookup/", views.ProductLookupView.as_view(), name="product-lookup"),
+    path("operations/", views.OperationListView.as_view(), name="operations"),
+    path("operations/lookup/", views.OperationLookupView.as_view(), name="operation-lookup"),
     path("stations/", views.StationListView.as_view(), name="stations"),
     path("stations/<uuid:station_id>/", views.StationDetailView.as_view(), name="station-detail"),
     path("jobs/", views.JobListCreateView.as_view(), name="jobs"),

@@ -1,8 +1,8 @@
 # 09 – Phase 3 Design: Production Tracking
 
-Phase 3a slice 3 implements the command services and the jobs projector described in [§3.3](#33-engine-state-contract), [§9](#9-transaction-boundaries-and-concurrency) and [§10](#10-idempotency-behaviour). Slice 2 implemented the schema in [§3.1](#31-existing-tables-changed), [§3.2](#32-new-projection-tables-appsjobs) and [§3.4](#34-event-ordering). The REST API and the operator UI in this document are not implemented. It builds on the Phase 2 foundation (event store, idempotency, projections, roles; see [04 §8](04-data-architecture.md#8-production-event-model-as-implemented) and [06](06-phase-2-implementation.md)) and on the approved rules in [07](07-manufacturing-requirements.md). Rule references (R1–R16), approved Decisions 1–5 and points P1–P6 refer to 07.
+Phase 3a slice 4 implements the REST API in [§7](#7-rest-api). Slice 3 implements the command services and the jobs projector described in [§3.3](#33-engine-state-contract), [§9](#9-transaction-boundaries-and-concurrency) and [§10](#10-idempotency-behaviour). Slice 2 implemented the schema in [§3.1](#31-existing-tables-changed), [§3.2](#32-new-projection-tables-appsjobs) and [§3.4](#34-event-ordering). The operator UI in this document is not implemented. It builds on the Phase 2 foundation (event store, idempotency, projections, roles; see [04 §8](04-data-architecture.md#8-production-event-model-as-implemented) and [06](06-phase-2-implementation.md)) and on the approved rules in [07](07-manufacturing-requirements.md). Rule references (R1–R16), approved Decisions 1–5 and points P1–P6 refer to 07.
 
-> **Updated 2026-12-09 for the approved decisions** ([07 §4](07-manufacturing-requirements.md#4-approved-decisions-on-technical-conflicts)): single-unit quantity is a default (Decision 1); quantity entry times and shift attribution (Decision 2); operator-selectable pause reasons and calendar validation (Decision 3); no automatic time splitting and no parallel sessions in 3a (Decision 4); personal login with extension points (Decision 5). The step-by-step plan for milestone 3a is [11-phase-3a-implementation-plan.md](11-phase-3a-implementation-plan.md). Slices 1–3 of that plan are built (engine, schema, command services and projector). Slices 4–6 (REST, operator UI, end-to-end) are not.
+> **Updated 2026-12-09 for the approved decisions** ([07 §4](07-manufacturing-requirements.md#4-approved-decisions-on-technical-conflicts)): single-unit quantity is a default (Decision 1); quantity entry times and shift attribution (Decision 2); operator-selectable pause reasons and calendar validation (Decision 3); no automatic time splitting and no parallel sessions in 3a (Decision 4); personal login with extension points (Decision 5). The step-by-step plan for milestone 3a is [11-phase-3a-implementation-plan.md](11-phase-3a-implementation-plan.md). Slices 1–4 of that plan are built (engine, schema, command services, projector and REST API). Slices 5–6 (operator UI, end-to-end) are not. The production API refuses to run when the database holds more than one site.
 
 Phase 3 will eventually deliver: job creation, job selection, manual production start, a barcode-compatible start interface, pause and resume, job switching, quantity recording, job completion, production event history and recovery handling. **OEE, ETA and Target Learning are excluded from the first production-tracking milestone** (and from Phase 3 as a whole).
 
@@ -280,12 +280,14 @@ All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error 
 
 | Method and path | Purpose |
 |---|---|
-| `GET /stations/` | Active workstations. Phase 3a does not assign users to sites, so a production role can read every site. A command still rejects a job and a workstation that are not at the same site |
-| `GET /stations/{id}/` | Workstation with its settings and current sessions |
-| `GET /jobs/?status=open&cell=&search=` | Open (not completed) jobs, filterable |
+| `GET /products/?search=` and `GET /products/lookup/?code=` | Active products, one page at a time (default 50, at most 100). Lookup is one code |
+| `GET /operations/?search=` and `GET /operations/lookup/?code=` | Active operations, paged and searchable the same way |
+| `GET /stations/?search=` | Active workstations, paged, with code and name. Search matches code or name |
+| `GET /stations/{id}/` | Workstation with its current session and unfinished jobs |
+| `GET /jobs/?status=open&cell=&search=` | Open (not completed) jobs, filterable and paged |
 | `GET /jobs/lookup/?code=` | Resolve a scanned or typed job number to one job (barcode input) |
-| `GET /jobs/{id}/` | Job with `JobState`, current session, progress (`processed_total`/`current_planned_quantity`) |
-| `GET /jobs/{id}/events/` | Event history, newest first, paginated, with correction links |
+| `GET /jobs/{id}/` | Job with state, names, progress and the current session's status |
+| `GET /jobs/{id}/events/` | Event history, newest first, paginated. Read-only |
 | `GET /reason-codes/?kind=PAUSE` | Pause reasons the user may select (operators: operator-selectable only) |
 
 ### 7.2 Production commands (operator and above)
@@ -300,7 +302,9 @@ All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error 
 | `POST /production/quantity/` | `{session, method, value, context?, confirm_over_production?: bool}` | Updated totals |
 | `POST /production/complete/` | `{session, final_quantity?: {method, value}, short_close_reason?: str, confirm_over_production?: bool}` | Job (COMPLETED) |
 
-Responses: `201` with `{events, session, job}` on first execution; `200` with the identical body and `Idempotent-Replayed: true` on replay. Each event includes its id, type, server timestamps, ordering, quantity and `client_occurred_at`. Command `POST`s are throttled per user (default 120/min). The views in `apps/jobs/views.py` call the command services and do not apply their own transition rules. The operator screen is still a placeholder.
+Responses: `201` with `{events, session, job}` on first execution; `200` with `Idempotent-Replayed: true` on replay. The events in that body are the stored rows. The `job` and `session` are read again, so a later retry shows the current projection rather than a frozen copy of the first response. A job carries `job_number`, product and operation id, code and name, workstation id, code and name, `planned_quantity`, `processed_total` (the recorded quantity), `status` and `current_session_status`. An event carries its id, type, server timestamps, ordering (`sequence`, `command_id`, `command_index`, `job_sequence`, `station_sequence`), workstation id, code and name, `operator_id` and `operator_name` (the person's name, or their username; never an email address), pause reason id, code and name when one was stored, `quantity` (the increment), `quantity_method` and `quantity_entered` (how the quantity was typed), and `client_occurred_at`. The stored payload is not rewritten and is not returned. Command `POST`s are throttled per user (default 120/min). The views call the command services and do not apply their own transition rules. The operator screen is still a placeholder.
+
+Phase 3a does not assign users to sites. The database is one site. If more than one `Site` row exists, every production read and command returns 409 `multiple_sites` and changes nothing. A job, workstation and reason that are not at the same site are still `site_mismatch` (409) inside the command service.
 
 ### 7.3 Supervisor and administrator
 
@@ -338,6 +342,7 @@ Station settings and reason codes stay in the Django admin in Phase 3 (administr
 | Operator setting a reason on a pause that already has one, or after the session ended | `reason_already_set` (409) / `invalid_state` (409) |
 | Request tries to set a classification or OEE treatment directly | `validation_error` (400) (R12) |
 | Client `occurred_at` (offline queue only) more than 2 minutes in the future, or before the latest event of the session, job or workstation (§3.3) | `validation_error` (400); timestamps older than 15 minutes are accepted but flagged `late_submission` |
+| More than one site in the database | `multiple_sites` (409); no production read or command runs |
 | Role not permitted | `permission_denied` (403) |
 | Incomplete or contradictory engine state, including a missing state row (a server fault, §3.3) | `engine_state_invalid` (500) |
 | Events exist that the projector cannot rebuild (§3.3) | `projection_inconsistent` (500) |
@@ -429,7 +434,7 @@ Every button disables while its command is in flight, and the result comes from 
 
 1. All endpoints require authentication except health and login; CSRF is enforced on every state-changing request (Phase 2 behaviour).
 2. Role checks per endpoint (§7): operators run production commands; supervisors create jobs, revise quantities, void events and reconcile; administrators configure workstations and reasons.
-3. Object-level checks: the job, workstation and reason must belong to the same site, and the user must be allowed at that site (single-site in practice; the check exists for multi-site installs).
+3. Object-level checks: the job, workstation and reason must belong to the same site. There is no per-user site list. More than one site in the database makes the production API return `multiple_sites` instead of serving every site.
 4. `recorded_by` is always the authenticated user, never taken from the request body. `source` is set by the server from the endpoint and trigger. Commands receive an actor (user and identification method) built by the API layer, so badge or PIN identification can be added later without changing them (Decision 5).
 5. The runtime database role can only INSERT events (Phase 2.1); projections are ordinary tables. No endpoint updates or deletes events; corrections are new events.
 6. Input limits: string lengths, integer ranges (quantities ≤ 1,000,000 per entry), page sizes, and the request body limit (nginx 2 MB).

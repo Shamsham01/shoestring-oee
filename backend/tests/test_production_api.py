@@ -381,7 +381,9 @@ def test_command_throttle_is_per_user(api_client, make_user, job, station, monke
 def test_schema_lists_the_production_api(api_client, operator):
     login(api_client, operator)
     schema = api_client.get("/api/v1/schema/").json()
-    for path in ("/api/v1/stations/", "/api/v1/jobs/", "/api/v1/jobs/lookup/",
+    for path in ("/api/v1/products/", "/api/v1/products/lookup/",
+                 "/api/v1/operations/", "/api/v1/operations/lookup/",
+                 "/api/v1/stations/", "/api/v1/jobs/", "/api/v1/jobs/lookup/",
                  "/api/v1/reason-codes/", "/api/v1/production/start/",
                  "/api/v1/production/pause/", "/api/v1/production/pause-reason/",
                  "/api/v1/production/resume/", "/api/v1/production/suspend/",

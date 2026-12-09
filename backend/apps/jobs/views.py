@@ -14,9 +14,11 @@ from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsProduction
 from apps.core.errors import ApiError
+from apps.events.models import ProductionEvent
 from apps.jobs.actor import Actor
 from apps.jobs.models import JobStatus, ProductionJob, ProductionSession, WorkstationState
 from apps.jobs.serializers import (
+    CatalogueSerializer,
     CommandResponseSerializer,
     CompleteSerializer,
     CreateJobSerializer,
@@ -40,7 +42,7 @@ from apps.jobs.services import (
     start_job,
     suspend_job,
 )
-from apps.masterdata.models import ReasonCode, Station
+from apps.masterdata.models import Operation, Product, ReasonCode, Site, Station
 
 _FORBIDDEN = frozenset({
     "classification", "classification_status", "recorded_by", "source", "actor_method",
@@ -56,6 +58,23 @@ class ProductionPagination(PageNumberPagination):
 
 def _actor(request):
     return Actor(request.user)
+
+
+def _require_single_site():
+    """Phase 3a has no per-user site list. A second site is refused, not listed."""
+    if len(Site.objects.order_by("pk").values_list("pk", flat=True)[:2]) > 1:
+        raise ApiError(
+            "This installation has more than one site. Production stays off until "
+            "only one site remains.",
+            code="multiple_sites", status_code=409)
+
+
+class _Production(APIView):
+    permission_classes = [IsAuthenticated, IsProduction]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        _require_single_site()
 
 
 def _key(request):
@@ -106,8 +125,26 @@ def _validated(serializer_class, data):
     return serializer.validated_data
 
 
+def _operator_name(user):
+    if user is None:
+        return None
+    name = f"{user.first_name} {user.last_name}".strip()
+    return name or user.get_username()
+
+
+def _whole_payload_value(payload, field):
+    value = payload.get(field)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
 def _event_data(event):
+    # Read fields off the stored row. The payload itself is not returned.
     payload = event.payload or {}
+    station = event.station
+    reason = event.reason
+    method = payload.get("method")
     return {
         "id": event.id,
         "event_type": event.event_type,
@@ -119,8 +156,18 @@ def _event_data(event):
         "job_sequence": event.job_sequence,
         "station_sequence": event.station_sequence,
         "session_id": event.session_id,
+        "station": None if station is None else station.id,
+        "station_code": None if station is None else station.code,
+        "station_name": None if station is None else station.name,
+        "operator_id": event.recorded_by_id,
+        "operator_name": _operator_name(event.recorded_by),
+        "reason": None if reason is None else reason.id,
+        "reason_code": None if reason is None else reason.code,
+        "reason_name": None if reason is None else reason.name,
         "quantity": event.quantity,
         "quantity_category": event.quantity_category,
+        "quantity_method": method if isinstance(method, str) else None,
+        "quantity_entered": _whole_payload_value(payload, "entered"),
         "supersedes": event.supersedes_id,
         "client_occurred_at": payload.get("client_occurred_at"),
     }
@@ -143,29 +190,42 @@ def _session_data(session):
 def _open_pause(session):
     if session is None:
         return None
-    pause = session.pauses.filter(ended_at__isnull=True).first()
+    pause = session.pauses.select_related("reason").filter(ended_at__isnull=True).first()
     if pause is None:
         return None
+    reason = pause.reason
     return {
         "pause_event": pause.pause_event_id,
         "started_at": pause.started_at,
         "classification": pause.classification,
         "classification_status": pause.classification_status,
-        "reason": pause.reason_id,
+        "reason": None if reason is None else reason.id,
+        "reason_code": None if reason is None else reason.code,
+        "reason_name": None if reason is None else reason.name,
     }
+
+
+_JOB_WITH = ("state", "state__current_session", "product", "operation", "station")
 
 
 def _job_data(job):
     state = job.state
     session = state.current_session
+    station = job.station
     return {
         "id": job.id,
         "job_number": job.job_number,
         "site": job.site_id,
         "product": job.product_id,
+        "product_code": job.product.code,
+        "product_name": job.product.name,
         "operation": job.operation_id,
+        "operation_code": job.operation.code,
+        "operation_name": job.operation.name,
         "cell": job.cell_id,
-        "station": job.station_id,
+        "station": None if station is None else station.id,
+        "station_code": None if station is None else station.code,
+        "station_name": None if station is None else station.name,
         "quantity_mode": job.quantity_mode,
         "planned_quantity": job.planned_quantity,
         "external_reference": job.external_reference,
@@ -173,20 +233,29 @@ def _job_data(job):
         "processed_total": state.processed_total,
         "current_planned_quantity": state.current_planned_quantity,
         "current_session": None if session is None else session.id,
+        "current_session_status": None if session is None else session.state,
         "open_pause": _open_pause(session),
         "short_closed": state.short_closed,
         "over_produced": state.over_produced,
     }
 
 
+def _stored_events(events):
+    rows = list(events)
+    if not rows:
+        return rows
+    loaded = {row.id: row for row in ProductionEvent.objects.filter(
+        pk__in=[row.id for row in rows]).select_related("station", "recorded_by", "reason")}
+    return [loaded[row.id] for row in rows]
+
+
 def _command_body(result):
-    job = ProductionJob.objects.select_related("state", "state__current_session").get(
-        pk=result.job.pk)
+    job = ProductionJob.objects.select_related(*_JOB_WITH).get(pk=result.job.pk)
     session = result.session
     if session is not None:
         session = ProductionSession.objects.filter(pk=session.pk).first()
     return {
-        "events": [_event_data(event) for event in result.events],
+        "events": [_event_data(event) for event in _stored_events(result.events)],
         "session": _session_data(session),
         "job": _job_data(job),
     }
@@ -197,6 +266,14 @@ def _command_response(result):
     if not result.created:
         response["Idempotent-Replayed"] = "true"
     return response
+
+
+def _search(request):
+    search = request.query_params.get("search", "")
+    if len(search) > 64:
+        raise ApiError("search is too long.", code="validation_error", status_code=400,
+                       details={"field": "search"})
+    return search
 
 
 def _uuid_param(request, name):
@@ -211,7 +288,7 @@ def _uuid_param(request, name):
                        details={"field": name}) from None
 
 
-class _Page(APIView):
+class _Page(_Production):
     pagination_class = ProductionPagination
 
     def _page(self, request, rows):
@@ -224,17 +301,19 @@ _COMMAND = dict(responses={201: CommandResponseSerializer, 200: CommandResponseS
 
 
 class StationListView(_Page):
-    permission_classes = [IsAuthenticated, IsProduction]
-
-    @extend_schema(summary="Workstations at the caller's sites", responses={200: StationSerializer})
+    @extend_schema(summary="Active workstations", parameters=[
+        OpenApiParameter(name="search", required=False, type=str)],
+        responses={200: StationSerializer})
     def get(self, request):
         rows = Station.objects.filter(is_active=True).select_related("production_state")
+        search = _search(request)
+        if search:
+            rows = rows.filter(Q(code__icontains=search) | Q(name__icontains=search))
         paginator, page = self._page(request, rows.order_by("code"))
         return paginator.get_paginated_response([_station_data(row) for row in page])
 
 
-class StationDetailView(APIView):
-    permission_classes = [IsAuthenticated, IsProduction]
+class StationDetailView(_Production):
 
     @extend_schema(summary="Workstation, current session and unfinished jobs",
                    responses={200: StationDetailSerializer})
@@ -246,7 +325,7 @@ class StationDetailView(APIView):
         unfinished = (ProductionJob.objects.filter(
             Q(station=station) | Q(sessions__station=station))
             .exclude(state__status=JobStatus.COMPLETED)
-            .select_related("state", "state__current_session")
+            .select_related(*_JOB_WITH)
             .distinct()
             .order_by("job_number"))
         body = _station_data(station)
@@ -269,7 +348,6 @@ def _station_data(station):
 
 
 class JobListCreateView(_Page):
-    permission_classes = [IsAuthenticated, IsProduction]
     throttle_scope = "commands"
 
     def get_throttles(self):
@@ -290,7 +368,7 @@ class JobListCreateView(_Page):
     )
     def get(self, request):
         status = request.query_params.get("status", "open")
-        rows = ProductionJob.objects.select_related("state", "state__current_session")
+        rows = ProductionJob.objects.select_related(*_JOB_WITH)
         if status == "open":
             rows = rows.exclude(state__status=JobStatus.COMPLETED)
         elif status == "completed":
@@ -304,10 +382,7 @@ class JobListCreateView(_Page):
             rows = rows.filter(station_id=station)
         if cell is not None:
             rows = rows.filter(cell_id=cell)
-        search = request.query_params.get("search", "")
-        if len(search) > 64:
-            raise ApiError("search is too long.", code="validation_error", status_code=400,
-                           details={"field": "search"})
+        search = _search(request)
         if search:
             rows = rows.filter(job_number__icontains=search)
         paginator, page = self._page(request, rows.order_by("job_number"))
@@ -334,8 +409,7 @@ class JobListCreateView(_Page):
         return _command_response(result)
 
 
-class JobLookupView(APIView):
-    permission_classes = [IsAuthenticated, IsProduction]
+class JobLookupView(_Production):
 
     @extend_schema(summary="Resolve a job number", parameters=[
         OpenApiParameter(name="code", required=True, type=str)], responses={200: JobSerializer})
@@ -345,7 +419,7 @@ class JobLookupView(APIView):
             raise ApiError("code is required.", code="validation_error", status_code=400,
                            details={"field": "code"})
         matches = list(ProductionJob.objects.filter(job_number=code).select_related(
-            "state", "state__current_session")[:2])
+            *_JOB_WITH)[:2])
         if not matches:
             raise ApiError("Unknown job.", code="not_found", status_code=404,
                            details={"field": "code"})
@@ -355,14 +429,12 @@ class JobLookupView(APIView):
         return Response(_job_data(matches[0]))
 
 
-class JobDetailView(APIView):
-    permission_classes = [IsAuthenticated, IsProduction]
+class JobDetailView(_Production):
 
     @extend_schema(summary="Job, state, current session and open pause",
                    responses={200: JobSerializer})
     def get(self, request, job_id):
-        job = ProductionJob.objects.filter(pk=job_id).select_related(
-            "state", "state__current_session").first()
+        job = ProductionJob.objects.filter(pk=job_id).select_related(*_JOB_WITH).first()
         if job is None:
             raise ApiError("Unknown job.", code="not_found", status_code=404,
                            details={"field": "job"})
@@ -370,7 +442,6 @@ class JobDetailView(APIView):
 
 
 class JobEventListView(_Page):
-    permission_classes = [IsAuthenticated, IsProduction]
 
     @extend_schema(summary="Job history, newest first",
                    responses={200: EventSerializer(many=True)})
@@ -378,14 +449,13 @@ class JobEventListView(_Page):
         if not ProductionJob.objects.filter(pk=job_id).exists():
             raise ApiError("Unknown job.", code="not_found", status_code=404,
                            details={"field": "job"})
-        from apps.events.models import ProductionEvent
-        rows = ProductionEvent.objects.filter(job_id=job_id).order_by("-sequence")
+        rows = ProductionEvent.objects.filter(job_id=job_id).select_related(
+            "station", "recorded_by", "reason").order_by("-sequence")
         paginator, page = self._page(request, rows)
         return paginator.get_paginated_response([_event_data(event) for event in page])
 
 
 class ReasonCodeListView(_Page):
-    permission_classes = [IsAuthenticated, IsProduction]
 
     @extend_schema(summary="Reason codes the caller may choose", parameters=[
         OpenApiParameter(name="kind", required=False, type=str)],
@@ -414,8 +484,67 @@ class ReasonCodeListView(_Page):
         } for row in page])
 
 
-class _CommandView(APIView):
-    permission_classes = [IsAuthenticated, IsProduction]
+def _catalogue_row(row):
+    return {"id": row.id, "code": row.code, "name": row.name, "site": row.site_id}
+
+
+def _catalogue(view, request, model):
+    rows = model.objects.filter(is_active=True)
+    search = _search(request)
+    if search:
+        rows = rows.filter(Q(code__icontains=search) | Q(name__icontains=search))
+    paginator, page = view._page(request, rows.order_by("code"))
+    return paginator.get_paginated_response([_catalogue_row(row) for row in page])
+
+
+def _catalogue_lookup(model, request, label):
+    code = request.query_params.get("code", "").strip()
+    if not code or len(code) > 64:
+        raise ApiError("code is required.", code="validation_error", status_code=400,
+                       details={"field": "code"})
+    matches = list(model.objects.filter(code=code, is_active=True).order_by("pk")[:2])
+    if not matches:
+        raise ApiError(f"Unknown {label}.", code="not_found", status_code=404,
+                       details={"field": "code"})
+    if len(matches) > 1:
+        raise ApiError(f"More than one {label} has that code.", code="validation_error",
+                       status_code=400, details={"field": "code"})
+    return Response(_catalogue_row(matches[0]))
+
+
+class ProductListView(_Page):
+    @extend_schema(summary="Products, one page at a time", parameters=[
+        OpenApiParameter(name="search", required=False, type=str)],
+        responses={200: CatalogueSerializer(many=True)})
+    def get(self, request):
+        return _catalogue(self, request, Product)
+
+
+class ProductLookupView(_Production):
+    @extend_schema(summary="Resolve a product code", parameters=[
+        OpenApiParameter(name="code", required=True, type=str)],
+        responses={200: CatalogueSerializer})
+    def get(self, request):
+        return _catalogue_lookup(Product, request, "product")
+
+
+class OperationListView(_Page):
+    @extend_schema(summary="Operations, one page at a time", parameters=[
+        OpenApiParameter(name="search", required=False, type=str)],
+        responses={200: CatalogueSerializer(many=True)})
+    def get(self, request):
+        return _catalogue(self, request, Operation)
+
+
+class OperationLookupView(_Production):
+    @extend_schema(summary="Resolve an operation code", parameters=[
+        OpenApiParameter(name="code", required=True, type=str)],
+        responses={200: CatalogueSerializer})
+    def get(self, request):
+        return _catalogue_lookup(Operation, request, "operation")
+
+
+class _CommandView(_Production):
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "commands"
 
