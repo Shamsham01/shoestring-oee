@@ -13,21 +13,30 @@ that value has already committed or aborted. So the range
 it. Rows from transactions still in flight have ``txid >= current_xmin`` and are
 picked up by a later extraction. Late commits can delay rows but never skip them.
 
-The watermark token also carries the cluster's ``system_identifier``. A restore
-into a new cluster changes it, which tells consumers to do a full reload instead
-of comparing transaction ids from two unrelated id spaces. Event ``id`` values are
-stable UUIDs, so consumers can de-duplicate after a reload.
+The token's epoch combines the cluster's ``system_identifier`` with a stored
+generation (``WatermarkGeneration``). A logical restore (pg_restore) creates the
+event trigger only after loading data, so restored rows keep transaction ids from
+the old cluster, which may be larger than the new cluster's counter and would stay
+hidden. scripts/restore.sh therefore runs ``restamp_event_txids``, which gives every
+event the restore transaction's id and rotates the generation. Any token issued
+before the restore then raises WatermarkEpochChanged and the consumer reloads in
+full, dropping events that the restored database no longer contains. Event ``id``
+values are stable UUIDs, so consumers can de-duplicate after a reload.
 
 Phase 2 provides only this mechanism; the reporting export API is a later phase.
 """
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
 from django.db import connection
 
+from apps.events.maintenance import event_maintenance
 from apps.events.models import ProductionEvent
+
+from .models import WatermarkGeneration
 
 
 class WatermarkEpochChanged(Exception):
@@ -51,13 +60,30 @@ class Watermark:
 
 
 def current_watermark() -> Watermark:
+    generation, _ = WatermarkGeneration.objects.get_or_create(id=1)
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT (SELECT system_identifier::text FROM pg_control_system()),"
             " pg_snapshot_xmin(pg_current_snapshot())::text::bigint"
         )
-        epoch, xmin = cursor.fetchone()
-    return Watermark(epoch=epoch, xmin=xmin)
+        system_identifier, xmin = cursor.fetchone()
+    return Watermark(epoch=f"{system_identifier}-{generation.generation.hex}", xmin=xmin)
+
+
+def restamp_after_restore() -> int:
+    """Re-stamp every event with the current transaction id and rotate the epoch.
+
+    Run once after a logical restore, before the application takes traffic.
+    Returns the number of events re-stamped.
+    """
+    with event_maintenance():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE events_productionevent SET txid = pg_current_xact_id()::text::bigint"
+            )
+            count = cursor.rowcount
+        WatermarkGeneration.objects.update_or_create(id=1, defaults={"generation": uuid.uuid4()})
+    return count
 
 
 def extract_events(since: str | None):

@@ -1,0 +1,25 @@
+import { Route, Routes } from 'react-router-dom'
+import RequireAuth from './auth/RequireAuth'
+import { AREA_ROLES } from './auth/roles'
+import Layout from './components/Layout'
+import Admin from './pages/Admin'
+import Dashboard from './pages/Dashboard'
+import Home from './pages/Home'
+import Login from './pages/Login'
+import NotFound from './pages/NotFound'
+import Operator from './pages/Operator'
+
+export default function App() {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Home />} />
+        <Route path="login" element={<Login />} />
+        <Route path="operator" element={<RequireAuth roles={AREA_ROLES.operator}><Operator /></RequireAuth>} />
+        <Route path="dashboard" element={<RequireAuth roles={AREA_ROLES.dashboard}><Dashboard /></RequireAuth>} />
+        <Route path="admin" element={<RequireAuth roles={AREA_ROLES.admin}><Admin /></RequireAuth>} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  )
+}

@@ -6,12 +6,14 @@ import uuid
 import pytest
 from django.db import connection, transaction
 
+from apps.events.maintenance import event_maintenance
 from apps.events.services import record_event
 from apps.reporting.watermark import (
     Watermark,
     WatermarkEpochChanged,
     current_watermark,
     extract_events,
+    restamp_after_restore,
 )
 
 
@@ -54,6 +56,23 @@ def test_late_commit_is_delayed_not_skipped(event_fields):
 
     third_batch, _ = extract_events(token2)
     assert third_batch == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_restamp_after_restore_exposes_rows_and_forces_full_reload(event_fields):
+    event = record_event(idempotency_key=str(uuid.uuid4()), **event_fields()).event
+    # Simulate pg_restore into a fresh cluster: the row keeps a txid from the old
+    # cluster that is far ahead of the new cluster's transaction counter.
+    with event_maintenance(), connection.cursor() as cursor:
+        cursor.execute("UPDATE events_productionevent SET txid = %s", [2**62])
+    hidden, old_token = extract_events(None)
+    assert hidden == []
+
+    assert restamp_after_restore() == 1
+    visible, _ = extract_events(None)
+    assert [e.id for e in visible] == [event.id]
+    with pytest.raises(WatermarkEpochChanged):
+        extract_events(old_token)
 
 
 @pytest.mark.django_db

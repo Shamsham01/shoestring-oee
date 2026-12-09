@@ -1,0 +1,131 @@
+#!/bin/sh
+# End-to-end checks against a running Compose stack, through the published nginx
+# port only (the same path a browser uses).
+#
+#   scripts/smoke-test.sh                 # health, auth, CSRF, roles, SPA routing
+#   scripts/smoke-test.sh --persistence   # also restart and recreate containers
+set -eu
+
+cd "$(dirname "$0")/.."
+# Read only the port; sourcing .env would export values that override Compose's own.
+port="$(sed -n 's/^HTTP_PORT=//p' .env 2>/dev/null | tail -1)"
+BASE="http://127.0.0.1:${port:-8080}"
+LOG="$(mktemp)"
+JAR="$(mktemp)"
+trap 'rm -f "$JAR" "$LOG"' EXIT
+compose() { # run docker compose quietly, showing its output only on failure
+    if ! docker compose "$@" >"$LOG" 2>&1; then
+        cat "$LOG" >&2
+        echo "FAIL  docker compose $*" >&2
+        exit 1
+    fi
+}
+FAILURES=0
+
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1"; FAILURES=$((FAILURES + 1)); }
+check() { # check <description> <expected> <actual>
+    if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (expected $2, got $3)"; fi
+}
+# Send Origin as a browser does, so Django's CSRF origin check is exercised.
+status() { curl -s -o /dev/null -w '%{http_code}' -H "Origin: $BASE" "$@"; }
+body() { curl -s -H "Origin: $BASE" "$@"; }
+csrf_token() { awk '$6 == "csrftoken" { print $7 }' "$JAR"; }
+
+SMOKE_USER=smoke-admin
+SMOKE_PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n')"
+export SMOKE_PASSWORD
+
+run_checks() {
+    check "health endpoint is 200" 200 "$(status "$BASE/api/v1/health/")"
+    case "$(body "$BASE/api/v1/health/")" in
+        *'"database":"ok"'*) pass "health reports database ok" ;;
+        *) fail "health reports database ok" ;;
+    esac
+    check "nginx health" 200 "$(status "$BASE/healthz")"
+    check "anonymous /me is 401" 401 "$(status "$BASE/api/v1/auth/me/")"
+    case "$(body "$BASE/api/v1/auth/me/")" in
+        *'"error":{"code":"not_authenticated"'*) pass "401 uses the error envelope" ;;
+        *) fail "401 uses the error envelope" ;;
+    esac
+    check "anonymous API docs are 401" 401 "$(status "$BASE/api/v1/docs/")"
+    check "unknown API path is JSON 404" 404 "$(status "$BASE/api/v1/nope/")"
+
+    check "SPA index served" 200 "$(status "$BASE/")"
+    check "SPA deep link /operator falls back to index" 200 "$(status "$BASE/operator")"
+    case "$(curl -sI "$BASE/" | tr -d '\r')" in
+        *"Content-Security-Policy: default-src 'self'"*) pass "SPA sends a CSP" ;;
+        *) fail "SPA sends a CSP" ;;
+    esac
+    check "Django static files served through nginx" 200 "$(status "$BASE/static/admin/css/base.css")"
+
+    rm -f "$JAR"
+    check "CSRF cookie issued" 204 "$(status -c "$JAR" "$BASE/api/v1/auth/csrf/")"
+    check "login without CSRF token is rejected" 403 "$(status -b "$JAR" -H 'Content-Type: application/json' \
+        -d "{\"username\":\"$SMOKE_USER\",\"password\":\"$SMOKE_PASSWORD\"}" "$BASE/api/v1/auth/login/")"
+    check "login from a foreign Origin is rejected" 403 "$(curl -s -o /dev/null -w '%{http_code}' \
+        -b "$JAR" -H 'Origin: http://evil.example' -H 'Content-Type: application/json' \
+        -H "X-CSRFToken: $(csrf_token)" -d "{\"username\":\"$SMOKE_USER\",\"password\":\"$SMOKE_PASSWORD\"}" \
+        "$BASE/api/v1/auth/login/")"
+    check "wrong password is 401" 401 "$(status -b "$JAR" -c "$JAR" -H 'Content-Type: application/json' \
+        -H "X-CSRFToken: $(csrf_token)" -d "{\"username\":\"$SMOKE_USER\",\"password\":\"wrong\"}" \
+        "$BASE/api/v1/auth/login/")"
+    check "login with CSRF token" 200 "$(status -b "$JAR" -c "$JAR" -H 'Content-Type: application/json' \
+        -H "X-CSRFToken: $(csrf_token)" -d "{\"username\":\"$SMOKE_USER\",\"password\":\"$SMOKE_PASSWORD\"}" \
+        "$BASE/api/v1/auth/login/")"
+    case "$(body -b "$JAR" "$BASE/api/v1/auth/me/")" in
+        *'"administrator"'*) pass "/me returns roles for the session" ;;
+        *) fail "/me returns roles for the session" ;;
+    esac
+    check "administrator can read system status" 200 "$(status -b "$JAR" "$BASE/api/v1/system/status/")"
+    check "authenticated API docs are 200" 200 "$(status -b "$JAR" "$BASE/api/v1/docs/")"
+    check "authenticated schema is 200" 200 "$(status -b "$JAR" "$BASE/api/v1/schema/")"
+    check "logout without CSRF token is rejected" 403 "$(status -b "$JAR" -X POST "$BASE/api/v1/auth/logout/")"
+    check "logout" 204 "$(status -b "$JAR" -c "$JAR" -X POST -H "X-CSRFToken: $(csrf_token)" "$BASE/api/v1/auth/logout/")"
+    check "session ended after logout" 401 "$(status -b "$JAR" "$BASE/api/v1/auth/me/")"
+}
+
+manage() { docker compose exec -T -e SMOKE_PASSWORD backend python manage.py "$@"; }
+
+event_count() {
+    manage shell -c "from apps.events.models import ProductionEvent as E; print(E.objects.filter(idempotency_key='smoke-persistence').count())" | tail -1
+}
+
+echo "== Preparing smoke-test user"
+manage create_user "$SMOKE_USER" --role administrator --password-env SMOKE_PASSWORD >/dev/null
+
+echo "== API, auth and SPA checks"
+run_checks
+
+if [ "${1:-}" = "--persistence" ]; then
+    echo "== Persistence checks"
+    manage load_example_site >/dev/null
+    manage shell -c "
+from apps.events.models import ProductionEvent, EventType, EventSource
+from apps.events.services import record_event
+from apps.jobs.models import ProductionJob
+from datetime import datetime, UTC
+job = ProductionJob.objects.order_by('job_number').first()
+record_event(idempotency_key='smoke-persistence', event_type=EventType.JOB_STARTED,
+             source=EventSource.SYSTEM, occurred_at=datetime(2026, 1, 1, tzinfo=UTC), site=job.site, job=job,
+             product=job.product, operation=job.operation, cell=job.cell)
+" >/dev/null
+    check "event recorded" 1 "$(event_count)"
+
+    compose restart
+    compose up -d --wait
+    check "event survives container restart" 1 "$(event_count)"
+
+    compose down
+    compose up -d --wait
+    check "event survives container removal and recreation" 1 "$(event_count)"
+    run_checks
+fi
+
+manage shell -c "from django.contrib.auth import get_user_model as g; g().objects.filter(username='$SMOKE_USER').update(is_active=False)" >/dev/null
+
+if [ "$FAILURES" -ne 0 ]; then
+    echo "$FAILURES check(s) failed"
+    exit 1
+fi
+echo "All smoke checks passed"
