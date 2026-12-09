@@ -27,3 +27,9 @@ playwright-report/
 .DS_Store
 .idea/
 .vscode/
+
+# TLS certificates and keys (docker-compose.tls.yml)
+certs/
+*.key
+*.pem
+*.crt

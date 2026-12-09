@@ -1,0 +1,26 @@
+# Optional HTTPS overlay: nginx terminates TLS with a certificate you provide.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+#
+# Put tls.crt (full chain) and tls.key in TLS_CERT_DIR (default ./certs, which
+# is git-ignored). The key must be readable by uid 101 (nginx) inside the
+# container. Plain HTTP on HTTP_PORT then only redirects to HTTPS.
+# Certificate options for factory networks: docs/10-phase-2-1-security.md.
+services:
+  frontend:
+    command: ["nginx", "-c", "/tmp/nginx-tls.conf", "-g", "daemon off;"]
+    environment:
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/tls-templates
+      NGINX_ENVSUBST_OUTPUT_DIR: /tmp
+      NGINX_ENVSUBST_FILTER: ^TLS_
+      TLS_REDIRECT_PORT: ${TLS_REDIRECT_PORT:-}
+      TLS_HSTS_MAX_AGE: ${TLS_HSTS_MAX_AGE:-0}
+    ports:
+      - "${HTTP_BIND:-127.0.0.1}:${HTTPS_PORT:-443}:8443"
+    volumes:
+      - ${TLS_CERT_DIR:-./certs}:/etc/nginx/certs:ro
+
+  backend:
+    environment:
+      DJANGO_SECURE_COOKIES: "true"
+      DJANGO_BEHIND_TLS_PROXY: "true"
