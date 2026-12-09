@@ -1,0 +1,14 @@
+from django.urls import include, path
+from drf_spectacular.views import SpectacularJSONAPIView, SpectacularSwaggerView
+
+from apps.accounts.views import SystemStatusView
+
+from . import views
+
+urlpatterns = [
+    path("health/", views.health, name="health"),
+    path("auth/", include("apps.accounts.urls")),
+    path("system/status/", SystemStatusView.as_view(), name="system-status"),
+    path("schema/", SpectacularJSONAPIView.as_view(), name="schema"),
+    path("docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="api-docs"),
+]
