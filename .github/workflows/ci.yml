@@ -12,7 +12,30 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Third-party actions are pinned to full commit SHAs (tag in the trailing comment).
 jobs:
+  secrets:
+    name: Secret scan (Gitleaks)
+    runs-on: ubuntu-24.04
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install pinned Gitleaks (checksum verified)
+        run: |
+          curl -sSfL -o /tmp/gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
+          gitleaks version
+      - name: Scan full git history (findings redacted)
+        run: scripts/secret-scan.sh
+      - name: Scanner self-test (planted, freshly generated fake secrets must be caught)
+        run: scripts/secret-scan.sh --self-test
+
   backend:
     name: Backend (lint + tests on PostgreSQL)
     runs-on: ubuntu-24.04
@@ -35,8 +58,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
           cache: pip
@@ -45,6 +68,8 @@ jobs:
       - run: ruff check .
       - run: python manage.py check --fail-level WARNING
       - run: python manage.py makemigrations --check --dry-run
+      # Includes tests/test_db_privileges.py, which connects as dedicated runtime and
+      # reporting roles to prove PostgreSQL itself rejects event mutation.
       - run: pytest -q
 
   frontend:
@@ -54,8 +79,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -65,19 +90,76 @@ jobs:
       - run: npm run build
 
   compose:
-    name: Docker Compose (smoke, persistence, backup/restore)
+    name: Docker Compose (smoke, roles, persistence, backup/restore, HTTPS)
     runs-on: ubuntu-24.04
     needs: [backend, frontend]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/generate-env.sh
       - run: docker compose up -d --build --wait --wait-timeout 300
       - run: scripts/smoke-test.sh --persistence
-      - name: Backup and restore round trip
+      - name: Backup, verify, retention and restore round trip
         run: |
-          scripts/backup.sh /tmp/backups
-          scripts/restore.sh "$(ls /tmp/backups/*.dump | tail -1)" --yes
+          for i in 1 2 3; do scripts/backup.sh /tmp/backups --keep 2; sleep 1; done
+          test "$(ls /tmp/backups/*.dump | wc -l)" -eq 2
+          latest="$(ls /tmp/backups/*.dump | tail -1)"
+          scripts/verify-backup.sh "$latest" --full
+          scripts/restore.sh "$latest" --yes
           scripts/smoke-test.sh
+      - name: HTTPS overlay with a throwaway certificate
+        run: |
+          mkdir -p certs && cd certs
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+            -subj "/CN=CI throwaway CA" -keyout ca.key -out ca.crt
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=localhost" \
+            -keyout tls.key -out tls.csr
+          printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\n' > ext
+          openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 \
+            -extfile ext -out tls.crt
+          chmod 644 tls.key && cd ..
+          printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml\nTLS_HSTS_MAX_AGE=300\n' >> .env
+          docker compose up -d --wait --wait-timeout 300
+          SMOKE_BASE_URL=https://localhost:8443 SMOKE_CA=certs/ca.crt SMOKE_HTTP_URL=http://localhost:8080 \
+            scripts/smoke-test.sh --persistence
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down -v; rm -rf certs
+
+  upgrade:
+    name: Upgrade a Phase 2 installation in place
+    runs-on: ubuntu-24.04
+    needs: [backend, frontend]
+    env:
+      # The merged Phase 2 release (PR #2), whose database is owned by the superuser.
+      PHASE2_COMMIT: 792a8904ad8d75dd169c42aa63222b7e508d9fa0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Start Phase 2 and record data
+        run: |
+          git worktree add /tmp/phase2 "$PHASE2_COMMIT"
+          cd /tmp/phase2
+          scripts/generate-env.sh
+          docker compose up -d --build --wait --wait-timeout 300
+          scripts/smoke-test.sh --persistence
+          docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+            "SELECT count(*) FROM events_productionevent"' > /tmp/events-before
+          cp .env "$GITHUB_WORKSPACE/.env"
+      - name: Upgrade to this commit with the same volume and .env
+        run: |
+          scripts/generate-env.sh --upgrade
+          docker compose up -d --build --wait --wait-timeout 300
+          scripts/smoke-test.sh
+          docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+            "SELECT count(*) FROM events_productionevent"' > /tmp/events-after
+          test "$(cat /tmp/events-before)" -ge 1
+          diff /tmp/events-before /tmp/events-after
+          owners="$(docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+            "SELECT string_agg(DISTINCT tableowner, \$\$,\$\$) FROM pg_tables WHERE schemaname = \$\$public\$\$"')"
+          test "$owners" = shoestring_migrator
       - name: Container logs
         if: failure()
         run: docker compose logs --no-color
@@ -89,11 +171,11 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [backend, frontend]
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build backend for linux/arm64
         run: docker buildx build --platform linux/arm64 --load -t oee-backend:arm64 backend
       - name: Build frontend for linux/arm64
@@ -102,5 +184,14 @@ jobs:
         run: |
           docker run --rm --platform linux/arm64 -e DJANGO_SECRET_KEY=ci -e POSTGRES_PASSWORD=ci \
             oee-backend:arm64 sh -c 'uname -m && python manage.py check && python -c "import psycopg; print(psycopg.pq.version())"'
-      - name: Validate nginx config under arm64 emulation
-        run: docker run --rm --platform linux/arm64 --add-host backend:127.0.0.1 oee-frontend:arm64 sh -c 'uname -m && nginx -t'
+      - name: Validate nginx configs under arm64 emulation
+        run: |
+          docker run --rm --platform linux/arm64 --add-host backend:127.0.0.1 oee-frontend:arm64 sh -c 'uname -m && nginx -t'
+          mkdir -p /tmp/certs
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=localhost" \
+            -keyout /tmp/certs/tls.key -out /tmp/certs/tls.crt
+          chmod 644 /tmp/certs/tls.key
+          docker run --rm --platform linux/arm64 --add-host backend:127.0.0.1 -v /tmp/certs:/etc/nginx/certs:ro \
+            -e NGINX_ENVSUBST_TEMPLATE_DIR=/etc/nginx/tls-templates -e NGINX_ENVSUBST_OUTPUT_DIR=/tmp \
+            -e NGINX_ENVSUBST_FILTER=^TLS_ -e TLS_REDIRECT_PORT= -e TLS_HSTS_MAX_AGE=0 \
+            oee-frontend:arm64 /docker-entrypoint.sh nginx -t -c /tmp/nginx-tls.conf

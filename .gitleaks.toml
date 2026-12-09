@@ -1,0 +1,12 @@
+# Gitleaks configuration: the full default rule set plus narrowly scoped
+# allowlists. Prefer fixing the content over adding an allowlist entry; see
+# CONTRIBUTING.md, "Secret scanning", before changing this file.
+title = "Shoestring OEE secret scanning"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fixed, intentionally public placeholder values used only by CI test services"
+regexTarget = "match"
+regexes = ['''ci-only-[a-z-]+''']
