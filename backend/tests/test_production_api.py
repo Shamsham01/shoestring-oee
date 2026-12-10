@@ -600,3 +600,88 @@ def test_suspend_stores_the_reason_and_leaves_the_job_resumable(
 def test_error_body_is_json_only():
     raw = json.dumps({"error": {"code": "lock_timeout", "message": "wait", "details": None}})
     assert "password" not in raw
+
+
+@pytest.mark.django_db
+def test_job_list_pages_each_status_and_a_finished_job_stays_read_only(
+        api_client, operator, supervisor, job, station):
+    assert_error(api_client.get("/api/v1/jobs/", {"status": "active"}), 401, "not_authenticated")
+    login(api_client, supervisor)
+    created = {}
+    for number in ("A-WAIT", "B-RUN", "C-HOLD", "D-DONE"):
+        response = _create(api_client, job.site, job, station, number)
+        assert response.status_code == 201, response.content
+        created[number] = response.json()["job"]["id"]
+    login(api_client, operator)
+    done = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": created["D-DONE"],
+    })
+    assert done.status_code == 201, done.content
+    done_session = done.json()["session"]["id"]
+    counted = post(api_client, "/api/v1/production/quantity/", {
+        "session": done_session, "method": "ADDITIONAL", "value": 4,
+    })
+    assert counted.status_code == 201, counted.content
+    finished = post(api_client, "/api/v1/production/complete/", {"session": done_session})
+    assert finished.status_code == 201, finished.content
+    held = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": created["C-HOLD"],
+    })
+    assert held.status_code == 201, held.content
+    running = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": created["B-RUN"],
+    })
+    assert running.status_code == 201, running.content
+    before = ProductionEvent.objects.count()
+
+    def numbers(params):
+        response = api_client.get("/api/v1/jobs/", params)
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert set(body) >= {"count", "next", "previous", "results"}
+        return body, [row["job_number"] for row in body["results"]]
+
+    active, active_numbers = numbers({"status": "active", "station": str(station.pk)})
+    assert active_numbers == ["A-WAIT", "B-RUN"]
+    assert active["count"] == 2
+    first_page, first_numbers = numbers({
+        "status": "active", "station": str(station.pk), "page_size": 1, "page": 1,
+    })
+    assert first_numbers == ["A-WAIT"]
+    assert first_page["next"]
+    second_page, second_numbers = numbers({
+        "status": "active", "station": str(station.pk), "page_size": 1, "page": 2,
+    })
+    assert second_numbers == ["B-RUN"]
+    assert second_page["previous"]
+    _suspended, suspended_numbers = numbers({"status": "suspended", "search": "HOLD"})
+    assert suspended_numbers == ["C-HOLD"]
+    _completed, completed_numbers = numbers({"status": "completed", "search": "D-DONE"})
+    assert completed_numbers == ["D-DONE"]
+    row = completed_numbers and api_client.get(
+        "/api/v1/jobs/", {"status": "completed", "search": "D-DONE"}).json()["results"][0]
+    assert row["planned_quantity"] - row["processed_total"] == 0
+    assert row["station_name"] == station.name
+    assert row["product_name"]
+    assert row["operation_name"]
+    found = api_client.get("/api/v1/jobs/lookup/", {"code": "D-DONE"})
+    assert found.status_code == 200
+    assert found.json()["status"] == "COMPLETED"
+    history = api_client.get(f"/api/v1/jobs/{created['D-DONE']}/events/")
+    assert history.status_code == 200
+    assert "JOB_COMPLETED" in [event["event_type"] for event in history.json()["results"]]
+    assert_error(post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": created["D-DONE"],
+    }), 409, "job_completed")
+    assert_error(post(api_client, "/api/v1/production/pause/", {
+        "session": done_session,
+    }), 409, "job_completed")
+    scrap = ReasonCode.objects.create(
+        site=job.site, kind="SCRAP", code="DMG", name="Damaged",
+        operator_selectable=True, applies_to=["FIRST_PASS_SCRAP"])
+    assert_error(post(api_client, "/api/v1/quality/scrap/", {
+        "workstation": str(station.pk), "job": created["D-DONE"],
+        "quantity": 1, "reason": str(scrap.pk),
+    }), 409, "job_completed")
+    assert ProductionEvent.objects.count() == before
+    assert_error(api_client.get("/api/v1/jobs/", {"status": "running"}), 400, "validation_error")

@@ -17,12 +17,12 @@ import {
   durationLabel,
   interruptionSeconds,
   liveAccount,
-  orderJobs,
   outputPreview,
   panelMode,
   progressText,
   qualityAvailable,
   quantityProblem,
+  remainingQuantity,
   sessionIdFor,
   statusLabel,
   wouldExceedPlan,
@@ -56,6 +56,7 @@ function applyResult(queryClient, station, result) {
     })
   }
   queryClient.invalidateQueries({ queryKey: ['station'] })
+  queryClient.invalidateQueries({ queryKey: ['jobs'] })
   queryClient.invalidateQueries({ queryKey: ['events', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['job-time', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['interruptions', result.job.id] })
@@ -93,6 +94,7 @@ export default function Operator() {
   const [scanError, setScanError] = useState('')
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
+  const [listPage, setListPage] = useState({ active: 1, suspended: 1, completed: 1 })
   const [stationSearch, setStationSearch] = useState('')
   const [dialog, setDialog] = useState(null)
   const [workQuality, setWorkQuality] = useState(null)
@@ -107,6 +109,7 @@ export default function Operator() {
     onRefresh: () => {
       queryClient.invalidateQueries({ queryKey: ['station'] })
       queryClient.invalidateQueries({ queryKey: ['job'] })
+      queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
     onSuccess: (result) => applyResult(queryClient, stationRef.current, result),
   })
@@ -116,22 +119,41 @@ export default function Operator() {
     return () => clearTimeout(timer)
   }, [search])
 
+  useEffect(() => {
+    setListPage({ active: 1, suspended: 1, completed: 1 })
+  }, [debounced, station?.id])
+
   const stationQuery = useQuery({
     queryKey: ['station', station?.id],
     queryFn: ({ signal }) => api.station(station.id, signal),
     enabled: Boolean(station?.id) && !showPicker,
   })
-  const cellQuery = useQuery({
-    queryKey: ['jobs', 'cell', stationQuery.data?.cell],
+  const listCell = debounced ? '' : (stationQuery.data?.cell || '')
+  const listStation = debounced || listCell ? '' : (station?.id || '')
+  const listsReady = Boolean(station?.id) && !showPicker && (Boolean(debounced) || Boolean(stationQuery.data))
+  const activeQuery = useQuery({
+    queryKey: ['jobs', 'active', debounced, listCell, listStation, listPage.active],
     queryFn: ({ signal }) => api.jobs({
-      status: 'open', cell: stationQuery.data.cell, page_size: 50,
+      status: 'active', search: debounced, page: listPage.active, page_size: 50,
+      cell: listCell, station: listStation,
     }, signal),
-    enabled: Boolean(stationQuery.data?.cell) && !debounced && !showPicker,
+    enabled: listsReady,
   })
-  const searchQuery = useQuery({
-    queryKey: ['jobs', 'search', debounced],
-    queryFn: ({ signal }) => api.jobs({ status: 'open', search: debounced, page_size: 50 }, signal),
-    enabled: Boolean(debounced) && !showPicker,
+  const suspendedQuery = useQuery({
+    queryKey: ['jobs', 'suspended', debounced, listCell, listStation, listPage.suspended],
+    queryFn: ({ signal }) => api.jobs({
+      status: 'suspended', search: debounced, page: listPage.suspended, page_size: 50,
+      cell: listCell, station: listStation,
+    }, signal),
+    enabled: listsReady,
+  })
+  const completedQuery = useQuery({
+    queryKey: ['jobs', 'completed', debounced, listCell, listStation, listPage.completed],
+    queryFn: ({ signal }) => api.jobs({
+      status: 'completed', search: debounced, page: listPage.completed, page_size: 50,
+      cell: listCell, station: listStation,
+    }, signal),
+    enabled: listsReady,
   })
   const jobQuery = useQuery({
     queryKey: ['job', selectedId],
@@ -252,8 +274,11 @@ export default function Operator() {
     return commands.perform(path, { session })
   }
 
-  const groups = orderJobs(detail?.unfinished_jobs ?? [], pageRows(cellQuery.data), station?.id)
-  const searchRows = pageRows(searchQuery.data)
+  const jobLists = [
+    { key: 'active', title: 'Active', query: activeQuery, page: listPage.active },
+    { key: 'suspended', title: 'Suspended', query: suspendedQuery, page: listPage.suspended },
+    { key: 'completed', title: 'Completed', query: completedQuery, page: listPage.completed },
+  ]
 
   if (!user) return <Loading label="Checking your session" />
 
@@ -318,9 +343,8 @@ export default function Operator() {
               search={search}
               onSearch={setSearch}
               searching={Boolean(debounced)}
-              searchRows={searchRows}
-              searchError={searchQuery.error}
-              groups={groups}
+              lists={jobLists}
+              onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
               onSelect={selectJob}
             />
           )}
@@ -547,7 +571,7 @@ function WorkstationPicker({ search, onSearch, rows, loading, error, onChoose, o
 }
 
 function JobList({
-  scan, onScanChange, onScan, scanError, search, onSearch, searching, searchRows, searchError, groups, onSelect,
+  scan, onScanChange, onScan, scanError, search, onSearch, searching, lists, onPage, onSelect,
 }) {
   return (
     <section>
@@ -572,31 +596,61 @@ function JobList({
         <Form.Label>Search jobs</Form.Label>
         <Form.Control type="search" value={search} onChange={(event) => onSearch(event.target.value)} />
       </Form.Group>
-      {searching ? (
-        <>
-          {searchError && <ErrorAlert error={searchError} />}
-          <JobButtons jobs={searchRows} onSelect={onSelect} empty="No open jobs match that search." />
-          {searchRows.length === 50 && <p>Showing the first 50 matches. Type more of the job number.</p>}
-        </>
-      ) : (
-        <>
-          <h2 className="h5">At this workstation</h2>
-          <JobButtons jobs={groups.assigned} onSelect={onSelect} empty="No open jobs are assigned here." />
-          {groups.worked.length > 0 && (
-            <>
-              <h2 className="h5 mt-3">Also worked here</h2>
-              <JobButtons jobs={groups.worked} onSelect={onSelect} />
-            </>
-          )}
-          {groups.cell.length > 0 && (
-            <>
-              <h2 className="h5 mt-3">Other jobs in this assembly area</h2>
-              <JobButtons jobs={groups.cell} onSelect={onSelect} />
-            </>
-          )}
-        </>
-      )}
+      {lists.map((list) => (
+        <JobGroup
+          key={list.key}
+          title={list.title}
+          statusKey={list.key}
+          query={list.query}
+          page={list.page}
+          searching={searching}
+          onPage={(page) => onPage(list.key, page)}
+          onSelect={onSelect}
+        />
+      ))}
     </section>
+  )
+}
+
+function JobGroup({ title, statusKey, query, page, searching, onPage, onSelect }) {
+  const jobs = pageRows(query.data)
+  const empty = searching
+    ? `No ${title.toLowerCase()} jobs match that search.`
+    : `No ${title.toLowerCase()} jobs.`
+  return (
+    <section className="mb-4" aria-labelledby={`jobs-${statusKey}`}>
+      <h2 id={`jobs-${statusKey}`} className="h5">{title}</h2>
+      {query.isPending && <Loading label={`Loading ${title.toLowerCase()} jobs`} />}
+      {query.error && <ErrorAlert error={query.error} onRetry={() => query.refetch()} />}
+      {!query.isPending && !query.error && (
+        <JobButtons jobs={jobs} onSelect={onSelect} empty={empty} />
+      )}
+      <JobPager label={title.toLowerCase()} data={query.data} page={page} onPage={onPage} />
+    </section>
+  )
+}
+
+function JobPager({ label, data, page, onPage }) {
+  if (!data?.next && !data?.previous) return null
+  return (
+    <div className="d-flex flex-wrap gap-2 mt-2">
+      <Button
+        type="button"
+        variant="outline-secondary"
+        disabled={!data.previous}
+        onClick={() => onPage(page - 1)}
+      >
+        Previous {label}
+      </Button>
+      <Button
+        type="button"
+        variant="outline-secondary"
+        disabled={!data.next}
+        onClick={() => onPage(page + 1)}
+      >
+        Next {label}
+      </Button>
+    </div>
   )
 }
 
@@ -608,7 +662,11 @@ function JobButtons({ jobs, onSelect, empty }) {
         <Button key={job.id} type="button" variant="outline-primary" className="op-job text-start" onClick={() => onSelect(job)}>
           <span className="d-block fw-semibold">{job.job_number}</span>
           <span className="d-block small">{job.product_name} · {job.operation_name}</span>
-          <span className="d-block small">{statusLabel(job)} · {progressText(job)}</span>
+          <span className="d-block small">{job.station_name || 'No workstation'}</span>
+          <span className="d-block small">
+            Planned {job.planned_quantity} · Processed {job.processed_total} · Remaining {remainingQuantity(job)}
+          </span>
+          <span className="d-block small">{statusLabel(job)}</span>
         </Button>
       ))}
     </div>

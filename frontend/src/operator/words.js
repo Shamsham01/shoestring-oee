@@ -123,6 +123,14 @@ export function progressText(job) {
   return `${job.processed_total} of ${job.planned_quantity}`
 }
 
+/** Units still to record. Over-plan output leaves none remaining. */
+export function remainingQuantity(job) {
+  const planned = Number(job?.planned_quantity)
+  const processed = Number(job?.processed_total)
+  if (!Number.isInteger(planned) || !Number.isInteger(processed)) return 0
+  return Math.max(0, planned - processed)
+}
+
 export function qualityAvailable(account, action) {
   if (!account || !action) return 0
   let value
@@ -241,25 +249,6 @@ export function sessionIdFor(job, station) {
 export function jobRunningElsewhere(job, station) {
   const current = job.current_session_status === 'ACTIVE' || job.current_session_status === 'PAUSED'
   return current && !sessionHere(job, station)
-}
-
-export function orderJobs(stationJobs, cellJobs, stationId) {
-  const seen = new Set()
-  const assigned = []
-  const worked = []
-  for (const job of stationJobs) {
-    if (seen.has(job.id)) continue
-    seen.add(job.id)
-    if (job.station === stationId) assigned.push(job)
-    else worked.push(job)
-  }
-  const cell = []
-  for (const job of cellJobs) {
-    if (seen.has(job.id)) continue
-    seen.add(job.id)
-    cell.push(job)
-  }
-  return { assigned, worked, cell }
 }
 
 export function durationLabel(seconds) {

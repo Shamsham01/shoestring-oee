@@ -19,7 +19,7 @@ from apps.core.errors import ApiError
 from apps.events.services import record_event
 from apps.jobs.actor import SESSION_LOGIN
 from apps.jobs.limits import production_limits
-from apps.jobs.models import JobState
+from apps.jobs.models import JobState, JobStatus
 from apps.jobs.projector import ProjectionInconsistent
 from apps.jobs.services import (
     CommandResult,
@@ -111,6 +111,10 @@ def record_disposition(*, command: str, actor, idempotency_key: str, job_id, sta
         state = next(row for row in job_rows if row.job_id == job_id)
         station = Station.objects.get(pk=station_id)
         _same_site(state.job, station)
+        if state.status == JobStatus.COMPLETED:
+            raise ApiError(
+                "This job is already completed.",
+                code="job_completed", status_code=409, details={"field": "job"})
         if reason is not None and reason.site_id != state.job.site_id:
             raise ApiError("The reason is not at this job's site.", code="site_mismatch",
                            status_code=409, details={"field": "reason"})

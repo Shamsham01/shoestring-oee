@@ -362,7 +362,7 @@ class JobListCreateView(_Page):
         return []
 
     @extend_schema(
-        summary="Unfinished jobs",
+        summary="Jobs, one page at a time",
         parameters=[
             OpenApiParameter(name="status", required=False, type=str),
             OpenApiParameter(name="station", required=False, type=str),
@@ -376,11 +376,16 @@ class JobListCreateView(_Page):
         rows = ProductionJob.objects.select_related(*_JOB_WITH)
         if status == "open":
             rows = rows.exclude(state__status=JobStatus.COMPLETED)
+        elif status == "active":
+            rows = rows.filter(state__status__in=[JobStatus.NOT_STARTED, JobStatus.IN_PROGRESS])
+        elif status == "suspended":
+            rows = rows.filter(state__status=JobStatus.SUSPENDED)
         elif status == "completed":
             rows = rows.filter(state__status=JobStatus.COMPLETED)
         elif status != "all":
-            raise ApiError("status must be open, completed or all.", code="validation_error",
-                           status_code=400, details={"field": "status"})
+            raise ApiError(
+                "status must be active, suspended, completed, open or all.",
+                code="validation_error", status_code=400, details={"field": "status"})
         station = _uuid_param(request, "station")
         cell = _uuid_param(request, "cell")
         if station is not None:

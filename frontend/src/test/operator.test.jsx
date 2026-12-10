@@ -158,9 +158,33 @@ describe('operator screen', () => {
       if (pathname === '/api/v1/stations/') return json(200, page([world.station]))
       if (pathname === '/api/v1/stations/st-1/') return json(200, world.station)
       if (pathname === '/api/v1/jobs/') {
-        const term = parsed.searchParams.get('search')
-        const rows = Object.values(world.jobs).filter((row) => !term || row.job_number.includes(term))
-        return json(200, page(rows))
+        if (world.listFailure === 'network') throw new TypeError('Failed to fetch')
+        if (world.listFailure === 401) {
+          return json(401, { error: { code: 'not_authenticated', message: 'Log in.', details: null } })
+        }
+        const term = parsed.searchParams.get('search') || ''
+        const status = parsed.searchParams.get('status') || 'open'
+        const pageNumber = Number(parsed.searchParams.get('page') || '1')
+        const pageSize = Number(parsed.searchParams.get('page_size') || '50')
+        let rows = Object.values(world.jobs).filter((row) => !term || row.job_number.includes(term))
+        if (status === 'active') {
+          rows = rows.filter((row) => row.status === 'NOT_STARTED' || row.status === 'IN_PROGRESS')
+        } else if (status === 'suspended') {
+          rows = rows.filter((row) => row.status === 'SUSPENDED')
+        } else if (status === 'completed') {
+          rows = rows.filter((row) => row.status === 'COMPLETED')
+        } else if (status === 'open') {
+          rows = rows.filter((row) => row.status !== 'COMPLETED')
+        }
+        rows.sort((left, right) => left.job_number.localeCompare(right.job_number))
+        const start = (pageNumber - 1) * pageSize
+        const slice = rows.slice(start, start + pageSize)
+        return json(200, {
+          count: rows.length,
+          next: start + pageSize < rows.length ? `/api/v1/jobs/?page=${pageNumber + 1}` : null,
+          previous: pageNumber > 1 ? `/api/v1/jobs/?page=${pageNumber - 1}` : null,
+          results: slice,
+        })
       }
       if (pathname === '/api/v1/jobs/lookup/') {
         const code = parsed.searchParams.get('code')
@@ -861,5 +885,106 @@ describe('operator screen', () => {
     expect(rework.body).toMatchObject({
       workstation: 'st-1', job: 'job-1', quantity: 1, reason: 'rework-1',
     })
+  })
+
+  it('pages active jobs and keeps suspended and completed in their own groups', async () => {
+    const rows = {}
+    for (let index = 1; index <= 51; index += 1) {
+      const number = `P-${String(index).padStart(3, '0')}`
+      rows[`p-${index}`] = job({
+        id: `p-${index}`, job_number: number, planned_quantity: 5, processed_total: 2,
+      })
+    }
+    rows.held = job({
+      id: 'held', job_number: 'P-HOLD', status: 'SUSPENDED', planned_quantity: 8, processed_total: 3,
+    })
+    rows.done = job({
+      id: 'done', job_number: 'P-DONE', status: 'COMPLETED', planned_quantity: 8, processed_total: 8,
+    })
+    world.jobs = rows
+    renderScreen()
+    const active = await screen.findByRole('button', { name: /P-001/ })
+    expect(active).toHaveTextContent('Widget')
+    expect(active).toHaveTextContent('Assemble')
+    expect(active).toHaveTextContent('Bench 1')
+    expect(active).toHaveTextContent('Planned 5')
+    expect(active).toHaveTextContent('Processed 2')
+    expect(active).toHaveTextContent('Remaining 3')
+    expect(active).toHaveTextContent('Not started')
+    expect(screen.queryByRole('button', { name: /P-051/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /P-HOLD/ })).toHaveTextContent('Suspended')
+    expect(screen.getByRole('button', { name: /P-DONE/ })).toHaveTextContent('Remaining 0')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Next active' }))
+    expect(await screen.findByRole('button', { name: /P-051/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /P-001/ })).not.toBeInTheDocument()
+  })
+
+  it('resumes a suspended job from its group with the existing start path', async () => {
+    world.jobs['job-2'].status = 'SUSPENDED'
+    world.jobs['job-2'].processed_total = 3
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: /J-200/ }))
+    expect(screen.getByText(/Start this job to resume it/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].url).toContain('/production/start/')
+    expect(posts[0].body).toMatchObject({ station: 'st-1', job: 'job-2' })
+  })
+
+  it('selects a completed job by search or scan and keeps it read-only', async () => {
+    world.jobs.done = job({
+      id: 'done', job_number: 'J-DONE', status: 'COMPLETED', processed_total: 4, short_closed: true,
+    })
+    world.events = [{
+      id: 'ev-done', event_type: 'JOB_COMPLETED', occurred_at: '2026-12-09T11:00:00.000Z',
+      operator_name: 'Sam Lee', station_name: 'Bench 1', quantity: null,
+      quantity_method: null, quantity_entered: null, reason_name: null,
+    }]
+    world.quality = {
+      processed: 4, first_pass_good: 4, rework_required: 0, rework_accepted: 0,
+      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 4,
+      unclassified: 0, rework_unresolved: 0, unresolved: 0,
+      first_pass_yield: { numerator: 4, denominator: 4 },
+      final_yield: { numerator: 4, denominator: 4 },
+      scrap_rate: { numerator: 0, denominator: 4 },
+      rework_rate: { numerator: 0, denominator: 4 },
+      flags: [],
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Search jobs'), 'J-DONE')
+    const listed = await screen.findByRole('button', { name: /J-DONE/ })
+    expect(listed).toHaveTextContent('Completed short')
+    await user.click(listed)
+    expect(await screen.findByText('This job is finished. It cannot be changed here.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Record output' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Report downtime' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Record scrap' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Record rework' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'History' }))
+    expect(await screen.findByText(/Completed by Sam Lee/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Quality' }))
+    expect(await screen.findByText(/These figures stay as recorded/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'First-pass accepted' })).not.toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'All jobs' }))
+    await user.type(screen.getByLabelText('Job number or scan'), 'J-DONE')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByRole('heading', { name: 'J-DONE' })).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+  })
+
+  it('reports a network failure and a signed-out job list without showing jobs', async () => {
+    world.listFailure = 'network'
+    const { unmount } = renderScreen()
+    expect((await screen.findAllByText(/Cannot reach the server/)).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: /J-100/ })).not.toBeInTheDocument()
+    unmount()
+    world.listFailure = 401
+    renderScreen()
+    expect((await screen.findAllByText('Log in.')).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: /J-100/ })).not.toBeInTheDocument()
   })
 })
