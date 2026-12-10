@@ -2,17 +2,23 @@ import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
 import { asOperator, findJob, saveQuantity, signIn, startJob } from '../lib/operator.js'
 
-async function recordQuality(page, { button, digits, reason, save }) {
-  await page.getByRole('button', { name: 'Quality', exact: true }).click()
+async function recordQuality(page, { button, digits, reason, save, from = 'quality', heading }) {
+  if (from === 'work') {
+    await page.getByRole('button', { name: 'Work', exact: true }).click()
+    await expect(page.getByRole('button', { name: button, exact: true })).toBeEnabled()
+  } else {
+    await page.getByRole('button', { name: 'Quality', exact: true }).click()
+  }
   await page.getByRole('button', { name: button, exact: true }).click()
   const dialog = page.locator('dialog')
-  await expect(dialog.getByRole('heading', { name: button })).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: heading || button })).toBeVisible()
   for (const digit of digits) {
     await dialog.getByRole('button', { name: digit, exact: true }).click()
   }
   if (reason) await dialog.getByLabel('Reason').selectOption({ label: reason })
   await dialog.getByRole('button', { name: save }).click()
   await expect(dialog).toBeHidden()
+  if (from === 'work') await page.getByRole('button', { name: 'Quality', exact: true }).click()
 }
 
 test('records a batch, then scrap and rework, without adding processed units', async ({ page }) => {
@@ -25,7 +31,10 @@ test('records a batch, then scrap and rework, without adding processed units', a
   await page.getByRole('button', { name: 'Quality', exact: true }).click()
   await expect(page.getByText('Unclassified units are not good.')).toBeVisible()
   await expect(page.getByText('There is no correction on this screen.')).toBeVisible()
-  await page.getByRole('button', { name: 'Scrap', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Scrap', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Record scrap', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
   const dialog = page.locator('dialog')
   await dialog.getByRole('button', { name: '1', exact: true }).click()
   await dialog.getByRole('button', { name: '1', exact: true }).click()
@@ -36,10 +45,12 @@ test('records a batch, then scrap and rework, without adding processed units', a
 
   await recordQuality(page, { button: 'First-pass accepted', digits: '7', save: 'Save first-pass accepted' })
   await recordQuality(page, {
-    button: 'Rework required', digits: '2', reason: 'Assembly defect', save: 'Save rework required',
+    button: 'Record rework', heading: 'Rework required', digits: '2', reason: 'Assembly defect',
+    save: 'Save rework required', from: 'work',
   })
   await recordQuality(page, {
-    button: 'Scrap', digits: '1', reason: 'Damaged component', save: 'Confirm scrap',
+    button: 'Record scrap', heading: 'Scrap', digits: '1', reason: 'Damaged component',
+    save: 'Confirm scrap', from: 'work',
   })
   await recordQuality(page, { button: 'Rework accepted', digits: '2', save: 'Save rework accepted' })
 
@@ -72,7 +83,8 @@ test('a single-unit job can be scrapped without counting it twice', async ({ pag
   await page.getByRole('button', { name: '+1' }).click()
   await expect(page.getByTestId('progress')).toHaveText('1 of 1')
   await recordQuality(page, {
-    button: 'Scrap', digits: '1', reason: 'Material defect', save: 'Confirm scrap',
+    button: 'Record scrap', heading: 'Scrap', digits: '1', reason: 'Material defect',
+    save: 'Confirm scrap', from: 'work',
   })
   await expect(page.getByTestId('quality-scrap')).toHaveText('1')
   await expect(page.getByTestId('quality-unclassified')).toHaveText('0')
@@ -89,7 +101,8 @@ test('rework scrap is confirmed and does not add processed units', async ({ page
   await startJob(page)
   await saveQuantity(page, '3')
   await recordQuality(page, {
-    button: 'Rework required', digits: '2', reason: 'Failed inspection', save: 'Save rework required',
+    button: 'Record rework', heading: 'Rework required', digits: '2', reason: 'Failed inspection',
+    save: 'Save rework required', from: 'work',
   })
   await recordQuality(page, {
     button: 'Rework scrap', digits: '1', reason: 'Failed inspection', save: 'Confirm rework scrap',
@@ -114,7 +127,7 @@ test('completing a job leaves unclassified units unclassified', async ({ page })
   await expect(page.getByTestId('quality-unclassified')).toHaveText('3')
   await expect(page.getByText('Unclassified units are not good.')).toBeVisible()
   await page.getByRole('button', { name: 'Work', exact: true }).click()
-  await page.getByRole('button', { name: 'Complete', exact: true }).click()
+  await page.getByRole('button', { name: 'Complete job' }).click()
   const dialog = page.locator('dialog')
   await dialog.locator('#short-reason').fill('Order reduced')
   await dialog.getByRole('button', { name: 'Complete', exact: true }).click()
@@ -134,7 +147,6 @@ test('a scrap response lost after it was saved is not recorded twice', async ({ 
   await findJob(page, 'E2E-QUAL-RETRY')
   await startJob(page)
   await saveQuantity(page, '2')
-  await page.getByRole('button', { name: 'Quality', exact: true }).click()
   const seen = []
   await page.route('**/api/v1/quality/scrap/', async (route) => {
     if (route.request().method() !== 'POST') {
@@ -156,7 +168,8 @@ test('a scrap response lost after it was saved is not recorded twice', async ({ 
     }
     await route.continue()
   })
-  await page.getByRole('button', { name: 'Scrap', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Record scrap', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
   const dialog = page.locator('dialog')
   await dialog.getByRole('button', { name: '1', exact: true }).click()
   await dialog.getByLabel('Reason').selectOption({ label: 'Damaged component' })
@@ -164,6 +177,7 @@ test('a scrap response lost after it was saved is not recorded twice', async ({ 
   await expect(page.getByText('Waiting to send 1 action.')).toBeVisible()
   expect(jobFacts('E2E-QUAL-RETRY').quality.first_pass_scrap).toBe(1)
   await page.getByRole('button', { name: 'Try again' }).click()
+  await page.getByRole('button', { name: 'Quality', exact: true }).click()
   await expect(page.getByTestId('quality-scrap')).toHaveText('1')
   expect(seen).toHaveLength(2)
   expect(seen[1].key).toBe(seen[0].key)

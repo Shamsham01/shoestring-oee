@@ -11,7 +11,7 @@ const AREAS = [
   { to: '/operator', title: 'Operator', roles: AREA_ROLES.operator,
     text: 'Start, pause and complete jobs and record quantities at a workstation.' },
   { to: '/dashboard', title: 'Dashboard', roles: AREA_ROLES.dashboard,
-    text: 'Live cell status, downtime, quality and OEE for supervisors.' },
+    text: 'Live assembly area status, downtime, quality and OEE for supervisors.' },
   { to: '/admin', title: 'Administration', roles: AREA_ROLES.admin,
     text: 'Master data, users, standards and system status.' },
 ]

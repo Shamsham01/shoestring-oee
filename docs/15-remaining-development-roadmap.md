@@ -33,7 +33,7 @@ Reviewed from the models, command services, operator screen, and the Phase 3 des
 | Manual selection and barcode-compatible lookup | Job list, search, and a scan field. A scan types the job number and Enter selects it. It does not start the job. `scan_to_start` is not a column |
 | Quantity recording | `ADDITIONAL` and `CUMULATIVE` on `QUANTITY_RECORDED`. Idempotency key plus fingerprint. Cumulative below the current total is rejected |
 | Job switching | `start` of another job suspends the current session in the same transaction (`SESSION_SUSPENDED` then `JOB_STARTED`) |
-| Manual downtime, as a pause | `JOB_PAUSED`, `PAUSE_REASON_SET`, `JOB_RESUMED`, and `PauseInterval`. The screen says Pause. Classification is stored and `classification_status` is `UNVERIFIED`. Choosing a planned reason does not remove the time |
+| Manual downtime, as a pause | `JOB_PAUSED`, `PAUSE_REASON_SET`, `JOB_RESUMED`, and `PauseInterval`. The operator screen says Report downtime. The stored event is still `JOB_PAUSED`. Classification is stored and `classification_status` is `UNVERIFIED`. Choosing a planned reason does not remove the time |
 | Scrap and rework | Quality commands `first_pass_accepted`, `scrap`, `rework_required`, `rework_accepted`, `rework_scrap`. They do not increase processed quantity. Unclassified units are not good |
 | Quality dispositions | `job_quality` projection. `quality_definition` is `FPY_V1`: first-pass good ÷ processed. Final yield is reported beside it. No correction command |
 | Event history | Append-only `ProductionEvent`, replayed by `sequence` |

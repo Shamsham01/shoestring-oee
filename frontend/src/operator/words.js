@@ -54,9 +54,9 @@ export const QUALITY_ACTIONS = {
 
 const EVENT_WORDS = {
   JOB_STARTED: 'Started',
-  JOB_PAUSED: 'Paused',
-  PAUSE_REASON_SET: 'Pause reason set',
-  JOB_RESUMED: 'Resumed',
+  JOB_PAUSED: 'Downtime reported',
+  PAUSE_REASON_SET: 'Downtime reason set',
+  JOB_RESUMED: 'Production resumed',
   JOB_SUSPENDED: 'Suspended',
   SESSION_SUSPENDED: 'Suspended',
   QUANTITY_RECORDED: 'Quantity recorded',
@@ -82,7 +82,7 @@ export function describeEvent(event) {
   }
   if (event.event_type === 'PAUSE_REASON_SET') {
     const reason = event.reason_name || 'the chosen reason'
-    return `${when} Pause reason set to ${reason}${who}.`
+    return `${when} Downtime reason set to ${reason}${who}.`
   }
   if (QUALITY_WORDS[event.quantity_category]) {
     const reason = event.reason_name ? ` (${event.reason_name})` : ''
@@ -99,7 +99,7 @@ export function statusLabel(job) {
     return 'Completed'
   }
   if (job.current_session_status === 'ACTIVE') return 'Running'
-  if (job.current_session_status === 'PAUSED') return 'Paused'
+  if (job.current_session_status === 'PAUSED') return 'Downtime in progress'
   if (job.status === 'SUSPENDED') return 'Suspended'
   if (job.status === 'IN_PROGRESS') return 'In progress'
   return 'Not started'
@@ -149,6 +149,23 @@ export function quantityProblem({ method, value, processed }) {
 
 export function nextTotal({ method, value, processed }) {
   return method === 'CUMULATIVE' ? value : processed + value
+}
+
+/** What Record output would store. A blank entry changes nothing. */
+export function outputPreview({ method, digits, processed, planned }) {
+  const blank = digits === '' || digits === null || digits === undefined
+  const entered = blank ? null : Number(digits)
+  const problem = blank ? '' : quantityProblem({ method, value: entered, processed })
+  const expected = !blank && !problem ? nextTotal({ method, value: entered, processed }) : null
+  return {
+    planned,
+    recorded: processed,
+    entered,
+    expected,
+    added: expected === null ? null : expected - processed,
+    problem,
+    over: expected !== null && expected > planned,
+  }
 }
 
 export function wouldExceedPlan({ method, value, processed, planned }) {

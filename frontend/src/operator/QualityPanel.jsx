@@ -8,11 +8,12 @@ import {
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back']
 
 export default function QualityPanel({
-  account, events, blocked, onRecord, reasonsByDisposition,
+  account, events, blocked, onRecord, reasonsByDisposition, omit = [], readOnly = false,
 }) {
   const [actionKey, setActionKey] = useState(null)
   const action = actionKey ? QUALITY_ACTIONS[actionKey] : null
   const reasons = action?.disposition ? (reasonsByDisposition[action.disposition] || []) : []
+  const actions = Object.entries(QUALITY_ACTIONS).filter(([key]) => !omit.includes(key))
 
   return (
     <section aria-label="Quality">
@@ -40,19 +41,23 @@ export default function QualityPanel({
       {account.flags?.includes('dispositions_exceed_processed') ? (
         <p role="status">The quality records do not fit the processed total, so the rates are not shown.</p>
       ) : null}
-      <div className="op-actions">
-        {Object.entries(QUALITY_ACTIONS).map(([key, item]) => (
-          <Button
-            key={key}
-            type="button"
-            variant={item.confirm ? 'outline-danger' : 'outline-primary'}
-            disabled={blocked || qualityAvailable(account, item) < 1}
-            onClick={() => setActionKey(key)}
-          >
-            {item.title}
-          </Button>
-        ))}
-      </div>
+      {readOnly ? (
+        <p>This job is finished. These figures stay as recorded. They cannot be changed here.</p>
+      ) : (
+        <div className="op-actions">
+          {actions.map(([key, item]) => (
+            <Button
+              key={key}
+              type="button"
+              variant={item.confirm ? 'outline-danger' : 'outline-primary'}
+              disabled={blocked || qualityAvailable(account, item) < 1}
+              onClick={() => setActionKey(key)}
+            >
+              {item.title}
+            </Button>
+          ))}
+        </div>
+      )}
       <h3 className="h6 mt-4">Quality history</h3>
       {events.length === 0 ? <p>No quality records yet.</p> : (
         <ul className="op-history" data-testid="quality-history">
@@ -89,7 +94,7 @@ function Figure({ label, value, testId }) {
   )
 }
 
-function QualityDialog({ action, available, reasons, onClose, onSave }) {
+export function QualityDialog({ action, available, reasons, onClose, onSave }) {
   const ref = useRef(null)
   const [digits, setDigits] = useState('')
   const [reason, setReason] = useState('')

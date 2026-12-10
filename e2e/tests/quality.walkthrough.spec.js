@@ -16,14 +16,18 @@ test('operator records first-pass, scrap and rework on the job screen', async ({
   await dialog.getByRole('button', { name: 'Save first-pass accepted' }).click()
   await expect(dialog).toBeHidden()
 
-  await page.getByRole('button', { name: 'Rework required', exact: true }).click()
+  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Record rework', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Record rework', exact: true }).click()
   dialog = page.locator('dialog')
   await dialog.getByRole('button', { name: '1', exact: true }).click()
   await dialog.getByLabel('Reason').selectOption({ label: 'Assembly defect' })
   await dialog.getByRole('button', { name: 'Save rework required' }).click()
   await expect(dialog).toBeHidden()
 
-  await page.getByRole('button', { name: 'Scrap', exact: true }).click()
+  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Record scrap', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
   dialog = page.locator('dialog')
   await expect(dialog.getByText('Confirming records scrap.')).toBeVisible()
   await dialog.getByRole('button', { name: '1', exact: true }).click()
@@ -31,6 +35,7 @@ test('operator records first-pass, scrap and rework on the job screen', async ({
   await dialog.getByRole('button', { name: 'Confirm scrap' }).click()
   await expect(dialog).toBeHidden()
 
+  await page.getByRole('button', { name: 'Quality', exact: true }).click()
   await expect(page.getByTestId('quality-first-pass')).toHaveText('2')
   await expect(page.getByTestId('quality-scrap')).toHaveText('1')
   await expect(page.getByTestId('quality-unclassified')).toHaveText('0')

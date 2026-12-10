@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { jobFacts } from '../lib/stack.js'
 import { asOperator, findJob, signIn, startJob } from '../lib/operator.js'
 
 test('a pause is the recorded interruption and a supervisor can review it', async ({ page }) => {
@@ -9,19 +10,24 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
   await expect(page.getByTestId('recorded-net')).toBeVisible()
   await expect(page.locator('main')).not.toContainText(/\bOEE\b/)
 
-  await page.getByRole('button', { name: 'Pause' }).click()
+  await page.getByRole('button', { name: 'Report downtime' }).click()
   const reason = page.locator('dialog')
+  await expect(reason.getByRole('heading', { name: 'Report downtime' })).toBeVisible()
   await reason.getByRole('button', { name: 'Waiting for material' }).click()
-  await expect(page.getByText('Paused: Waiting for material')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Downtime in progress' })).toBeVisible()
+  await expect(page.getByText('Reason: Waiting for material')).toBeVisible()
   await expect(page.getByTestId('current-interruption')).toBeVisible()
   await expect(page.getByText('Classification is unverified.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Resume production' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Resume' }).click()
+  await page.getByRole('button', { name: 'Resume production' }).click()
   await expect(page.getByTestId('last-interruption')).toContainText('Waiting for material')
   await page.getByRole('button', { name: 'History' }).click()
-  await expect(page.getByText(/Pause reason set to Waiting for material/)).toBeVisible()
-  await expect(page.getByText(/Resumed by/)).toBeVisible()
+  await expect(page.getByText(/Downtime reason set to Waiting for material/)).toBeVisible()
+  await expect(page.getByText(/Production resumed by/)).toBeVisible()
+  const facts = jobFacts('E2E-DOWN')
+  expect(facts.events.some((event) => event.type === 'JOB_PAUSED')).toBe(true)
+  expect(facts.events.some((event) => event.type.startsWith('DOWNTIME_'))).toBe(false)
 
   await page.getByRole('button', { name: 'Log out' }).click()
   await signIn(page, 'e2e-sup')
@@ -34,4 +40,19 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
   await expect(page.getByRole('cell', { name: 'E2E-DOWN' })).toBeVisible()
   await expect(page.getByTestId('summary-unclassified')).toBeVisible()
   await expect(page.locator('main')).not.toContainText(/\bOEE\b/)
+})
+
+test('suspend job keeps the recorded output and does not ask for a reason', async ({ page }) => {
+  await asOperator(page)
+  await findJob(page, 'E2E-DOWN')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Suspend job' }).click()
+  await expect(page.getByText('This job is suspended. Recorded time stays as it was until the job is started again.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Report downtime' })).toHaveCount(0)
+  const facts = jobFacts('E2E-DOWN')
+  expect(facts.status).toBe('SUSPENDED')
+  const suspended = facts.events.filter((event) => event.type === 'SESSION_SUSPENDED')
+  expect(suspended).toHaveLength(1)
+  expect(facts.events.some((event) => String(event.type).startsWith('DOWNTIME_'))).toBe(false)
 })

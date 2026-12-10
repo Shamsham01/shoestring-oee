@@ -7,18 +7,21 @@ import { hasAnyRole, ROLES } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import { clock } from '../operator/clock'
-import QualityPanel from '../operator/QualityPanel'
+import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
 import { loadStation, saveStation } from '../operator/queue'
 import { useCommandQueue } from '../operator/useCommandQueue'
 import {
+  QUALITY_ACTIONS,
   completionPreview,
   describeEvent,
   durationLabel,
   interruptionSeconds,
   liveAccount,
   orderJobs,
+  outputPreview,
   panelMode,
   progressText,
+  qualityAvailable,
   quantityProblem,
   sessionIdFor,
   statusLabel,
@@ -92,6 +95,7 @@ export default function Operator() {
   const [debounced, setDebounced] = useState('')
   const [stationSearch, setStationSearch] = useState('')
   const [dialog, setDialog] = useState(null)
+  const [workQuality, setWorkQuality] = useState(null)
   const [now, setNow] = useState(() => Date.now())
   const stationRef = useRef(station)
   stationRef.current = station
@@ -171,21 +175,21 @@ export default function Operator() {
     enabled: Boolean(selectedId) && Boolean(job) && job.status !== 'NOT_STARTED',
     refetchInterval: mode === 'paused' ? 5000 : false,
   })
-  const qualityReady = Boolean(selectedId) && Boolean(job) && job.processed_total > 0 && tab === 'quality'
+  const qualityNeeded = Boolean(selectedId) && Boolean(job) && job.processed_total > 0
   const qualityQuery = useQuery({
     queryKey: ['quality', selectedId],
     queryFn: ({ signal }) => api.jobQuality(selectedId, signal),
-    enabled: qualityReady,
+    enabled: qualityNeeded,
   })
   const qualityEventsQuery = useQuery({
     queryKey: ['quality-events', selectedId],
     queryFn: ({ signal }) => api.qualityEvents(selectedId, signal),
-    enabled: qualityReady,
+    enabled: qualityNeeded && tab === 'quality',
   })
   const qualityReasonsQuery = useQuery({
     queryKey: ['quality-reasons'],
     queryFn: ({ signal }) => api.qualityReasons({}, signal),
-    enabled: qualityReady,
+    enabled: qualityNeeded,
   })
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
@@ -203,6 +207,7 @@ export default function Operator() {
     setSelectedId(next.id)
     setTab('work')
     setScanError('')
+    setWorkQuality(null)
   }
 
   async function onScan(event) {
@@ -321,7 +326,7 @@ export default function Operator() {
               accountFetchedAt={timeQuery.dataUpdatedAt}
               interruptions={pageRows(interruptionsQuery.data)}
               interruptionsFetchedAt={interruptionsQuery.dataUpdatedAt}
-              onBack={() => setSelectedId(null)}
+              onBack={() => { setSelectedId(null); setWorkQuality(null) }}
               onStart={() => startJob(job)}
               onPause={async () => {
                 const outcome = await runSession('/production/pause/')
@@ -358,8 +363,12 @@ export default function Operator() {
               }}
               onComplete={() => setDialog({
                 type: 'complete', method: 'ADDITIONAL', digits: '', reason: '', error: '', confirm: false,
+                occurredAt: null,
               })}
-              onSwitch={() => setSelectedId(null)}
+              onSuspend={() => runSession('/production/suspend/')}
+              onScrap={() => setWorkQuality('scrap')}
+              onRework={() => setWorkQuality('rework_required')}
+              onSwitch={() => { setSelectedId(null); setWorkQuality(null) }}
               onReason={() => setDialog({
                 type: 'reason',
                 session: sessionIdFor(job, detail),
@@ -382,6 +391,7 @@ export default function Operator() {
               historyError={historyQuery.error}
               historyLoading={historyQuery.isPending}
               quality={qualityQuery.data}
+              qualityReady={qualityNeeded}
               qualityError={qualityQuery.error}
               qualityLoading={qualityQuery.isPending || qualityEventsQuery.isPending || qualityReasonsQuery.isPending}
               qualityEvents={pageRows(qualityEventsQuery.data)}
@@ -462,6 +472,22 @@ export default function Operator() {
           }
         }}
       />
+      {workQuality && job && qualityQuery.data && (
+        <QualityDialog
+          action={QUALITY_ACTIONS[workQuality]}
+          available={qualityAvailable(qualityQuery.data, QUALITY_ACTIONS[workQuality])}
+          reasons={(reasonsByDisposition(pageRows(qualityReasonsQuery.data)))[QUALITY_ACTIONS[workQuality].disposition] || []}
+          onClose={() => setWorkQuality(null)}
+          onSave={(path, fields, occurredAt) => {
+            setWorkQuality(null)
+            return commands.perform(path, {
+              workstation: station.id,
+              job: job.id,
+              ...fields,
+            }, occurredAt)
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -535,7 +561,7 @@ function JobList({
           )}
           {groups.cell.length > 0 && (
             <>
-              <h2 className="h5 mt-3">Other jobs in this cell</h2>
+              <h2 className="h5 mt-3">Other jobs in this assembly area</h2>
               <JobButtons jobs={groups.cell} onSelect={onSelect} />
             </>
           )}
@@ -575,9 +601,11 @@ function reasonsByDisposition(rows) {
 
 function JobPanel({
   job, mode, blocked, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
-  onBack, onStart, onPause, onResume, onQuantity, onPlus, onComplete, onSwitch, onReason, onRefresh,
+  onBack, onStart, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
+  onSwitch, onReason, onRefresh,
   onRecordQuality, history, historyError, historyLoading,
-  quality, qualityError, qualityLoading, qualityEvents, qualityEventsError, qualityReasons, qualityReasonsError,
+  quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
+  qualityReasons, qualityReasonsError,
 }) {
   const sessionOpen = mode === 'active' || mode === 'paused'
   const totals = liveAccount(account, {
@@ -594,40 +622,27 @@ function JobPanel({
       <h2 className="h3">{job.job_number}</h2>
       <p className="mb-1">{job.product_name} · {job.operation_name}</p>
       <p className="op-progress mb-1" data-testid="progress">{progressText(job)}</p>
-      <p>{statusLabel(job)}</p>
+      {mode !== 'paused' && (
+        <p className={mode === 'active' ? 'op-status-running' : undefined}>{statusLabel(job)}</p>
+      )}
       {job.status === 'SUSPENDED' && (
         <p>This job is suspended. Recorded time stays as it was until the job is started again.</p>
-      )}
-      {totals && (
-        <section aria-labelledby="recorded-time-heading">
-          <h3 id="recorded-time-heading" className="h5">Recorded time</h3>
-          <p className="mb-1" data-testid="recorded-elapsed">
-            Session elapsed: {durationLabel(totals.elapsed)}
-          </p>
-          <p className="mb-1" data-testid="recorded-interruption">
-            Recorded interruption: {durationLabel(totals.interruption)}
-          </p>
-          <p className="mb-1" data-testid="recorded-net">
-            Net productive: {durationLabel(totals.net)}
-          </p>
-          <p className="small text-body-secondary">
-            Taken from the production events. Suspended and inactive periods are not included.
-            A recorded interruption is not a confirmed availability loss. Its classification stays unverified.
-          </p>
-        </section>
       )}
       {mode === 'elsewhere' && (
         <Alert variant="warning">This job is already running at another workstation.</Alert>
       )}
       {mode === 'paused' && (
-        <div data-testid="pause-status">
-          <p className="mb-1">Paused{job.open_pause?.reason_name ? `: ${job.open_pause.reason_name}` : ': no reason recorded yet'}</p>
+        <div className="op-downtime" data-testid="downtime-status">
+          <h3 className="h4">Downtime in progress</h3>
+          <p className="mb-1">
+            Reason: {job.open_pause?.reason_name || 'none recorded yet'}
+          </p>
           {currentSeconds !== null && (
             <p className="mb-1" data-testid="current-interruption">
-              This interruption: {durationLabel(currentSeconds)}
+              Current duration: {durationLabel(currentSeconds)}
             </p>
           )}
-          <p className="small text-body-secondary">Classification is unverified.</p>
+          <p className="small mb-0">Classification is unverified. This is not a confirmed availability loss.</p>
         </div>
       )}
       {mode === 'active' && latest?.ended_at && (
@@ -643,37 +658,76 @@ function JobPanel({
         <Button type="button" variant="outline-secondary" onClick={onRefresh}>Refresh</Button>
       </div>
       {tab === 'work' && (
-        <div className="op-actions op-actions-row">
+        <>
           {mode === 'start' && (
-            <Button type="button" variant="success" onClick={onStart} disabled={blocked}>Start</Button>
+            <div className="op-actions op-primary">
+              <Button type="button" variant="success" onClick={onStart} disabled={blocked}>Start</Button>
+            </div>
           )}
-          {mode === 'active' && (
+          {(mode === 'active' || mode === 'paused') && (
             <>
-              <Button type="button" variant="warning" onClick={onPause} disabled={blocked}>Pause</Button>
-              <Button type="button" variant="primary" onClick={onQuantity} disabled={blocked}>Record quantity</Button>
-              {job.quantity_mode === 'SINGLE_UNIT' && (
-                <Button type="button" variant="primary" onClick={onPlus} disabled={blocked}>+1</Button>
-              )}
-              <Button type="button" variant="success" onClick={onComplete} disabled={blocked}>Complete</Button>
-              <Button type="button" variant="outline-secondary" onClick={onSwitch} disabled={blocked}>Switch job</Button>
-            </>
-          )}
-          {mode === 'paused' && (
-            <>
-              <Button type="button" variant="success" onClick={onResume} disabled={blocked}>Resume</Button>
-              {!job.open_pause?.reason && (
-                <Button type="button" variant="outline-primary" onClick={onReason} disabled={blocked}>Choose a reason</Button>
-              )}
-              <Button type="button" variant="outline-secondary" onClick={onSwitch} disabled={blocked}>Switch job</Button>
+              <div className="op-actions op-actions-row op-primary" aria-label="Production actions">
+                {mode === 'active' && (
+                  <>
+                    <Button type="button" variant="primary" onClick={onQuantity} disabled={blocked}>Record output</Button>
+                    <Button type="button" variant="warning" onClick={onPause} disabled={blocked}>Report downtime</Button>
+                    {job.quantity_mode === 'SINGLE_UNIT' && (
+                      <Button type="button" variant="outline-primary" onClick={onPlus} disabled={blocked}>+1</Button>
+                    )}
+                  </>
+                )}
+                {mode === 'paused' && (
+                  <Button type="button" variant="success" onClick={onResume} disabled={blocked}>Resume production</Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline-danger"
+                  onClick={onScrap}
+                  disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.scrap) < 1}
+                >
+                  Record scrap
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline-primary"
+                  onClick={onRework}
+                  disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.rework_required) < 1}
+                >
+                  Record rework
+                </Button>
+                {mode === 'paused' && !job.open_pause?.reason && (
+                  <Button type="button" variant="outline-primary" onClick={onReason} disabled={blocked}>Choose a reason</Button>
+                )}
+              </div>
+              <div className="op-actions op-actions-row op-secondary" aria-label="Job actions">
+                <Button type="button" variant="outline-secondary" onClick={onSuspend} disabled={blocked}>Suspend job</Button>
+                <Button type="button" variant="outline-secondary" onClick={onComplete} disabled={blocked}>Complete job</Button>
+                <Button type="button" variant="outline-secondary" onClick={onSwitch} disabled={blocked}>Switch job</Button>
+              </div>
             </>
           )}
           {mode === 'done' && (
-            <>
-              <p>This job is finished. It cannot be changed here.</p>
-              <p>Quality can still be recorded for the units already processed.</p>
-            </>
+            <p>This job is finished. It cannot be changed here.</p>
           )}
-        </div>
+        </>
+      )}
+      {totals && (
+        <section className="mt-3" aria-labelledby="recorded-time-heading">
+          <h3 id="recorded-time-heading" className="h6">Recorded time</h3>
+          <p className="mb-1" data-testid="recorded-elapsed">
+            Session elapsed: {durationLabel(totals.elapsed)}
+          </p>
+          <p className="mb-1" data-testid="recorded-interruption">
+            Recorded interruption: {durationLabel(totals.interruption)}
+          </p>
+          <p className="mb-1" data-testid="recorded-net">
+            Net productive: {durationLabel(totals.net)}
+          </p>
+          <p className="small text-body-secondary mb-0">
+            Taken from the production events. Suspended and inactive periods are not included.
+            A recorded interruption is not a confirmed availability loss. Its classification stays unverified.
+          </p>
+        </section>
       )}
       {tab === 'quality' && job.processed_total < 1 && (
         <p>Quality is recorded after units are processed. Nothing here is counted as good.</p>
@@ -691,6 +745,8 @@ function JobPanel({
               blocked={blocked}
               reasonsByDisposition={qualityReasons}
               onRecord={onRecordQuality}
+              omit={['scrap', 'rework_required']}
+              readOnly={job.status === 'COMPLETED'}
             />
           )}
         </>
@@ -715,9 +771,16 @@ function History({ events, loading, error }) {
 
 function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onSubmit }) {
   const titleId = useId()
+  const sending = useRef(false)
   const open = dialog?.type === 'quantity'
   if (!open || !job) return null
   const value = dialog.digits === '' ? null : Number(dialog.digits)
+  const preview = outputPreview({
+    method: dialog.method,
+    digits: dialog.digits,
+    processed: job.processed_total,
+    planned: job.planned_quantity,
+  })
   function press(key) {
     onChange((current) => {
       if (key === 'clear') return { ...current, digits: '', error: '', confirm: false }
@@ -727,6 +790,7 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
     })
   }
   async function submit(confirmed) {
+    if (sending.current || busy) return
     const problem = quantityProblem({ method: dialog.method, value, processed: job.processed_total })
     if (problem) {
       onChange((current) => ({ ...current, error: problem }))
@@ -741,17 +805,25 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       return
     }
     if (!sessionId) return
-    await onSubmit({
-      session: sessionId,
-      method: dialog.method,
-      value,
-      context: 'DURING_JOB',
-      confirm_over_production: Boolean(confirmed),
-    }, occurredAt)
+    sending.current = true
+    try {
+      await onSubmit({
+        session: sessionId,
+        method: dialog.method,
+        value,
+        context: 'DURING_JOB',
+        confirm_over_production: Boolean(confirmed),
+      }, occurredAt)
+    } finally {
+      sending.current = false
+    }
   }
+  const phrase = dialog.method === 'CUMULATIVE'
+    ? `I have completed ${preview.entered ?? '…'} altogether.`
+    : `I have completed ${preview.entered ?? '…'} more.`
   return (
     <Modal open={open} labelledBy={titleId} onDismiss={onDismiss}>
-      <h1 id={titleId} className="h4">Record quantity</h1>
+      <h1 id={titleId} className="h4">Record output</h1>
       <div role="tablist" aria-label="Quantity entry" className="d-flex gap-2 mb-3">
         <Button type="button" role="tab" aria-selected={dialog.method === 'ADDITIONAL'} variant={dialog.method === 'ADDITIONAL' ? 'primary' : 'outline-primary'}
           onClick={() => onChange((current) => ({ ...current, method: 'ADDITIONAL', error: '', confirm: false }))}>
@@ -762,8 +834,19 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
           Total so far
         </Button>
       </div>
-      <p className="op-qty" data-testid="quantity-entry">{dialog.digits || '0'}</p>
-      <p className="text-center">Recorded so far: {job.processed_total}. Plan: {job.planned_quantity}.</p>
+      <p>{phrase}</p>
+      <dl className="op-figures">
+        <div><dt>Planned</dt><dd>{preview.planned}</dd></div>
+        <div><dt>Already recorded</dt><dd>{preview.recorded}</dd></div>
+        <div><dt>Quantity entered</dt><dd data-testid="quantity-entry">{dialog.digits || '0'}</dd></div>
+        <div><dt>Expected new total</dt><dd data-testid="expected-total">{preview.expected ?? '—'}</dd></div>
+      </dl>
+      {preview.added !== null && (
+        <p>
+          This records {preview.added} more, for a total of {preview.expected}.
+          It does not add the entered number on top of that total.
+        </p>
+      )}
       <div className="op-pad mb-3">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'].map((key) => (
           <Button key={key} type="button" variant="outline-secondary" onClick={() => press(key)}>
@@ -791,6 +874,7 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
 
 function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onSubmit }) {
   const titleId = useId()
+  const sending = useRef(false)
   const open = dialog?.type === 'complete'
   if (!open || !job) return null
   const preview = completionPreview({
@@ -799,7 +883,11 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
     finalMethod: dialog.method,
     finalValue: dialog.digits,
   })
+  const additional = dialog.digits === '' ? null : (
+    dialog.method === 'CUMULATIVE' ? preview.total - job.processed_total : Number(dialog.digits)
+  )
   async function submit(confirmed) {
+    if (sending.current || busy) return
     if (preview.error) {
       onChange((current) => ({ ...current, error: preview.error }))
       return
@@ -812,8 +900,9 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       onChange((current) => ({ ...current, error: 'Enter a reason to finish below the plan.' }))
       return
     }
+    const occurredAt = dialog.occurredAt || clock.now().toISOString()
     if (preview.over && !confirmed) {
-      onChange((current) => ({ ...current, confirm: true, error: '' }))
+      onChange((current) => ({ ...current, confirm: true, error: '', occurredAt }))
       return
     }
     if (!sessionId) return
@@ -823,12 +912,23 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
     }
     if (dialog.digits !== '') fields.final_quantity = { method: dialog.method, value: Number(dialog.digits) }
     if (dialog.reason.trim()) fields.short_close_reason = dialog.reason.trim()
-    await onSubmit(fields, clock.now().toISOString())
+    sending.current = true
+    try {
+      await onSubmit(fields, occurredAt)
+    } finally {
+      sending.current = false
+    }
   }
   return (
     <Modal open={open} labelledBy={titleId} onDismiss={onDismiss}>
       <h1 id={titleId} className="h4">Complete job</h1>
-      <p>Recorded so far: {job.processed_total} of {job.planned_quantity}.</p>
+      <dl className="op-figures">
+        <div><dt>Planned</dt><dd>{job.planned_quantity}</dd></div>
+        <div><dt>Already processed</dt><dd>{job.processed_total}</dd></div>
+        <div><dt>Additional quantity</dt><dd data-testid="complete-additional">{additional ?? 'None'}</dd></div>
+        <div><dt>Expected final processed quantity</dt><dd data-testid="expected-final">{preview.error ? '—' : preview.total}</dd></div>
+      </dl>
+      <p>Leaving the additional quantity blank keeps the {job.processed_total} already recorded. It does not remove output.</p>
       <div role="tablist" aria-label="Final quantity" className="d-flex gap-2 mb-2">
         <Button type="button" role="tab" aria-selected={dialog.method === 'ADDITIONAL'} variant={dialog.method === 'ADDITIONAL' ? 'primary' : 'outline-primary'}
           onClick={() => onChange((current) => ({ ...current, method: 'ADDITIONAL' }))}>Add units</Button>
@@ -871,8 +971,8 @@ function ReasonDialog({ open, reasons, loading, error, busy, onSkip, onChoose })
   if (!open) return null
   return (
     <Modal open={open} labelledBy={titleId} onDismiss={onSkip}>
-      <h1 id={titleId} className="h4">Why is the job paused?</h1>
-      <p>You can skip this and choose once later. The reason cannot be changed after it is saved.</p>
+      <h1 id={titleId} className="h4">Report downtime</h1>
+      <p>Choose why production stopped. You can skip this and choose once later. The reason cannot be changed after it is saved. The stored record is still a pause.</p>
       {loading && <Loading label="Loading reasons" />}
       {error && <ErrorAlert error={error} />}
       {!loading && !reasons.length && <p>No reasons are available yet. A supervisor can allow them.</p>}

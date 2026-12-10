@@ -12,8 +12,13 @@
   text-wrap: pretty;
 }
 
-.operator :where(button, input, select) {
+.operator :where(button, input, select, a) {
   min-block-size: 44px;
+}
+
+.operator :where(button, input, select, a):focus-visible {
+  outline: 3px solid #0b57d0;
+  outline-offset: 2px;
 }
 
 .operator dialog {
@@ -50,6 +55,61 @@
 .op-pad button {
   min-block-size: 4.25rem;
   font-size: 1.25rem;
+}
+
+.op-primary {
+  margin-bottom: 0.25rem;
+}
+
+.op-secondary {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid #d0d5dd;
+}
+
+.op-secondary button {
+  min-block-size: 3.25rem;
+  font-size: 1.05rem;
+  background: #f7f8fa;
+}
+
+.op-downtime {
+  background: #fff4e5;
+  border: 2px solid #b86e00;
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.op-downtime h3 {
+  color: #6b3a00;
+  margin-bottom: 0.35rem;
+}
+
+.op-status-running {
+  color: #0d6b2c;
+  font-weight: 700;
+}
+
+.op-figures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+
+.op-figures div {
+  background: #f4f6f8;
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.7rem;
+}
+
+.op-figures dt { font-size: 0.85rem; }
+.op-figures dd {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .op-pad {
