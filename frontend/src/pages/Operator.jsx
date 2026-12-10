@@ -12,7 +12,9 @@ import { useCommandQueue } from '../operator/useCommandQueue'
 import {
   completionPreview,
   describeEvent,
-  elapsedLabel,
+  durationLabel,
+  interruptionSeconds,
+  liveAccount,
   orderJobs,
   panelMode,
   progressText,
@@ -51,6 +53,8 @@ function applyResult(queryClient, station, result) {
   }
   queryClient.invalidateQueries({ queryKey: ['station'] })
   queryClient.invalidateQueries({ queryKey: ['events', result.job.id] })
+  queryClient.invalidateQueries({ queryKey: ['job-time', result.job.id] })
+  queryClient.invalidateQueries({ queryKey: ['interruptions', result.job.id] })
 }
 
 function Modal({ open, labelledBy, children, onDismiss }) {
@@ -103,11 +107,6 @@ export default function Operator() {
     return () => clearTimeout(timer)
   }, [search])
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30000)
-    return () => clearInterval(timer)
-  }, [])
-
   const stationQuery = useQuery({
     queryKey: ['station', station?.id],
     queryFn: ({ signal }) => api.station(station.id, signal),
@@ -149,6 +148,26 @@ export default function Operator() {
   const detail = stationQuery.data
   const job = jobQuery.data
   const mode = job ? panelMode(job, detail) : 'start'
+
+  useEffect(() => {
+    const ticking = mode === 'active' || mode === 'paused'
+    const timer = setInterval(() => setNow(Date.now()), ticking ? 1000 : 30000)
+    return () => clearInterval(timer)
+  }, [mode])
+
+  const timeQuery = useQuery({
+    queryKey: ['job-time', selectedId],
+    queryFn: ({ signal }) => api.jobTime(selectedId, signal),
+    enabled: Boolean(selectedId) && Boolean(job) && job.status !== 'NOT_STARTED',
+    refetchInterval: mode === 'active' || mode === 'paused' ? 5000 : false,
+  })
+  const interruptionsQuery = useQuery({
+    queryKey: ['interruptions', selectedId],
+    queryFn: ({ signal }) => api.interruptions({ job: selectedId, page_size: 5 }, signal),
+    enabled: Boolean(selectedId) && Boolean(job) && job.status !== 'NOT_STARTED',
+    refetchInterval: mode === 'paused' ? 5000 : false,
+  })
+
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
   const waiting = commands.items.length
 
@@ -278,7 +297,10 @@ export default function Operator() {
               tab={tab}
               onTab={setTab}
               now={now}
-              startedAt={detail?.current_session?.job === job.id ? detail.current_session.started_at : null}
+              account={timeQuery.data}
+              accountFetchedAt={timeQuery.dataUpdatedAt}
+              interruptions={pageRows(interruptionsQuery.data)}
+              interruptionsFetchedAt={interruptionsQuery.dataUpdatedAt}
               onBack={() => setSelectedId(null)}
               onStart={() => startJob(job)}
               onPause={async () => {
@@ -503,9 +525,19 @@ function JobButtons({ jobs, onSelect, empty }) {
 }
 
 function JobPanel({
-  job, mode, blocked, tab, onTab, now, startedAt, onBack, onStart, onPause, onResume, onQuantity, onPlus,
-  onComplete, onSwitch, onReason, onRefresh, history, historyError, historyLoading,
+  job, mode, blocked, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
+  onBack, onStart, onPause, onResume, onQuantity, onPlus, onComplete, onSwitch, onReason, onRefresh,
+  history, historyError, historyLoading,
 }) {
+  const sessionOpen = mode === 'active' || mode === 'paused'
+  const totals = liveAccount(account, {
+    now, fetchedAt: accountFetchedAt, sessionOpen, paused: mode === 'paused',
+  })
+  const latest = interruptions[0]
+  const openRow = latest && !latest.ended_at ? latest : null
+  const currentSeconds = mode === 'paused'
+    ? interruptionSeconds(openRow, { now, fetchedAt: interruptionsFetchedAt })
+    : null
   return (
     <section>
       <Button type="button" variant="link" className="px-0" onClick={onBack}>All jobs</Button>
@@ -513,19 +545,46 @@ function JobPanel({
       <p className="mb-1">{job.product_name} · {job.operation_name}</p>
       <p className="op-progress mb-1" data-testid="progress">{progressText(job)}</p>
       <p>{statusLabel(job)}</p>
-      {startedAt && (mode === 'active' || mode === 'paused') && (
-        <p>
-          Session time: {elapsedLabel(startedAt, now)}
-          <span className="d-block small text-body-secondary">
-            For information only. This is not a measure of productive time.
-          </span>
-        </p>
+      {job.status === 'SUSPENDED' && (
+        <p>This job is suspended. Recorded time stays as it was until the job is started again.</p>
+      )}
+      {totals && (
+        <section aria-labelledby="recorded-time-heading">
+          <h3 id="recorded-time-heading" className="h5">Recorded time</h3>
+          <p className="mb-1" data-testid="recorded-elapsed">
+            Session elapsed: {durationLabel(totals.elapsed)}
+          </p>
+          <p className="mb-1" data-testid="recorded-interruption">
+            Recorded interruption: {durationLabel(totals.interruption)}
+          </p>
+          <p className="mb-1" data-testid="recorded-net">
+            Net productive: {durationLabel(totals.net)}
+          </p>
+          <p className="small text-body-secondary">
+            Taken from the production events. Suspended and inactive periods are not included.
+            A recorded interruption is not a confirmed availability loss. Its classification stays unverified.
+          </p>
+        </section>
       )}
       {mode === 'elsewhere' && (
         <Alert variant="warning">This job is already running at another workstation.</Alert>
       )}
-      {mode === 'paused' && job.open_pause?.reason_name && (
-        <p>Paused: {job.open_pause.reason_name}</p>
+      {mode === 'paused' && (
+        <div data-testid="pause-status">
+          <p className="mb-1">Paused{job.open_pause?.reason_name ? `: ${job.open_pause.reason_name}` : ': no reason recorded yet'}</p>
+          {currentSeconds !== null && (
+            <p className="mb-1" data-testid="current-interruption">
+              This interruption: {durationLabel(currentSeconds)}
+            </p>
+          )}
+          <p className="small text-body-secondary">Classification is unverified.</p>
+        </div>
+      )}
+      {mode === 'active' && latest?.ended_at && (
+        <p data-testid="last-interruption">
+          Last recorded interruption: {durationLabel(latest.duration_seconds)}
+          {latest.reason?.name ? `, ${latest.reason.name}` : ', no reason recorded'}
+        </p>
       )}
       <div className="mb-3 d-flex gap-2">
         <Button type="button" variant={tab === 'work' ? 'primary' : 'outline-primary'} onClick={() => onTab('work')}>Work</Button>

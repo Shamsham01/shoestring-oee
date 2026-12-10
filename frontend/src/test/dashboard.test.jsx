@@ -1,0 +1,107 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { AuthProvider } from '../auth/AuthContext'
+import Dashboard from '../pages/Dashboard'
+
+const SUPERVISOR = { username: 'sup', display_name: 'Sup Visor', roles: ['supervisor'] }
+const REPORTING = { username: 'rep', display_name: 'Report', roles: ['reporting'] }
+
+function json(status, body) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function page(results) {
+  return { count: results.length, next: null, previous: null, results }
+}
+
+describe('recorded interruptions', () => {
+  beforeEach(() => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const parsed = new URL(String(url), 'http://test')
+      if (parsed.pathname === '/api/v1/auth/me/') return json(200, SUPERVISOR)
+      if (parsed.pathname === '/api/v1/stations/') {
+        return json(200, page([{ id: 'st-1', code: 'ST-01', name: 'Bench 1' }]))
+      }
+      if (parsed.pathname === '/api/v1/reason-codes/') {
+        return json(200, page([{ id: 'reason-1', code: 'P-MAT', name: 'Waiting for material' }]))
+      }
+      if (parsed.pathname === '/api/v1/interruptions/summary/') {
+        return json(200, {
+          as_of: '2026-12-10T08:00:00.000Z',
+          interruption_seconds: 300,
+          by_reason: [
+            { id: 'reason-1', code: 'P-MAT', name: 'Waiting for material', seconds: 180, count: 1 },
+            { id: null, code: '', name: 'Unclassified', seconds: 120, count: 1 },
+          ],
+          unclassified_count: 1,
+          data_quality: { RECORDED: 1, UNCLASSIFIED: 1, ONGOING: 1, ONGOING_UNCLASSIFIED: 0 },
+          scheduled_non_production_seconds: 0,
+        })
+      }
+      if (parsed.pathname === '/api/v1/interruptions/') {
+        return json(200, page([{
+          id: 'pause-1',
+          job_number: 'J-100',
+          workstation_code: 'ST-01',
+          started_at: '2026-12-10T07:00:00.000Z',
+          ended_at: '2026-12-10T07:03:00.000Z',
+          duration_seconds: 180,
+          reason: { name: 'Waiting for material' },
+          data_quality: 'RECORDED',
+          classification_status: 'UNVERIFIED',
+        }]))
+      }
+      if (parsed.pathname === '/api/v1/jobs/lookup/') {
+        return json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
+      }
+      return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
+    })
+  })
+
+  function renderDashboard() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <AuthProvider><Dashboard /></AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('shows recorded totals and refuses to call them availability losses', async () => {
+    renderDashboard()
+    expect(await screen.findByTestId('summary-duration')).toHaveTextContent('Total recorded interruption: 5 min 0 s')
+    expect(screen.getByTestId('summary-count')).toHaveTextContent('2 interruptions')
+    expect(screen.getByTestId('summary-unclassified')).toHaveTextContent('1 without a reason')
+    expect(screen.getByTestId('summary-open')).toHaveTextContent('1 still open')
+    expect(screen.getAllByRole('cell', { name: 'Waiting for material' }).length).toBeGreaterThan(0)
+    expect(screen.getByRole('cell', { name: 'J-100' })).toBeInTheDocument()
+    expect(screen.getByText(/not confirmed availability losses/)).toBeInTheDocument()
+    expect(screen.queryByText(/\bOEE\b/)).not.toBeInTheDocument()
+  })
+
+  it('tells a reporting user that a supervisor reviews the records', async () => {
+    globalThis.fetch.mockImplementation(async (url) => {
+      const parsed = new URL(String(url), 'http://test')
+      if (parsed.pathname === '/api/v1/auth/me/') return json(200, REPORTING)
+      return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
+    })
+    renderDashboard()
+    expect(await screen.findByText(/A supervisor reviews recorded interruptions/)).toBeInTheDocument()
+    expect(screen.queryByTestId('summary-duration')).not.toBeInTheDocument()
+  })
+
+  it('keeps the previous totals when the job number is unknown', async () => {
+    renderDashboard()
+    expect(await screen.findByTestId('summary-count')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Job number'), 'NO-SUCH')
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }))
+    expect(await screen.findByText('Unknown job.')).toBeInTheDocument()
+    expect(screen.getByTestId('summary-count')).toHaveTextContent('2 interruptions')
+  })
+})

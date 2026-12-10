@@ -10,6 +10,8 @@ import {
 import {
   completionPreview,
   describeEvent,
+  durationLabel,
+  liveAccount,
   panelMode,
   quantityProblem,
 } from '../operator/words'
@@ -118,5 +120,24 @@ describe('quantity and history words', () => {
       { current_session: { job: 'job-2', state: 'ACTIVE' } },
     )).toBe('elsewhere')
     expect(clock.now()).toBeInstanceOf(Date)
+  })
+
+  it('keeps net time still while paused and does not grow a closed session', () => {
+    expect(durationLabel(180)).toBe('3 min 0 s')
+    expect(durationLabel(3661)).toBe('1 h 1 min 1 s')
+    const account = {
+      production_elapsed_seconds: 100,
+      recorded_interruption_seconds: 40,
+      net_productive_seconds: 60,
+    }
+    expect(liveAccount(account, {
+      now: 10_000, fetchedAt: 0, sessionOpen: false, paused: false,
+    })).toEqual({ elapsed: 100, interruption: 40, net: 60 })
+    expect(liveAccount(account, {
+      now: 5000, fetchedAt: 0, sessionOpen: true, paused: true,
+    })).toEqual({ elapsed: 105, interruption: 45, net: 60 })
+    expect(liveAccount(account, {
+      now: 5000, fetchedAt: 0, sessionOpen: true, paused: false,
+    })).toEqual({ elapsed: 105, interruption: 40, net: 65 })
   })
 })

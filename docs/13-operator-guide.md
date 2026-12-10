@@ -26,15 +26,15 @@ An unknown number shows "Unknown job." Nothing is started.
 
 ## Start, pause, resume
 
-**Start** begins the job. The screen says Running and shows how long this session has been open. That time is not a measure of productive time.
+**Start** begins the job. The screen says Running and shows recorded time for the job: session elapsed, recorded interruption, and net productive time. Suspended time and time when the job is not running are not included. A recorded interruption is not a confirmed availability loss. Its classification stays unverified. The screen does not show official availability.
 
 ![A job that is running](images/operator/running.png)
 
-**Pause** asks why. You only see reasons a supervisor has marked for operators, for example "Waiting for material". You do not see reasons that are not for operators, such as a planned briefing. **Skip for now** leaves the reason unset. You can choose a reason once. After that it stays.
+**Pause** is the interruption. There is no separate downtime button. Pause asks why. You only see reasons a supervisor has marked for operators, for example "Waiting for material". You do not see reasons that are not for operators, such as a planned briefing. **Skip for now** leaves the reason unset. You can choose a reason once. After that it stays. While the job is paused the screen shows that status, the reason or that none is recorded yet, how long this interruption has run, and **Resume**. The classification stays unverified.
 
 ![Pause reasons an operator can choose](images/operator/pause-reason.png)
 
-**Resume** continues the same job.
+**Resume** continues the same job. The screen then shows how long that recorded interruption was. **History** lists the pause, the reason and the resume. It cannot be edited.
 
 ## Quantity
 

@@ -1,8 +1,10 @@
 """Downtime is the pause projection: one interruption per pause, read back through the API."""
 
 import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from django.db import close_old_connections, connection
@@ -11,7 +13,7 @@ from rest_framework.test import APIClient
 
 from apps.events.models import ProductionEvent
 from apps.events.services import rebuild_projections
-from apps.jobs.interruptions import clip_seconds, merged_seconds
+from apps.jobs.interruptions import clip_seconds, merged_seconds, session_time
 from apps.jobs.models import PauseInterval, ProductionJob
 from apps.masterdata.models import ReasonCode, Station
 
@@ -88,6 +90,30 @@ def reasons(site):
         "planned": make("P-MTG", "Planned team briefing", "PLANNED_NON_PRODUCTION", False),
         "unknown": make("P-UNK", "Other / Unknown", "UNKNOWN_INTERRUPTION"),
     }
+
+
+def test_a_closed_session_does_not_grow_and_overlapping_pauses_count_once():
+    start = datetime(2026, 12, 9, 23, 40, tzinfo=UTC)
+    session = SimpleNamespace(
+        started_at=start, ended_at=start + timedelta(minutes=40), state="ENDED")
+    pauses = [
+        SimpleNamespace(started_at=start + timedelta(minutes=5),
+                        ended_at=start + timedelta(minutes=20)),
+        SimpleNamespace(started_at=start + timedelta(minutes=10),
+                        ended_at=datetime(2026, 12, 10, 0, 5, tzinfo=UTC)),
+    ]
+    as_of = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
+    account = session_time([session], pauses, as_of)
+    # The second pause overlaps the first and crosses midnight. Merged, that is 20 minutes.
+    assert account["production_elapsed_seconds"] == 40 * 60
+    assert account["recorded_interruption_seconds"] == 20 * 60
+    assert account["net_productive_seconds"] == 20 * 60
+    assert account["scheduled_non_production_seconds"] == 0
+    assert account["open_interruption"] is False
+    later = session_time([session], pauses, as_of + timedelta(hours=3))
+    assert later["production_elapsed_seconds"] == account["production_elapsed_seconds"]
+    assert later["recorded_interruption_seconds"] == account["recorded_interruption_seconds"]
+    assert later["net_productive_seconds"] == account["net_productive_seconds"]
 
 
 def test_overlapping_spans_are_merged_once():
@@ -267,6 +293,37 @@ def test_a_gap_between_sessions_is_not_productive_or_an_interruption(
     assert account["recorded_interruption_seconds"] == 7 * 60
     assert account["production_elapsed_seconds"] >= 15 * 60 + 10 * 60
     assert account["production_elapsed_seconds"] < 15 * 60 + 12 * 60
+
+
+@pytest.mark.django_db
+def test_suspended_time_matches_the_events_and_stays_still(api_client, job, station, operator):
+    login(api_client, operator)
+    start = timezone.now() - timedelta(minutes=20)
+    session = _start(api_client, job, station, start)
+    pausing = _pause(api_client, session, start + timedelta(minutes=4))
+    assert pausing.status_code == 201, pausing.content
+    resuming = _resume(api_client, session, start + timedelta(minutes=9))
+    assert resuming.status_code == 201, resuming.content
+    _pause(api_client, session, start + timedelta(minutes=11))
+    _resume(api_client, session, start + timedelta(minutes=13))
+    suspending = post(api_client, "/api/v1/production/suspend/", {
+        "session": session, "occurred_at": _stamp(start + timedelta(minutes=14)),
+    })
+    assert suspending.status_code == 201, suspending.content
+    account = api_client.get(f"/api/v1/jobs/{job.pk}/time/").json()
+    assert account["production_elapsed_seconds"] == 14 * 60
+    assert account["recorded_interruption_seconds"] == 7 * 60
+    assert account["net_productive_seconds"] == 7 * 60
+    assert account["scheduled_non_production_seconds"] == 0
+    assert account["open_interruption"] is False
+    summary = api_client.get("/api/v1/interruptions/summary/", {"job": str(job.pk)}).json()
+    assert summary["interruption_seconds"] == account["recorded_interruption_seconds"]
+    assert summary["scheduled_non_production_seconds"] == 0
+    time.sleep(1.2)
+    again = api_client.get(f"/api/v1/jobs/{job.pk}/time/").json()
+    assert again["production_elapsed_seconds"] == account["production_elapsed_seconds"]
+    assert again["recorded_interruption_seconds"] == account["recorded_interruption_seconds"]
+    assert again["net_productive_seconds"] == account["net_productive_seconds"]
 
 
 @pytest.mark.django_db
