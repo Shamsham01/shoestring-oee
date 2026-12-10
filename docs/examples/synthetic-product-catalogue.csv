@@ -1,0 +1,3 @@
+item_number,description,product_family,product_family_description,active
+SYN-WIDGET-100,Synthetic widget 100,SYN-FAM,Synthetic family,true
+SYN-WIDGET-101,Synthetic widget 101,,,true

@@ -35,6 +35,8 @@ function mockBackend({ user = null, loginUser = null } = {}) {
         return new Response(null, { status: 204 })
       case '/api/v1/system/status/':
         return json(200, { version: 'test', database_vendor: 'postgresql', database_server_version: 170009, debug: false })
+      case '/api/v1/catalogue/imports/':
+        return json(200, { count: 0, next: null, previous: null, results: [] })
       default:
         return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     }

@@ -73,6 +73,38 @@ export async function request(path, { method = 'GET', body, signal, headers: ext
   return data
 }
 
+/** Multipart upload. The browser sets the form boundary; do not set Content-Type. */
+export async function uploadFile(path, file, { idempotencyKey, signal } = {}) {
+  const headers = { Accept: 'application/json', 'X-CSRFToken': await ensureCsrfCookie() }
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+  const body = new FormData()
+  body.append('file', file)
+  let response
+  try {
+    response = await fetch(`${API_ROOT}${path}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body,
+      signal,
+    })
+  } catch (error) {
+    if (error.name === 'AbortError') throw error
+    throw new ApiError(0, 'network_error', 'Cannot reach the server. Check the connection and try again.')
+  }
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    const error = data?.error
+    throw new ApiError(
+      response.status,
+      error?.code ?? 'http_error',
+      error?.message ?? `Request failed with status ${response.status}.`,
+      error?.details ?? null,
+    )
+  }
+  return data
+}
+
 export const api = {
   /** Health returns a body for both 200 and 503, so it bypasses error mapping. */
   async health(signal) {
@@ -97,6 +129,10 @@ export const api = {
   reasons: (signal) => request(query('/reason-codes/', { kind: 'PAUSE', page_size: 100 }), { signal }),
   suspendReasons: (signal) => request(query('/reason-codes/', { kind: 'SUSPEND', page_size: 100 }), { signal }),
   products: (params, signal) => request(query('/products/', params), { signal }),
+  catalogueImports: (signal) => request('/catalogue/imports/', { signal }),
+  cataloguePreview: (file, signal) => uploadFile('/catalogue/import/preview/', file, { signal }),
+  catalogueCommit: (file, idempotencyKey, signal) => uploadFile(
+    '/catalogue/import/commit/', file, { idempotencyKey, signal }),
   operations: (params, signal) => request(query('/operations/', params), { signal }),
   jobQuality: (id, signal) => request(`/jobs/${id}/quality/`, { signal }),
   qualityEvents: (id, signal) => request(query(`/jobs/${id}/quality/events/`, { page_size: 50 }), { signal }),

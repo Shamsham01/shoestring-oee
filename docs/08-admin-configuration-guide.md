@@ -48,10 +48,10 @@ Shoestring OEE records what happens on assembly cells (jobs started, paused, qua
 |---|---|---|
 | Operator | People on the shop floor | Sign in at `/operator`, select a job and record start, pause, quantity and completion |
 | Supervisor | Team leaders | Sign in, create jobs and run production commands through the API. Supervisor screens are still planned |
-| Administrator | Whoever configures the system | Sign in; see system status (database, version); create jobs and run production commands through the API; configure master data in the Django admin |
+| Administrator | Whoever configures the system | Sign in; see system status (database, version); import a product catalogue; create jobs and run production commands through the API; configure other master data in the Django admin |
 | Reporting | People who only read reports | Sign in; dashboards arrive in Phase 9 |
 
-Master data (cells, products and so on) is entered in the **Django admin** screens at `/django-admin/`, which need a separate admin account (§3.2).
+A product catalogue is imported at **Administration → Products → Import** (§5.3). Other master data (cells, operations, users and so on) is entered in the **Django admin** screens at `/django-admin/`, which need a separate admin account (§3.2).
 
 **Where things are.** The web app is at `http://<machine>:8080` (or `https://…` once HTTPS is set up, §2.4). Settings live in a file called `.env` in the installation folder. Keep it private: it holds the passwords.
 
@@ -304,6 +304,55 @@ In the Django admin: **Product families** (groups of similar products), **Produc
 | Effect on production metrics | Performance for new products is calculated from the family target instead of being blank. |
 | Risks if set wrongly | A simple and a complex product sharing a target makes one look slow and the other fast. |
 | Example | Turn on for "Cable assemblies, 1 m and 2 m"; leave off for "Control panels". |
+
+### 5.3 Product catalogue import — Implemented
+
+An administrator opens **Administration**, then **Products**, then **Import**. Operators and supervisors do not see this screen. The import writes products only. It does not start a job, and it does not merge or cancel jobs.
+
+An **item number** identifies the product. It is stored as the product code, which is unique at the site. A **job number** identifies one execution of a product. The two stay separate. Scanning a job number on the operator screen still only selects that job. A later milestone can look up an item and list the unfinished jobs for that item. That lookup is `GET /api/v1/products/item/?code=`. It does not start, merge, or cancel anything, and it is not on the operator screen.
+
+**Template and example.** Download the template from the Import screen, or copy [docs/examples/synthetic-product-catalogue.csv](examples/synthetic-product-catalogue.csv). The example is synthetic. Do not put a customer catalogue in the repository.
+
+| Column | Required | What it does |
+|---|---|---|
+| `item_number` | Yes | The product code. 1–64 characters: letters, digits, and `.` `_` `-` `/`. It must start with a letter or digit. It is never changed by a later import. |
+| `description` | Yes | Up to 500 characters. The short name shown on the operator screen is the first 160 characters. A longer description is a warning, not an error. |
+| `product_family` | No | A commercial family code, same character rules as the item number. A missing column, or a blank cell, leaves a new product unassigned and does not change a family already stored on a product. |
+| `product_family_description` | No | Used only when this file creates that family. An existing family's name is not rewritten. A description with no family code is ignored. |
+| `active` | No | `true`, `false`, `yes`, `no`, `y`, `n`, `1`, or `0`. Blank means active for a new product, and leaves the current flag alone for a product that already exists. |
+
+A file with only `item_number` and `description` is valid. The header names must match exactly. The file is UTF-8 (a byte-order mark is accepted), at most 32 MB. Unknown columns, a missing required column, a repeated item number, and two different descriptions for one family code in the same file are errors. Empty lines are skipped. The header is row 1. The preview shows the row number of each error and warning, and up to 20 examples of new products, updates, unchanged products, and new families. The browser does not load the rest of the file into the page.
+
+**Update behaviour.** Preview writes nothing. **Import this file** commits the whole file in one transaction, or commits nothing. A product that already has that item number keeps its identifier. Its description, family, and active flag are the only fields this import changes, and the family changes only when the file names one. Products missing from the file stay. Events and completed jobs are not touched. Changing a family does not rewrite historical calculations. A future cycle-time standard has to use the family that was in force when the event happened, not whatever family the product has now. This import does not write that version.
+
+A commercial family is a grouping for the catalogue. It is not a Target Learning group. A product does not need a family. Nothing in this import requires a family before a future standard can be learned for that item alone. The import does not classify products from descriptions or from the start of the item number, and it does not create a stand-in family. A family is created only when the file names a family that does not exist yet. A later file can assign families; that assignment is reviewed in the preview before it is committed.
+
+**Retry.** The screen sends one idempotency key for a chosen file and reuses it if the response is lost. Sending the same file with the same key again returns the first result and does not write a second copy. A different file with that same key is refused. Importing the same unchanged file under a new key is also safe: the products stay as they are, and a new history row records zero updates.
+
+**History.** Each attempt stores an identifier, the file name, a checksum, who imported it, when it started and finished, the status (`completed` or `rejected`), and the counts. The file itself is not stored. A rejected file is still recorded, and no products change. The same history is visible read-only in the Django admin.
+
+**Large catalogues.** Measured on the development machine against PostgreSQL, one transaction, synthetic two-column rows. No size timed out. The figures are the values printed by `test_catalogue_sizes`: duration, peak Python allocations, process resident memory before and after that size, and `pg_total_relation_size` of the product, family, and import-history tables before and after.
+
+| Rows | Duration | Peak Python | RSS before | RSS after | Tables before | Tables after |
+|---|---|---|---|---|---|---|
+| 100 | 0.026 s | 199,879 bytes | 94,396,416 | 94,396,416 | 163,840 | 237,568 |
+| 1,000 | 0.190 s | 1,876,764 bytes | 94,396,416 | 94,396,416 | 237,568 | 516,096 |
+| 10,000 | 1.946 s | 13,487,088 bytes | 94,396,416 | 108,249,088 | 516,096 | 3,694,592 |
+| 70,000 | 13.878 s | 90,317,934 bytes | 110,596,096 | 242,135,040 | 3,694,592 | 22,601,728 |
+
+Each size was run. 70,000 rows completed in one transaction, in 13.878 seconds, so the import is not batched. The measurement is not a run on a Raspberry Pi. The worker still stops a request at 30 seconds. A file over 32 MB is refused before it is parsed. The table sizes include the smaller imports already committed in that same test, so the last row's growth is 22,601,728 − 3,694,592 = 18,907,136 bytes.
+
+**Troubleshooting.**
+
+| What you see | What to do |
+|---|---|
+| The file is missing required columns | Use the template. `item_number` and `description` must both be in the header. |
+| Item number is repeated | One item number, one row. Fix the file and preview again. Nothing was written. |
+| The file must be UTF-8 | Save the spreadsheet as CSV UTF-8. Excel `.xlsx` is not accepted. |
+| The file is larger than 32 MB | Split is not available. Reduce the file. A catalogue of 70,000 short rows is about 2–3 MB and fits. |
+| Family already exists and its description was not changed | Expected. Edit the family in the Django admin if the name itself should change. |
+| This file was already imported | The browser retried a commit that had already succeeded. The catalogue was not written twice. |
+| An operator cannot open Administration | Import is administrator-only. |
 
 ## 6. Production Job Configuration
 
