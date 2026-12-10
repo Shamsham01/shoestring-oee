@@ -7,6 +7,7 @@ import { hasAnyRole, ROLES } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import { clock } from '../operator/clock'
+import QualityPanel from '../operator/QualityPanel'
 import { loadStation, saveStation } from '../operator/queue'
 import { useCommandQueue } from '../operator/useCommandQueue'
 import {
@@ -55,6 +56,9 @@ function applyResult(queryClient, station, result) {
   queryClient.invalidateQueries({ queryKey: ['events', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['job-time', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['interruptions', result.job.id] })
+  if (result.quality) queryClient.setQueryData(['quality', result.job.id], result.quality)
+  queryClient.invalidateQueries({ queryKey: ['quality', result.job.id] })
+  queryClient.invalidateQueries({ queryKey: ['quality-events', result.job.id] })
 }
 
 function Modal({ open, labelledBy, children, onDismiss }) {
@@ -166,6 +170,22 @@ export default function Operator() {
     queryFn: ({ signal }) => api.interruptions({ job: selectedId, page_size: 5 }, signal),
     enabled: Boolean(selectedId) && Boolean(job) && job.status !== 'NOT_STARTED',
     refetchInterval: mode === 'paused' ? 5000 : false,
+  })
+  const qualityReady = Boolean(selectedId) && Boolean(job) && job.processed_total > 0 && tab === 'quality'
+  const qualityQuery = useQuery({
+    queryKey: ['quality', selectedId],
+    queryFn: ({ signal }) => api.jobQuality(selectedId, signal),
+    enabled: qualityReady,
+  })
+  const qualityEventsQuery = useQuery({
+    queryKey: ['quality-events', selectedId],
+    queryFn: ({ signal }) => api.qualityEvents(selectedId, signal),
+    enabled: qualityReady,
+  })
+  const qualityReasonsQuery = useQuery({
+    queryKey: ['quality-reasons'],
+    queryFn: ({ signal }) => api.qualityReasons({}, signal),
+    enabled: qualityReady,
   })
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
@@ -348,10 +368,26 @@ export default function Operator() {
               onRefresh={() => {
                 jobQuery.refetch()
                 stationQuery.refetch()
+                if (tab === 'quality') {
+                  qualityQuery.refetch()
+                  qualityEventsQuery.refetch()
+                }
               }}
+              onRecordQuality={(path, fields, occurredAt) => commands.perform(path, {
+                workstation: station.id,
+                job: job.id,
+                ...fields,
+              }, occurredAt)}
               history={pageRows(historyQuery.data)}
               historyError={historyQuery.error}
               historyLoading={historyQuery.isPending}
+              quality={qualityQuery.data}
+              qualityError={qualityQuery.error}
+              qualityLoading={qualityQuery.isPending || qualityEventsQuery.isPending || qualityReasonsQuery.isPending}
+              qualityEvents={pageRows(qualityEventsQuery.data)}
+              qualityEventsError={qualityEventsQuery.error}
+              qualityReasons={reasonsByDisposition(pageRows(qualityReasonsQuery.data))}
+              qualityReasonsError={qualityReasonsQuery.error}
             />
           )}
           {selectedId && jobQuery.isPending && !job && <Loading label="Loading job" />}
@@ -524,10 +560,24 @@ function JobButtons({ jobs, onSelect, empty }) {
   )
 }
 
+function reasonsByDisposition(rows) {
+  const grouped = {
+    FIRST_PASS_GOOD: [], REWORK_REQUIRED: [], REWORK_ACCEPTED: [],
+    FIRST_PASS_SCRAP: [], REWORK_SCRAP: [],
+  }
+  for (const row of rows) {
+    for (const category of row.applies_to || []) {
+      if (grouped[category]) grouped[category].push(row)
+    }
+  }
+  return grouped
+}
+
 function JobPanel({
   job, mode, blocked, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
   onBack, onStart, onPause, onResume, onQuantity, onPlus, onComplete, onSwitch, onReason, onRefresh,
-  history, historyError, historyLoading,
+  onRecordQuality, history, historyError, historyLoading,
+  quality, qualityError, qualityLoading, qualityEvents, qualityEventsError, qualityReasons, qualityReasonsError,
 }) {
   const sessionOpen = mode === 'active' || mode === 'paused'
   const totals = liveAccount(account, {
@@ -588,6 +638,7 @@ function JobPanel({
       )}
       <div className="mb-3 d-flex gap-2">
         <Button type="button" variant={tab === 'work' ? 'primary' : 'outline-primary'} onClick={() => onTab('work')}>Work</Button>
+        <Button type="button" variant={tab === 'quality' ? 'primary' : 'outline-primary'} onClick={() => onTab('quality')}>Quality</Button>
         <Button type="button" variant={tab === 'history' ? 'primary' : 'outline-primary'} onClick={() => onTab('history')}>History</Button>
         <Button type="button" variant="outline-secondary" onClick={onRefresh}>Refresh</Button>
       </div>
@@ -616,8 +667,33 @@ function JobPanel({
               <Button type="button" variant="outline-secondary" onClick={onSwitch} disabled={blocked}>Switch job</Button>
             </>
           )}
-          {mode === 'done' && <p>This job is finished. It cannot be changed here.</p>}
+          {mode === 'done' && (
+            <>
+              <p>This job is finished. It cannot be changed here.</p>
+              <p>Quality can still be recorded for the units already processed.</p>
+            </>
+          )}
         </div>
+      )}
+      {tab === 'quality' && job.processed_total < 1 && (
+        <p>Quality is recorded after units are processed. Nothing here is counted as good.</p>
+      )}
+      {tab === 'quality' && job.processed_total > 0 && (
+        <>
+          {qualityLoading && <Loading label="Loading quality" />}
+          {qualityError && <ErrorAlert error={qualityError} onRetry={onRefresh} />}
+          {qualityEventsError && <ErrorAlert error={qualityEventsError} onRetry={onRefresh} />}
+          {qualityReasonsError && <ErrorAlert error={qualityReasonsError} onRetry={onRefresh} />}
+          {!qualityLoading && quality && (
+            <QualityPanel
+              account={quality}
+              events={qualityEvents}
+              blocked={blocked}
+              reasonsByDisposition={qualityReasons}
+              onRecord={onRecordQuality}
+            />
+          )}
+        </>
       )}
       {tab === 'history' && (
         <History events={history} loading={historyLoading} error={historyError} />

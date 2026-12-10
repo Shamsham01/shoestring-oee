@@ -42,6 +42,7 @@ export function jobFacts(jobNumber) {
 import json, os
 from apps.jobs.models import ProductionJob
 from apps.events.models import ProductionEvent
+from apps.quality.models import JobQuality
 job = ProductionJob.objects.get(job_number=os.environ["E2E_JOB"])
 events = []
 for event in ProductionEvent.objects.filter(job=job).order_by("sequence"):
@@ -54,9 +55,19 @@ for event in ProductionEvent.objects.filter(job=job).order_by("sequence"):
         "user": event.recorded_by.username if event.recorded_by_id else None,
     })
 state = job.state
+quality_row = JobQuality.objects.filter(job=job).first()
+quality = None if quality_row is None else {
+    "processed": quality_row.processed_total,
+    "first_pass_good": quality_row.first_pass_good,
+    "rework_required": quality_row.rework_required,
+    "first_pass_scrap": quality_row.first_pass_scrap,
+    "rework_accepted": quality_row.rework_accepted,
+    "rework_scrap": quality_row.rework_scrap,
+}
 print(json.dumps({
     "status": state.status,
     "processed": state.processed_total,
+    "quality": quality,
     "planned": job.planned_quantity,
     "plan_state": state.current_planned_quantity,
     "short": state.short_closed,

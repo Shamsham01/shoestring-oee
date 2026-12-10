@@ -180,7 +180,7 @@ The words used on the API match the categories already stored. First-pass accept
 2. 10 processed, 7 first-pass good, 2 rework required, 1 first-pass scrap, then both rework units accepted: processed stays 10, final accepted is 9, scrap is 1, FPY is 7/10, final yield is 9/10. (Covered by `tests/test_quality.py`.)
 3. Every OEE figure shows which quality definition produced it. The quality API reports `quality_definition: FPY_V1` and does not calculate OEE.
 
-**Implementation phase.** Model: Phase 2 (done). Recording API: Phase 3c (done). Operator screen, a correction command for a wrong quality event, a separate rework duration, serial tracking and OEE: not in this release. Operators cannot edit or delete a quality event. A wrong event needs a later correction command. Rework time is not invented; production time accounting is unchanged. A later event can mark a rework interval without adding processed quantity.
+**Implementation phase.** Model: Phase 2 (done). Recording API and the operator Quality tab: Phase 3c. A correction command for a wrong quality event, a separate rework duration, serial tracking and OEE: not in this release. Operators cannot edit or delete a quality event. A wrong event needs a later correction command. Rework time is not invented; production time accounting is unchanged. A later event can mark a rework interval without adding processed quantity.
 
 ### R7 – Multiple operators
 

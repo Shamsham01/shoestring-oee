@@ -26,6 +26,7 @@
 
 .operator dialog::backdrop {
   background: rgb(0 0 0 / 0.45);
+  overflow: hidden;
 }
 
 .operator dialog:modal,
@@ -67,3 +68,22 @@
   font-size: 1.75rem;
   font-variant-numeric: tabular-nums;
 }
+
+.op-quality {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+
+.op-quality div {
+  background: #f4f6f8;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.op-quality dt { font-size: 0.85rem; }
+.op-quality dd { margin: 0; font-size: 1.5rem; font-weight: 700; }
+.op-note { min-height: 1.5rem; margin: 0.75rem 0; }
+.op-reserve { visibility: hidden; }
+.op-history { padding-left: 1.1rem; }

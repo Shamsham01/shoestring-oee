@@ -57,6 +57,31 @@ describe('recorded interruptions', () => {
       if (parsed.pathname === '/api/v1/jobs/lookup/') {
         return json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
       }
+      if (parsed.pathname === '/api/v1/products/') {
+        return json(200, page([{ id: 'product-1', code: 'WIDGET', name: 'Widget' }]))
+      }
+      if (parsed.pathname === '/api/v1/operations/') {
+        return json(200, page([{ id: 'operation-1', code: 'OP20', name: 'Assemble' }]))
+      }
+      if (parsed.pathname === '/api/v1/quality/reasons/') {
+        return json(200, page([{ id: 'scrap-1', code: 'DMG', name: 'Damaged component' }]))
+      }
+      if (parsed.pathname === '/api/v1/quality/summary/') {
+        return json(200, {
+          processed: 10, first_pass_good: 7, rework_required: 2, rework_accepted: 2,
+          rework_scrap: 0, first_pass_scrap: 1, scrap: 1, final_accepted: 9,
+          unclassified: 0, rework_unresolved: 0, unresolved: 0,
+          first_pass_yield: { numerator: 7, denominator: 10 },
+          final_yield: { numerator: 9, denominator: 10 },
+          scrap_rate: { numerator: 1, denominator: 10 },
+          rework_rate: { numerator: 2, denominator: 10 },
+          flags: [], quality_definition: 'FPY_V1',
+          by_reason: [{
+            reason: 'scrap-1', code: 'DMG', name: 'Damaged component',
+            category: 'Material', disposition: 'FIRST_PASS_SCRAP', quantity: 1,
+          }],
+        })
+      }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
   })
@@ -103,5 +128,19 @@ describe('recorded interruptions', () => {
     await user.click(screen.getByRole('button', { name: 'Apply filters' }))
     expect(await screen.findByText('Unknown job.')).toBeInTheDocument()
     expect(screen.getByTestId('summary-count')).toHaveTextContent('2 interruptions')
+  })
+
+  it('shows the quality figures the summary returns', async () => {
+    renderDashboard()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'Quality' }))
+    expect(await screen.findByTestId('quality-processed')).toHaveTextContent('Processed: 10')
+    expect(screen.getByTestId('quality-first-pass')).toHaveTextContent('First-pass accepted: 7')
+    expect(screen.getByTestId('quality-final')).toHaveTextContent('Final accepted: 9')
+    expect(screen.getByTestId('quality-unresolved')).toHaveTextContent('Unresolved: 0')
+    expect(screen.getByTestId('quality-rates')).toHaveTextContent('First-pass yield 7 of 10')
+    expect(screen.getByRole('cell', { name: 'Damaged component' })).toBeInTheDocument()
+    expect(screen.getByText(/no correction workflow/i)).toBeInTheDocument()
+    expect(screen.queryByText(/\bOEE\b/)).not.toBeInTheDocument()
   })
 })

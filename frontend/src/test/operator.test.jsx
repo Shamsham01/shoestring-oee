@@ -167,6 +167,19 @@ describe('operator screen', () => {
           ? json(200, found)
           : json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
       }
+      if (pathname.includes('/quality/events')) return json(200, page(world.qualityEvents || []))
+      if (pathname.endsWith('/quality/')) {
+        const id = pathname.split('/')[4]
+        return json(200, world.quality || {
+          job: id, processed: world.jobs[id]?.processed_total ?? 0,
+          first_pass_good: 0, rework_required: 0, rework_accepted: 0, rework_scrap: 0,
+          first_pass_scrap: 0, scrap: 0, final_accepted: 0, unclassified: world.jobs[id]?.processed_total ?? 0,
+          rework_unresolved: 0, unresolved: world.jobs[id]?.processed_total ?? 0,
+          first_pass_yield: null, final_yield: null, scrap_rate: null, rework_rate: null,
+          flags: [], quality_definition: 'FPY_V1',
+        })
+      }
+      if (pathname === '/api/v1/quality/reasons/') return json(200, page(world.qualityReasons || []))
       if (pathname.endsWith('/events/')) return json(200, page(world.events))
       if (pathname.endsWith('/time/')) {
         const paused = Boolean(world.jobs['job-1'].open_pause)
@@ -222,6 +235,25 @@ describe('operator screen', () => {
           return json(failure.status, { error: failure })
         }
         return json(201, applyCommand(path, body))
+      }
+      if (options.method === 'POST' && path.startsWith('/api/v1/quality/')) {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, key: options.headers['Idempotency-Key'], body })
+        if (failNext === 'network') {
+          failNext = null
+          throw new TypeError('Failed to fetch')
+        }
+        const account = {
+          ...(world.quality || {}),
+          job: body.job,
+          unclassified: Math.max(0, (world.quality?.unclassified ?? 0) - body.quantity),
+        }
+        world.quality = account
+        world.qualityEvents = [{
+          id: `q-${posts.length}`, disposition: 'FIRST_PASS_SCRAP', quantity: body.quantity,
+          reason_name: 'Damaged component',
+        }, ...(world.qualityEvents || [])]
+        return json(201, { events: [], session: null, job: world.jobs[body.job], quality: account })
       }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
@@ -561,5 +593,92 @@ describe('operator screen', () => {
     const user = await openJob()
     await user.click(screen.getByRole('button', { name: 'Start' }))
     expect(await screen.findByRole('button', { name: 'Start' })).toBeDisabled()
+  })
+
+  it('does not call unclassified units good and confirms scrap before sending it', async () => {
+    running({ processed_total: 10 })
+    world.quality = {
+      processed: 10, first_pass_good: 0, rework_required: 0, rework_accepted: 0,
+      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 0,
+      unclassified: 10, rework_unresolved: 0, unresolved: 10,
+      first_pass_yield: { numerator: 0, denominator: 10 },
+      final_yield: { numerator: 0, denominator: 10 },
+      scrap_rate: { numerator: 0, denominator: 10 },
+      rework_rate: { numerator: 0, denominator: 10 },
+      flags: [], quality_definition: 'FPY_V1',
+    }
+    world.qualityReasons = [{
+      id: 'scrap-1', code: 'DMG', name: 'Damaged component', kind: 'SCRAP',
+      applies_to: ['FIRST_PASS_SCRAP', 'REWORK_SCRAP'],
+    }]
+    renderScreen()
+    const user = await openJob()
+    await user.click(screen.getByRole('button', { name: 'Quality' }))
+    expect(await screen.findByTestId('quality-unclassified')).toHaveTextContent('10')
+    expect(screen.getByText(/Unclassified units are not good/)).toBeInTheDocument()
+    expect(screen.getByText(/no correction on this screen/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Scrap' }))
+    await user.click(screen.getByRole('button', { name: '1', exact: true }))
+    expect(screen.getByRole('button', { name: 'Confirm scrap' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Reason'), 'Damaged component')
+    await user.click(screen.getByRole('button', { name: 'Confirm scrap' }))
+    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/scrap/'))).toBe(true))
+    const scrap = posts.find((post) => post.url.includes('/quality/scrap/'))
+    expect(scrap.key).toBe('key-1')
+    expect(scrap.body).toMatchObject({
+      workstation: 'st-1', job: 'job-1', quantity: 1, reason: 'scrap-1',
+      occurred_at: '2026-12-09T10:15:00.000Z',
+    })
+    expect(await screen.findByTestId('quality-unclassified')).toHaveTextContent('9')
+  })
+
+  it('keeps the same scrap command when the network fails', async () => {
+    running({ processed_total: 4 })
+    world.quality = {
+      processed: 4, first_pass_good: 0, rework_required: 0, rework_accepted: 0,
+      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 0,
+      unclassified: 4, rework_unresolved: 0, unresolved: 4,
+      first_pass_yield: null, final_yield: null, scrap_rate: null, rework_rate: null,
+      flags: [],
+    }
+    world.qualityReasons = [{
+      id: 'scrap-1', code: 'DMG', name: 'Damaged component', kind: 'SCRAP',
+      applies_to: ['FIRST_PASS_SCRAP', 'REWORK_SCRAP'],
+    }]
+    failNext = 'network'
+    renderScreen()
+    const user = await openJob()
+    await user.click(screen.getByRole('button', { name: 'Quality' }))
+    await user.click(await screen.findByRole('button', { name: 'Scrap' }))
+    await user.click(screen.getByRole('button', { name: '2', exact: true }))
+    await user.selectOptions(screen.getByLabelText('Reason'), 'Damaged component')
+    await user.click(screen.getByRole('button', { name: 'Confirm scrap' }))
+    expect(await screen.findByText(/Waiting to send 1 action/)).toBeInTheDocument()
+    const stored = JSON.parse(localStorage.getItem(QUEUE_KEY))
+    expect(stored).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts[1].key).toBe(posts[0].key)
+    expect(posts[1].body).toEqual(posts[0].body)
+    expect(posts[1].body).toEqual(stored[0].body)
+  })
+
+  it('refuses a quality quantity above the units that are waiting', async () => {
+    running({ processed_total: 2 })
+    world.quality = {
+      processed: 2, first_pass_good: 0, rework_required: 0, rework_accepted: 0,
+      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 0,
+      unclassified: 2, rework_unresolved: 0, unresolved: 2,
+      first_pass_yield: null, final_yield: null, scrap_rate: null, rework_rate: null,
+      flags: [],
+    }
+    renderScreen()
+    const user = await openJob()
+    await user.click(screen.getByRole('button', { name: 'Quality' }))
+    await user.click(await screen.findByRole('button', { name: 'First-pass accepted' }))
+    await user.click(screen.getByRole('button', { name: '9', exact: true }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter 2 or fewer')
+    expect(screen.getByRole('button', { name: 'Save first-pass accepted' })).toBeDisabled()
+    expect(posts).toHaveLength(0)
   })
 })
