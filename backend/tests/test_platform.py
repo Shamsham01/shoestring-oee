@@ -35,7 +35,11 @@ def test_migrations_created_roles_and_event_guard(db):
         cursor.execute("SELECT tgname FROM pg_trigger WHERE tgrelid = "
                        "'events_productionevent'::regclass AND NOT tgisinternal")
         triggers = {row[0] for row in cursor.fetchall()}
-    assert triggers == {"production_event_guard_row", "production_event_guard_truncate"}
+    assert triggers == {
+        "production_event_guard_row",
+        "production_event_guard_truncate",
+        "production_event_plan_revised",
+    }
 
 
 def test_system_checks_pass():
