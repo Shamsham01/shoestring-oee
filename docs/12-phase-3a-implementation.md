@@ -17,7 +17,7 @@ Local run, 2026-12-10, on this branch, against a separate Compose project (`shoe
 | `scripts/smoke-test.sh --persistence` through nginx | All checks passed, including the job flow, the runtime role, and survival of an event across restart and container recreation |
 | Backup, SHA-256, full scratch restore, then `scripts/restore.sh` and a plain smoke | Passed. Scratch restore reported 51 events, 74 jobs, 4 users, 2 guard triggers. `--keep 2` left 2 dumps |
 | HTTPS overlay (throwaway certificate, HSTS, HTTP redirect, secure cookies) | All smoke checks passed |
-| Upgrade from Phase 2 and Phase 2.1, and the arm64 image build | Not run on this machine. They are CI jobs |
+| Upgrade from Phase 2 and Phase 2.1, and the arm64 image build | Not run on this machine. CI run [48438458561](https://github.com/Shamsham01/shoestring-oee/actions/runs/48438458561) on `885e181` passed both upgrade jobs and the ARM64 QEMU build |
 | A physical Raspberry Pi, a physical barcode scanner, and a clock crossing midnight | Not tested |
 
 The walkthrough video is `phase-3a-operator-walkthrough.webm` next to this work's media store. It is the recording of the passing walkthrough (supervisor chooses the workstation, operator signs in, scan selects, start, pause with a reason, resume, add 5, total so far 12, switch, switch back, short close, history). Screenshots from that run are in [docs/images/operator/](images/operator/).
@@ -48,7 +48,7 @@ PASS is used only where this slice ran the check. Pytest names are from the 679 
 | 12 | The runtime role cannot UPDATE, DELETE or TRUNCATE events | PASS | Browser integrity (UPDATE rejected) and the smoke role checks (update, delete, truncate, and the maintenance flag all `42501`). Pytest: `tests/test_db_privileges.py` |
 | 13 | Events record the signed-in user and `actor_method` `SESSION_LOGIN`; a request cannot set the user or the source | PASS | Walkthrough: every event on `E2E-WALK-C` has `actor_method` `SESSION_LOGIN` and user `e2e-op`. Pytest: `test_commands_require_a_key_and_reject_client_controlled_fields` rejects `recorded_by` and `source` |
 | 14 | No OEE figure, ETA, learned target, or time split on the operator screen | PASS | The walkthrough's operator panel does not contain the word OEE. The session time is labelled as not a measure of productive time. The top bar still says "Shoestring OEE"; that is the product name, not a calculated figure |
-| 15 | The flow runs through nginx in Compose, by touch and by keyboard-wedge scan, with a video; CI is green including upgrade and arm64 | PASS for the local flow and video. CI not finished in this document | 19 browser tests through nginx, video recorded. Upgrade and arm64 were not run locally |
+| 15 | The flow runs through nginx in Compose, by touch and by keyboard-wedge scan, with a video; CI is green including upgrade and arm64 | PASS | 19 browser tests through nginx, video recorded. CI run [48438458561](https://github.com/Shamsham01/shoestring-oee/actions/runs/48438458561) on `885e181` was 7/7, including the Compose job (browser walkthrough), both upgrade jobs, and the ARM64 QEMU build |
 
 ## Also checked, and not claimed
 
