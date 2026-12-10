@@ -1,0 +1,81 @@
+import { expect } from '@playwright/test'
+
+export const ST01 = 'Cell 1 workstation (ST-01)'
+export const ST02 = 'Shared tablet (ST-02)'
+
+export function password() {
+  const value = process.env.E2E_PASSWORD
+  if (!value) throw new Error('E2E_PASSWORD is not set')
+  return value
+}
+
+export async function signIn(page, username) {
+  await page.goto('/operator')
+  const operator = page.getByRole('heading', { level: 1, name: 'Operator' })
+  const login = page.getByRole('heading', { name: 'Log in' })
+  await expect(operator.or(login)).toBeVisible()
+  if (await operator.isVisible()) {
+    const who = page.getByText('Signed in as')
+    if (await who.isVisible() && (await who.textContent()).includes(username)) return
+    await page.getByRole('button', { name: 'Log out' }).click()
+    await expect(login).toBeVisible()
+  }
+  await page.locator('#username').fill(username)
+  await page.locator('#password').fill(password())
+  await page.getByRole('button', { name: 'Log in' }).click()
+  await expect(operator).toBeVisible()
+  await expect(page.getByText(`Signed in as ${username}.`)).toBeVisible()
+}
+
+export async function ensureStation(page, label) {
+  const picker = page.getByRole('heading', { name: 'Choose a workstation' })
+  if (await picker.isVisible().catch(() => false)) {
+    await page.getByRole('button', { name: label }).click()
+  } else if (!(await page.getByText(label).isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: 'Change workstation' }).click()
+    await page.getByRole('button', { name: label }).click()
+  }
+  await expect(page.getByText(label)).toBeVisible()
+}
+
+export async function asOperator(page, label = ST01) {
+  await signIn(page, 'e2e-sup')
+  await ensureStation(page, label)
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await signIn(page, 'e2e-op')
+  await expect(page.getByRole('button', { name: 'Change workstation' })).toHaveCount(0)
+  await expect(page.getByText(label)).toBeVisible()
+}
+
+export async function findJob(page, number) {
+  const box = page.locator('#scan-job')
+  await box.fill(number)
+  await box.press('Enter')
+  await expect(page.getByRole('heading', { level: 2, name: number })).toBeVisible()
+}
+
+export async function startJob(page) {
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  const dialog = page.getByRole('heading', { name: 'Switch job' })
+  const pause = page.getByRole('button', { name: 'Pause' })
+  await expect(dialog.or(pause)).toBeVisible()
+  if (await dialog.isVisible()) {
+    await page.locator('dialog').getByRole('button', { name: /^Start / }).click()
+  }
+  await expect(pause).toBeVisible()
+}
+
+export async function saveQuantity(page, digits, { method = 'ADDITIONAL', confirm = false } = {}) {
+  await page.getByRole('button', { name: 'Record quantity' }).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog.getByRole('heading', { name: 'Record quantity' })).toBeVisible()
+  if (method === 'CUMULATIVE') await dialog.getByRole('tab', { name: 'Total so far' }).click()
+  for (const digit of digits) {
+    await dialog.getByRole('button', { name: digit, exact: true }).click()
+  }
+  await dialog.getByRole('button', { name: 'Save quantity' }).click()
+  if (confirm) {
+    await dialog.getByRole('button', { name: 'Confirm quantity' }).click()
+  }
+  await expect(dialog).toBeHidden()
+}

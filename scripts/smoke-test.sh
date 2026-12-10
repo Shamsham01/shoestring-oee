@@ -278,7 +278,7 @@ from apps.events.models import ProductionEvent, EventType, EventSource
 from apps.events.services import record_event
 from apps.jobs.models import ProductionJob
 from datetime import datetime, UTC
-job = ProductionJob.objects.order_by('job_number').first()
+job = ProductionJob.objects.get(job_number='JOB-0001')
 record_event(idempotency_key='smoke-persistence', event_type=EventType.JOB_STARTED,
              source=EventSource.SYSTEM, occurred_at=datetime(2026, 1, 1, tzinfo=UTC), site=job.site, job=job,
              product=job.product, operation=job.operation, cell=job.cell)
