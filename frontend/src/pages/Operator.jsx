@@ -380,7 +380,9 @@ export default function Operator() {
                 type: 'suspend', reasonId: '', error: '', occurredAt: clock.now().toISOString(),
               })}
               onScrap={() => setWorkQuality('scrap')}
-              onRework={() => setWorkQuality('rework_required')}
+              onRework={() => setWorkQuality(
+                job.quality_policy === 'GOOD_BY_DEFAULT' ? 'rework_completed' : 'rework_required',
+              )}
               onSwitch={() => { setSelectedId(null); setWorkQuality(null) }}
               onReason={() => setDialog({
                 type: 'reason',
@@ -634,6 +636,9 @@ function JobPanel({
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
   qualityReasons, qualityReasonsError,
 }) {
+  const reworkAction = job.quality_policy === 'GOOD_BY_DEFAULT'
+    ? QUALITY_ACTIONS.rework_completed
+    : QUALITY_ACTIONS.rework_required
   const sessionOpen = mode === 'active' || mode === 'paused'
   const totals = liveAccount(account, {
     now, fetchedAt: accountFetchedAt, sessionOpen, paused: mode === 'paused',
@@ -718,7 +723,7 @@ function JobPanel({
                   type="button"
                   variant="outline-primary"
                   onClick={onRework}
-                  disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.rework_required) < 1}
+                  disabled={blocked || !qualityReady || qualityAvailable(quality, reworkAction) < 1}
                 >
                   Record rework
                 </Button>
@@ -772,7 +777,9 @@ function JobPanel({
               blocked={blocked}
               reasonsByDisposition={qualityReasons}
               onRecord={onRecordQuality}
-              omit={['scrap', 'rework_required']}
+              omit={job.quality_policy === 'GOOD_BY_DEFAULT'
+                ? Object.keys(QUALITY_ACTIONS)
+                : ['scrap', 'rework_required']}
               readOnly={job.status === 'COMPLETED'}
             />
           )}

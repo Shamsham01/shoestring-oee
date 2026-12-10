@@ -62,7 +62,11 @@ On a single-unit job, **+1** records one unit. The fourth unit on a job planned 
 
 ## Scrap and rework
 
-**Record scrap** and **Record rework** are on the work screen. They open the same counts as before. Scrap and rework need a reason. Scrap asks you to confirm. Neither one increases the processed quantity, and neither one marks the other units as good.
+**Record scrap** and **Record rework** are on the work screen. Scrap needs a reason and asks you to confirm. Neither one increases the processed quantity.
+
+On the default policy, explicit confirmation, Record rework means the units need rework. It does not mark them good, and it does not mark the other units good. Unclassified units are not good. Rework accepted and rework scrap stay on the Quality tab.
+
+When a supervisor has selected Good by Default for new jobs, a job created after that selection works differently. Recorded output is good unless scrap or successfully completed rework is reported. Record rework means the units are already reworked and accepted. The other units stay good. A job created earlier keeps explicit confirmation. The Quality tab names which policy the job uses.
 
 **Quality** stays for the figures: processed, first-pass accepted, final accepted, scrap, rework, unclassified, and the rates. Unclassified units are not good. First-pass accepted, rework accepted and rework scrap stay on that tab. A finished job shows the figures and does not offer new records.
 
@@ -110,9 +114,11 @@ Signing out does not stop the job. Restarting the system does not change the job
 
 Open the job and press **Quality** after at least one unit has been processed. Until then, the tab says that nothing is counted as good. While downtime is in progress the figures are still there. After the job is finished the figures stay, and the tab does not offer a new record.
 
-The tab shows processed, first-pass accepted, final accepted, scrap, rework required, rework accepted, unclassified, rework still waiting, and unresolved. It also shows first-pass yield, final yield, scrap rate and rework rate as "N of D", or "Not available" when the server did not return a rate. Unclassified units are not good. Rework still waiting is not accepted and is not scrap. Completing a job does not change those figures.
+On explicit confirmation, the tab shows processed, first-pass accepted, final accepted, scrap, rework required, rework accepted, unclassified, rework still waiting, and unresolved. It also shows first-pass yield, final yield, scrap rate and rework rate as "N of D", or "Not available" when the server did not return a rate. Unclassified units are not good. Rework still waiting is not accepted and is not scrap. Completing a job does not change those figures.
 
-**First-pass accepted**, **Rework accepted** and **Rework scrap** stay on this tab. **Record scrap** and **Record rework** are on the work screen, so they are not repeated here. Quantity uses the number pad. Rework scrap needs a reason and a confirmation. First-pass accepted does not ask for a reason.
+On Good by Default, the same tab shows processed, first-pass good, final good, scrap, and successfully reworked, and it names that policy. First-pass good is the recorded output that was not scrapped and not successfully reworked. Final good is the recorded output that was not scrapped. Those figures are not a separate first-pass accepted record.
+
+**First-pass accepted**, **Rework accepted** and **Rework scrap** stay on the explicit-confirmation tab. **Record scrap** and **Record rework** are on the work screen, so they are not repeated here. Quantity uses the number pad. Rework scrap needs a reason and a confirmation. First-pass accepted does not ask for a reason. A Good by Default job does not offer those three confirmation buttons. Record rework on the work screen asks for a rework reason.
 
 A quality record does not increase the processed quantity. It cannot be edited or deleted. There is no correction on this screen. If a record was wrong, leave it and tell a supervisor. The waiting banner works the same way as for production: **Try again** sends the same record again and does not create a second one.
 

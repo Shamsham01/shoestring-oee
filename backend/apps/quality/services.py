@@ -40,16 +40,26 @@ from apps.jobs.services import (
 )
 from apps.masterdata.models import ReasonCode, Station
 from apps.quality.models import JobQuality
+from apps.quality.policy import EXPLICIT, GOOD_BY_DEFAULT
 from apps.quality.projector import counts_of
-from engines.quality import Counts, allocate
+from engines.quality import Counts, allocate, allocate_completed_rework
 
-# command name, event type, quantity category, reason required
+# command, event type, stored category, reason required, reason applies_to, policies
 COMMANDS = {
-    "first_pass_accepted": ("FIRST_PASS_ACCEPTED", "FIRST_PASS_GOOD", False),
-    "scrap": ("SCRAP_RECORDED", "FIRST_PASS_SCRAP", True),
-    "rework_required": ("REWORK_RECORDED", "REWORK_REQUIRED", True),
-    "rework_accepted": ("REWORK_RECORDED", "REWORK_ACCEPTED", False),
-    "rework_scrap": ("SCRAP_RECORDED", "REWORK_SCRAP", True),
+    "first_pass_accepted": ("FIRST_PASS_ACCEPTED", "FIRST_PASS_GOOD", False, "FIRST_PASS_GOOD",
+                            frozenset({EXPLICIT})),
+    "scrap": ("SCRAP_RECORDED", "FIRST_PASS_SCRAP", True, "FIRST_PASS_SCRAP",
+              frozenset({EXPLICIT, GOOD_BY_DEFAULT})),
+    "rework_required": ("REWORK_RECORDED", "REWORK_REQUIRED", True, "REWORK_REQUIRED",
+                        frozenset({EXPLICIT})),
+    "rework_accepted": ("REWORK_RECORDED", "REWORK_ACCEPTED", False, "REWORK_ACCEPTED",
+                        frozenset({EXPLICIT})),
+    "rework_scrap": ("SCRAP_RECORDED", "REWORK_SCRAP", True, "REWORK_SCRAP",
+                     frozenset({EXPLICIT})),
+    # One event. The projector moves both rework counters. The reason list is the
+    # existing rework-required list, so example reasons do not need a new row.
+    "rework_completed": ("REWORK_RECORDED", "REWORK_ACCEPTED", True, "REWORK_REQUIRED",
+                         frozenset({GOOD_BY_DEFAULT})),
 }
 _REASON_KIND = {
     "FIRST_PASS_SCRAP": ReasonCode.Kind.SCRAP,
@@ -66,7 +76,7 @@ def record_disposition(*, command: str, actor, idempotency_key: str, job_id, sta
                        now=None) -> CommandResult:
     if command not in COMMANDS:
         raise _invalid("Unknown quality command.", field="command")
-    event_type, category, reason_required = COMMANDS[command]
+    event_type, category, reason_required, reason_category, policies = COMMANDS[command]
     _require_actor(actor)
     _require_production(actor)
     key = _check_key(idempotency_key)
@@ -80,7 +90,7 @@ def record_disposition(*, command: str, actor, idempotency_key: str, job_id, sta
         raise _invalid("Notes must be text.", field="notes")
     if len(notes) > _NOTES_LIMIT:
         raise _invalid("Notes are too long.", field="notes")
-    reason = _reason(category, reason_id, reason_required, actor)
+    reason = _reason(reason_category, reason_id, reason_required, actor)
     fingerprint = _request_fingerprint(command, actor, {
         "job_id": str(job_id),
         "station_id": str(station_id),
@@ -104,12 +114,18 @@ def record_disposition(*, command: str, actor, idempotency_key: str, job_id, sta
         if reason is not None and reason.site_id != state.job.site_id:
             raise ApiError("The reason is not at this job's site.", code="site_mismatch",
                            status_code=409, details={"field": "reason"})
-        _check_available(state, category, quantity)
+        policy = state.job.quality_policy
+        if policy.code not in policies:
+            raise ApiError(
+                "That quality command is not part of this job's policy.",
+                code="policy_command_not_permitted", status_code=409,
+                details={"field": "command", "quality_policy": policy.code})
+        _check_available(state, category, quantity, completed_rework=command == "rework_completed")
         event = _store(
             key=key, fingerprint=fingerprint, event_type=event_type, category=category,
             job=state.job, station_id=station_id, actor=actor, quantity=quantity,
             reason=reason, notes=notes, at=at, late=late,
-            client_occurred_at=client_occurred_at)
+            client_occurred_at=client_occurred_at, policy=policy)
         return _result((event,), created=True)
 
     return _run(body, {station_id}, {job_id})
@@ -136,7 +152,8 @@ def _reason(category, reason_id, required, actor):
     return reason
 
 
-def _check_available(state: JobState, category: str, quantity: int) -> None:
+def _check_available(state: JobState, category: str, quantity: int, *,
+                     completed_rework: bool = False) -> None:
     row = JobQuality.objects.filter(job_id=state.job_id).first()
     if row is None:
         counts = Counts(processed=state.processed_total)
@@ -147,17 +164,22 @@ def _check_available(state: JobState, category: str, quantity: int) -> None:
                 job=str(state.job_id), expected=state.processed_total,
                 found=row.processed_total)
         counts = counts_of(row)
-    allocate(counts, category, quantity)
+    if completed_rework:
+        allocate_completed_rework(counts, quantity)
+    else:
+        allocate(counts, category, quantity)
 
 
 def _store(*, key, fingerprint, event_type, category, job, station_id, actor, quantity,
-           reason, notes, at, late, client_occurred_at):
+           reason, notes, at, late, client_occurred_at, policy):
     payload = {
         "disposition": category,
         "notes": notes,
         "actor_method": SESSION_LOGIN,
         "command_fingerprint": fingerprint,
         "client_occurred_at": client_occurred_at,
+        "quality_policy": policy.code,
+        "quality_definition": policy.version,
     }
     if late:
         payload["late_submission"] = True

@@ -78,6 +78,7 @@ print(json.dumps({
     "plan_state": state.current_planned_quantity,
     "short": state.short_closed,
     "over": state.over_produced,
+    "quality_policy": job.quality_policy.code,
     "events": events,
     "workstation_session": workstation_session,
 }))

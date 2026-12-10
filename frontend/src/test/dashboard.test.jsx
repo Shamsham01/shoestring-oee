@@ -66,6 +66,18 @@ describe('recorded interruptions', () => {
       if (parsed.pathname === '/api/v1/quality/reasons/') {
         return json(200, page([{ id: 'scrap-1', code: 'DMG', name: 'Damaged component' }]))
       }
+      if (parsed.pathname === '/api/v1/quality/policy/') {
+        return json(200, {
+          current: {
+            id: 'policy-1', code: 'EXPLICIT_CONFIRMATION', version: 'FPY_V1',
+            effective_at: '1970-01-01T00:00:00Z',
+          },
+          policies: [{
+            id: 'policy-1', code: 'EXPLICIT_CONFIRMATION', version: 'FPY_V1',
+            effective_at: '1970-01-01T00:00:00Z',
+          }],
+        })
+      }
       if (parsed.pathname === '/api/v1/quality/summary/') {
         return json(200, {
           processed: 10, first_pass_good: 7, rework_required: 2, rework_accepted: 2,

@@ -449,6 +449,23 @@ The example site uses generic names, not a customer's codes: Damaged component, 
 | Risks if set wrongly | Comparing sites using different definitions is misleading; the definition is printed next to every OEE figure for that reason. |
 | Example | 10 processed, 8 good first time, 2 reworked and accepted: FPY 80 %, final yield 100 %. |
 
+### 9.3 Quality policy — Implemented
+
+A supervisor or administrator chooses the policy for **jobs created from now**. The screen is **Dashboard**, then **Quality**, under "Policy for new jobs". The same choice is `POST /api/v1/quality/policy/` with `{"code": "EXPLICIT_CONFIRMATION"}` or `{"code": "GOOD_BY_DEFAULT"}`. The server sets the effective time. A client cannot backdate it. Django admin lists the rows and cannot add, edit, or delete them.
+
+The installation default is explicit confirmation, version `FPY_V1`, effective 1970-01-01 UTC. Every job created before a change keeps that stamp. Selecting a policy inserts a new row. It does not change a job that already exists, and it does not recalculate quality already recorded.
+
+| | |
+|---|---|
+| What it does | Chooses how a new job's quality figures are read. Explicit confirmation waits for first-pass accepted, rework required, and the rework outcome. Good by Default treats recorded output as good unless scrap or successfully completed rework is reported. |
+| Recommended default | Explicit confirmation (`FPY_V1`). |
+| When to change it | When the site wants output to count as good without a separate first-pass accepted record. |
+| Effect on production metrics | Good by Default reports first-pass good as processed minus scrap minus successfully reworked, and final good as processed minus scrap. The screen names the version. A filter that contains both policies shows each policy on its own and does not blend the yields. OEE is not calculated. |
+| Risks if set wrongly | A job keeps the policy it was created under. Changing the selection does not correct an existing job. Comparing the two versions as if they were one yield misstates quality. |
+| Example | 4 processed, 1 scrap, 1 successfully reworked, under Good by Default: reported first-pass good 2, reported final good 3. The stored first-pass accepted count stays 0. |
+
+Good by Default does not add a provisionally accepted column. Record Rework on that policy means the unit is already reworked and accepted. The detailed rework lifecycle stays available on jobs stamped with explicit confirmation.
+
 ## 10. Staffing Configuration
 
 **Planned (Phase 3 for recording who worked, Phase 6 for staffing-aware targets).** Rules R7 and R11.

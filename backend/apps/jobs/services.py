@@ -137,12 +137,14 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
         return _replay_job(existing, fingerprint)
     try:
         with transaction.atomic():
+            from apps.quality.policy import policy_for_new_job
             job = ProductionJob.objects.create(
                 site_id=site_id, job_number=job_number.strip(), product=product,
                 operation=operation, station=station, cell=cell,
                 quantity_mode=mode.value,
                 planned_quantity=planned, external_reference=external_reference,
-                creation_key=key, creation_fingerprint=fingerprint)
+                creation_key=key, creation_fingerprint=fingerprint,
+                quality_policy=policy_for_new_job())
     except engine.Rejected as exc:
         raise _from_engine(exc) from exc
     except IntegrityError as exc:

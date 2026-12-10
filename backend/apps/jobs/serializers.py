@@ -153,6 +153,9 @@ class JobSerializer(serializers.Serializer):
     open_pause = OpenPauseSerializer(allow_null=True)
     short_closed = serializers.BooleanField()
     over_produced = serializers.BooleanField()
+    quality_policy = serializers.CharField()
+    quality_policy_version = serializers.CharField()
+    quality_policy_effective_at = serializers.DateTimeField()
 
 
 class CommandResponseSerializer(serializers.Serializer):

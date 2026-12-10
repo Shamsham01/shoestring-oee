@@ -19,7 +19,13 @@ from apps.masterdata.models import Operation, Product, ReasonCode, Station
 from apps.quality.models import JobQuality
 from apps.quality.services import record_disposition
 from engines.production import Rejected
-from engines.quality import Counts, account, allocate
+from engines.quality import (
+    Counts,
+    account,
+    account_good_by_default,
+    allocate,
+    allocate_completed_rework,
+)
 
 NOW = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
 LATER = NOW + timedelta(minutes=30)
@@ -63,6 +69,42 @@ def test_missing_disposition_is_not_treated_as_good():
     assert body["coverage"] == {"numerator": 7, "denominator": 10}
     assert body["first_pass_yield"] == {"numerator": 7, "denominator": 10}
     assert "units_awaiting_disposition" in body["flags"]
+
+
+def test_good_by_default_reports_the_remainder_and_does_not_store_it_as_accepted():
+    counts = Counts(processed=10, first_pass_scrap=1, rework_required=2, rework_accepted=2)
+    body = account_good_by_default(counts)
+    assert body["first_pass_good"] == 7
+    assert body["final_good"] == 9
+    assert body["final_accepted"] == 9
+    assert body["successfully_reworked"] == 2
+    assert body["unclassified"] == 0
+    assert body["allocatable"] == 7
+    assert body["first_pass_yield"] == {"numerator": 7, "denominator": 10}
+    assert body["final_yield"] == {"numerator": 9, "denominator": 10}
+    assert body["quality_definition"] == "GOOD_BY_DEFAULT_V1"
+    assert body["flags"] == []
+    explicit = account(counts)
+    assert explicit["first_pass_good"] == 0
+    assert explicit["quality_definition"] == "FPY_V1"
+
+
+def test_good_by_default_withholds_rates_when_rework_is_still_open():
+    counts = Counts(processed=4, rework_required=2, rework_accepted=1)
+    body = account_good_by_default(counts)
+    assert body["first_pass_yield"] is None
+    assert "rework_outcome_pending" in body["flags"]
+    assert "policy_counts_do_not_match" in body["flags"]
+
+
+def test_completed_rework_moves_both_counters_and_does_not_increase_processed():
+    counts = allocate_completed_rework(Counts(processed=4, first_pass_scrap=1), 2)
+    assert counts.processed == 4
+    assert (counts.rework_required, counts.rework_accepted) == (2, 2)
+    assert counts.processed - counts.rework_required - counts.first_pass_scrap == 1
+    with pytest.raises(Rejected) as over:
+        allocate_completed_rework(counts, 2)
+    assert over.value.code == "disposition_exceeds_available"
 
 
 def test_zero_processed_has_no_rate():
@@ -436,3 +478,112 @@ def test_summary_groups_every_disposition_quantity(site, make_user):
     assert sum(row["quantity"] for row in body["by_reason"]) == 3
     assert ProductionEvent.objects.filter(job=job, quantity_category="FIRST_PASS_SCRAP").aggregate(
         total=Sum("quantity"))["total"] == 3
+
+
+@pytest.mark.django_db
+def test_good_by_default_is_stamped_on_new_jobs_and_leaves_history_alone(site, make_user):
+    from django.db import IntegrityError, transaction
+
+    from apps.quality.models import QualityPolicy
+    from apps.quality.policy import EXPLICIT, GOOD_BY_DEFAULT, select_policy
+
+    operator, operator_user, supervisor_user, station, explicit_job, _session = _running(
+        site, make_user, "GBD", planned=4)
+    _record(operator, explicit_job, station, "first_pass_accepted", 3)
+    assert account_of(explicit_job)["quality_definition"] == "FPY_V1"
+    assert account_of(explicit_job)["first_pass_good"] == 3
+    assert account_of(explicit_job)["unclassified"] == 1
+
+    current, created = select_policy(GOOD_BY_DEFAULT)
+    assert created is True
+    assert current.code == GOOD_BY_DEFAULT
+    again, again_created = select_policy(GOOD_BY_DEFAULT)
+    assert again_created is False
+    assert again.pk == current.pk
+    explicit_job.refresh_from_db()
+    assert explicit_job.quality_policy.code == EXPLICIT
+    assert account_of(explicit_job)["first_pass_good"] == 3
+    assert account_of(explicit_job)["quality_definition"] == "FPY_V1"
+
+    later = create_job(
+        actor=Actor(supervisor_user), idempotency_key=key(), site_id=site.pk,
+        job_number="JOB-GBD-NEW", product_id=explicit_job.product_id,
+        operation_id=explicit_job.operation_id, station_id=station.pk,
+        quantity_mode="BATCH", planned_quantity=4).job
+    assert later.quality_policy_id == current.pk
+    assert later.quality_policy.code == GOOD_BY_DEFAULT
+    started = start_job(actor=operator, idempotency_key=key(), job_id=later.pk,
+                        station_id=station.pk, now=NOW)
+    record_quantity(actor=operator, idempotency_key=key(), session_id=started.session.pk,
+                    method="ADDITIONAL", value=4, now=NOW)
+    scrap = _reason(site, "SCRAP", "DMG2", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    rework = _reason(site, "REWORK", "ASM2", ["REWORK_REQUIRED"])
+    _record(operator, later, station, "scrap", 1, scrap)
+    _record(operator, later, station, "rework_completed", 1, rework)
+    with pytest.raises(ApiError) as wrong:
+        _record(operator, later, station, "rework_required", 1, rework)
+    assert wrong.value.get_codes() == "policy_command_not_permitted"
+    with pytest.raises(ApiError) as other:
+        _record(operator, explicit_job, station, "rework_completed", 1, rework)
+    assert other.value.get_codes() == "policy_command_not_permitted"
+    with pytest.raises(ApiError) as over:
+        _record(operator, later, station, "rework_completed", 3, rework)
+    assert over.value.get_codes() == "disposition_exceeds_available"
+
+    row = JobQuality.objects.get(job=later)
+    assert row.processed_total == 4
+    assert row.first_pass_good == 0
+    assert (row.rework_required, row.rework_accepted, row.first_pass_scrap) == (1, 1, 1)
+    body = account_of(later)
+    assert body["quality_policy"] == GOOD_BY_DEFAULT
+    assert body["quality_definition"] == "GOOD_BY_DEFAULT_V1"
+    assert body["first_pass_good"] == 2
+    assert body["final_good"] == 3
+    assert body["successfully_reworked"] == 1
+    assert body["unclassified"] == 0
+    assert body["first_pass_yield"] == {"numerator": 2, "denominator": 4}
+    assert body["final_yield"] == {"numerator": 3, "denominator": 4}
+    stored = ProductionEvent.objects.get(job=later, quantity_category="REWORK_ACCEPTED")
+    assert stored.payload["quality_policy"] == GOOD_BY_DEFAULT
+    assert stored.event_type == "REWORK_RECORDED"
+    assert ProductionEvent.objects.filter(job=later, event_type="FIRST_PASS_ACCEPTED").count() == 0
+
+    JobQuality.objects.filter(job=later).delete()
+    report = rebuild_projections()
+    assert report.trusted
+    rebuilt = JobQuality.objects.get(job=later)
+    assert (rebuilt.rework_required, rebuilt.rework_accepted, rebuilt.first_pass_good,
+            rebuilt.first_pass_scrap) == (1, 1, 0, 1)
+
+    explicit_job.quality_policy = current
+    with pytest.raises(IntegrityError, match="cannot change"), transaction.atomic():
+        explicit_job.save()
+    current.version = "FPY_V1"
+    with pytest.raises(IntegrityError, match="append-only"), transaction.atomic():
+        current.save()
+
+    from rest_framework.test import APIClient
+    client = APIClient()
+    client.force_login(operator_user)
+    assert_error(client.post("/api/v1/quality/policy/", {"code": EXPLICIT}, format="json"),
+                 403, "permission_denied")
+    client.force_login(supervisor_user)
+    chosen = client.post("/api/v1/quality/policy/", {"code": EXPLICIT}, format="json")
+    assert chosen.status_code == 201, chosen.content
+    assert chosen.json()["code"] == EXPLICIT
+    listing = client.get("/api/v1/quality/policy/").json()
+    assert listing["current"]["code"] == EXPLICIT
+    assert {row["code"] for row in listing["policies"]} >= {EXPLICIT, GOOD_BY_DEFAULT}
+    later.refresh_from_db()
+    assert later.quality_policy.code == GOOD_BY_DEFAULT
+
+    summary = client.get("/api/v1/quality/summary/").json()
+    assert summary["mixed_policies"] is True
+    assert "first_pass_yield" not in summary
+    by_code = {section["quality_policy"]: section for section in summary["policies"]}
+    assert by_code[EXPLICIT]["first_pass_good"] == 3
+    assert by_code[EXPLICIT]["quality_definition"] == "FPY_V1"
+    assert by_code[GOOD_BY_DEFAULT]["first_pass_good"] == 2
+    assert by_code[GOOD_BY_DEFAULT]["final_good"] == 3
+    assert by_code[GOOD_BY_DEFAULT]["processed"] == 4
+    assert QualityPolicy.objects.filter(code=EXPLICIT).count() >= 2

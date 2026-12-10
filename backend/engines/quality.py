@@ -16,6 +16,11 @@ Rework accepted and rework scrap do not increase processed, and they are not
 first-pass good. The figures are kept for a later OEE Quality calculation.
 That calculation is not done here. Its approved default is first-pass yield
 (``FPY_V1``). Final yield is reported beside it.
+
+Good by Default (``GOOD_BY_DEFAULT_V1``) is a separate account of the same
+counters. It does not write ``FIRST_PASS_GOOD`` for the remainder. Reported
+first-pass good is processed minus scrap minus successfully reworked units.
+``account`` above is the explicit-confirmation account and is unchanged.
 """
 
 from __future__ import annotations
@@ -141,4 +146,84 @@ def account(counts: Counts) -> dict:
         "coverage": _ratio(processed - unclassified, processed, withhold),
         "flags": list(summary.flags),
         "quality_definition": "FPY_V1",
+    }
+
+
+def allocate_completed_rework(counts: Counts, quantity: int) -> Counts:
+    """One completed-rework record under Good by Default.
+
+    The unit was already reworked and accepted. Both rework counters move by
+    the same quantity, so the pair stays resolved. The units come out of the
+    unclassified pool and do not increase processed.
+    """
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
+        raise Rejected("validation_error", "Quantity must be a positive whole number.",
+                       field="quantity")
+    available = first_pass_available(counts)
+    if quantity > available:
+        raise Rejected(
+            "disposition_exceeds_available",
+            "That quantity is greater than the units still without a disposition.",
+            field="quantity", available=available, processed=counts.processed)
+    return replace(
+        counts,
+        rework_required=counts.rework_required + quantity,
+        rework_accepted=counts.rework_accepted + quantity,
+    )
+
+
+def account_good_by_default(counts: Counts) -> dict:
+    """Reported outcomes under Good by Default. Stored first-pass good is not used.
+
+    Recorded output is good unless scrap or successfully completed rework is
+    reported. Rates are withheld when the stored counters cannot support that
+    identity, including any rework that was opened and not closed.
+    """
+    summary = summarise(QuantityCounts(
+        processed=counts.processed,
+        first_pass_good=counts.first_pass_good,
+        rework_required=counts.rework_required,
+        first_pass_scrap=counts.first_pass_scrap,
+        rework_accepted=counts.rework_accepted,
+        rework_scrap=counts.rework_scrap,
+    ))
+    scrap = summary.scrapped
+    successfully = counts.rework_accepted
+    reported_first_pass = counts.processed - scrap - successfully
+    reported_final = counts.processed - scrap
+    pool = first_pass_available(counts)
+    flags = [
+        flag for flag in summary.flags
+        if flag in {"dispositions_exceed_processed", "rework_outcomes_exceed_rework_required"}
+    ]
+    if reported_first_pass != pool or reported_first_pass < 0 or reported_final < 0:
+        flags.append("policy_counts_do_not_match")
+    if counts.rework_required != counts.rework_accepted + counts.rework_scrap:
+        flags.append("rework_outcome_pending")
+    withhold = bool(flags)
+    first_pass_good = reported_first_pass if reported_first_pass >= 0 else 0
+    final_good = reported_final if reported_final >= 0 else 0
+    return {
+        "processed": counts.processed,
+        "first_pass_good": first_pass_good,
+        "rework_required": counts.rework_required,
+        "rework_accepted": counts.rework_accepted,
+        "successfully_reworked": successfully,
+        "rework_scrap": counts.rework_scrap,
+        "first_pass_scrap": counts.first_pass_scrap,
+        "scrap": scrap,
+        "final_good": final_good,
+        "final_accepted": final_good,
+        "unclassified": 0 if not withhold else max(pool, 0),
+        "allocatable": max(pool, 0),
+        "rework_unresolved": max(
+            counts.rework_required - counts.rework_accepted - counts.rework_scrap, 0),
+        "unresolved": 0 if not withhold else max(pool, 0),
+        "first_pass_yield": _ratio(first_pass_good, counts.processed, withhold),
+        "final_yield": _ratio(final_good, counts.processed, withhold),
+        "scrap_rate": _ratio(scrap, counts.processed, withhold),
+        "rework_rate": _ratio(successfully, counts.processed, withhold),
+        "coverage": _ratio(counts.processed, counts.processed, withhold or counts.processed <= 0),
+        "flags": flags,
+        "quality_definition": "GOOD_BY_DEFAULT_V1",
     }

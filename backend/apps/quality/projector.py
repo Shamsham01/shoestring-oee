@@ -13,8 +13,9 @@ from apps.events.models import EventType, QuantityCategory
 from apps.jobs.models import JobState
 from apps.jobs.projector import ProjectionInconsistent, is_service_event
 from apps.quality.models import JobQuality
+from apps.quality.policy import EXPLICIT, GOOD_BY_DEFAULT
 from engines.production import Rejected
-from engines.quality import Counts, allocate
+from engines.quality import Counts, allocate, allocate_completed_rework
 
 QUALITY_EVENTS = (
     EventType.FIRST_PASS_ACCEPTED,
@@ -90,7 +91,10 @@ def _apply_disposition(event):
             "Quality processed total does not match the job.",
             job=str(event.job_id), expected=state.processed_total, found=row.processed_total)
     try:
-        updated = allocate(counts_of(row), event.quantity_category, event.quantity)
+        if _completed_rework(event):
+            updated = allocate_completed_rework(counts_of(row), event.quantity)
+        else:
+            updated = allocate(counts_of(row), event.quantity_category, event.quantity)
     except Rejected as exc:
         raise ProjectionInconsistent(
             "The quality event does not fit the units already processed.") from exc
@@ -102,6 +106,26 @@ def _apply_disposition(event):
     row.rework_scrap = updated.rework_scrap
     row.last_event = event
     row.save()
+
+
+def _completed_rework(event) -> bool:
+    """Good by Default stores one accepted-rework event and moves both counters."""
+    if event.quantity_category != QuantityCategory.REWORK_ACCEPTED:
+        return False
+    return _event_policy(event) == GOOD_BY_DEFAULT
+
+
+def _event_policy(event) -> str:
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    code = payload.get("quality_policy")
+    if isinstance(code, str) and code:
+        return code
+    from apps.jobs.models import ProductionJob
+    job = (ProductionJob.objects.filter(pk=event.job_id)
+           .select_related("quality_policy").first())
+    if job is not None and job.quality_policy_id:
+        return job.quality_policy.code
+    return EXPLICIT
 
 
 quality_projector = QualityProjector()

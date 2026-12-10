@@ -13,14 +13,16 @@ from apps.events.models import EventType, ProductionEvent, QuantityCategory
 from apps.jobs.actor import SESSION_LOGIN
 from apps.jobs.models import JobState
 from apps.quality.models import JobQuality
+from apps.quality.policy import EXPLICIT, EXPLICIT_VERSION, GOOD_BY_DEFAULT
 from apps.quality.projector import QUALITY_EVENTS, counts_of
-from engines.quality import Counts, account
+from engines.quality import Counts, account, account_good_by_default
 
 _FILTERS = ("workstation", "job", "product", "operation", "reason", "from", "to")
 
 
 def job_account(job_id) -> dict:
-    state = JobState.objects.filter(job_id=job_id).first()
+    state = (JobState.objects.select_related("job__quality_policy")
+             .filter(job_id=job_id).first())
     if state is None:
         raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
     row = JobQuality.objects.filter(job_id=job_id).first()
@@ -36,7 +38,8 @@ def job_account(job_id) -> dict:
                 "Quality processed total does not match the job.",
                 code="projection_inconsistent", status_code=500)
         counts = counts_of(row)
-    body = account(counts)
+    body = _account_for(state.job.quality_policy.code, counts)
+    _stamp(body, state.job.quality_policy)
     body["job"] = job_id
     return body
 
@@ -106,22 +109,94 @@ def summary(params) -> dict:
     quality_events = scoped(ProductionEvent.objects.filter(event_type__in=QUALITY_EVENTS))
     if reason is not None:
         quality_events = quality_events.filter(reason_id=reason)
-    processed = processed_events.aggregate(total=Sum("quantity"))["total"] or 0
-    totals = {
-        row["quantity_category"]: row["total"]
-        for row in quality_events.values("quantity_category").annotate(total=Sum("quantity"))
-    }
-    counts = Counts(
-        processed=processed,
+    policy_fields = (
+        "job__quality_policy__code",
+        "job__quality_policy__version",
+        "job__quality_policy__effective_at",
+    )
+    groups = {}
+
+    def bucket(row):
+        code = row["job__quality_policy__code"] or EXPLICIT
+        version = row["job__quality_policy__version"] or EXPLICIT_VERSION
+        key = (code, version)
+        group = groups.setdefault(key, {
+            "code": code,
+            "version": version,
+            "effective": set(),
+            "processed": 0,
+            "totals": {},
+        })
+        effective = row["job__quality_policy__effective_at"]
+        if effective is not None:
+            group["effective"].add(effective)
+        return group
+
+    for row in processed_events.values(*policy_fields).annotate(total=Sum("quantity")):
+        bucket(row)["processed"] += row["total"] or 0
+    quality_totals = quality_events.values(
+        *policy_fields, "quantity_category").annotate(total=Sum("quantity"))
+    for row in quality_totals:
+        totals = bucket(row)["totals"]
+        category = row["quantity_category"]
+        totals[category] = totals.get(category, 0) + (row["total"] or 0)
+
+    if not groups:
+        body = account(Counts())
+        body["quality_policy"] = EXPLICIT
+        body["quality_policy_version"] = EXPLICIT_VERSION
+        body["quality_policy_effective_at"] = None
+        body["mixed_policies"] = False
+        body["by_reason"] = []
+        return body
+
+    sections = []
+    for group in groups.values():
+        body = _account_for(group["code"], _counts_from_events(group["code"], group))
+        body["quality_policy"] = group["code"]
+        body["quality_policy_version"] = group["version"]
+        effective = group["effective"]
+        body["quality_policy_effective_at"] = next(iter(effective)) if len(effective) == 1 else None
+        body["by_reason"] = _by_reason(quality_events.filter(
+            job__quality_policy__code=group["code"],
+            job__quality_policy__version=group["version"]))
+        sections.append(body)
+
+    if len(sections) == 1:
+        sections[0]["mixed_policies"] = False
+        return sections[0]
+    return {"mixed_policies": True, "policies": sections}
+
+
+def _account_for(code: str, counts: Counts) -> dict:
+    if code == GOOD_BY_DEFAULT:
+        return account_good_by_default(counts)
+    return account(counts)
+
+
+def _stamp(body: dict, policy) -> None:
+    body["quality_policy"] = policy.code
+    body["quality_policy_version"] = policy.version
+    body["quality_policy_effective_at"] = policy.effective_at
+    body["quality_definition"] = policy.version
+
+
+def _counts_from_events(code: str, group: dict) -> Counts:
+    totals = group["totals"]
+    rework_required = totals.get(QuantityCategory.REWORK_REQUIRED, 0)
+    rework_accepted = totals.get(QuantityCategory.REWORK_ACCEPTED, 0)
+    # Good by Default records completed rework as one accepted event. The
+    # projection moves both counters, so the event sum does the same.
+    if code == GOOD_BY_DEFAULT:
+        rework_required += rework_accepted
+    return Counts(
+        processed=group["processed"],
         first_pass_good=totals.get(QuantityCategory.FIRST_PASS_GOOD, 0),
-        rework_required=totals.get(QuantityCategory.REWORK_REQUIRED, 0),
+        rework_required=rework_required,
         first_pass_scrap=totals.get(QuantityCategory.FIRST_PASS_SCRAP, 0),
-        rework_accepted=totals.get(QuantityCategory.REWORK_ACCEPTED, 0),
+        rework_accepted=rework_accepted,
         rework_scrap=totals.get(QuantityCategory.REWORK_SCRAP, 0),
     )
-    body = account(counts)
-    body["by_reason"] = _by_reason(quality_events)
-    return body
 
 
 def _by_reason(events):

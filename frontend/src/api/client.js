@@ -102,6 +102,8 @@ export const api = {
   qualityEvents: (id, signal) => request(query(`/jobs/${id}/quality/events/`, { page_size: 50 }), { signal }),
   qualityReasons: (params, signal) => request(query('/quality/reasons/', { page_size: 100, ...params }), { signal }),
   qualitySummary: (params, signal) => request(query('/quality/summary/', params), { signal }),
+  qualityPolicy: (signal) => request('/quality/policy/', { signal }),
+  selectQualityPolicy: (code) => request('/quality/policy/', { method: 'POST', body: { code } }),
   /** Send one stored command. The key and body, including occurred_at, are the caller's. */
   command: (command, signal) => request(command.path, {
     method: 'POST',
