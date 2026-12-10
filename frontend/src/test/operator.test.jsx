@@ -164,6 +164,9 @@ describe('operator screen', () => {
       }
       if (pathname === '/api/v1/jobs/lookup/') {
         const code = parsed.searchParams.get('code')
+        const release = world.holdLookup?.[code]
+        if (release) await new Promise((resolve) => { release.push(resolve) })
+        world.lookupFinished?.push(code)
         const found = Object.values(world.jobs).find((row) => row.job_number === code)
         return found
           ? json(200, found)
@@ -396,6 +399,30 @@ describe('operator screen', () => {
     expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
     expect(posts).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('shows the latest scan when an earlier lookup returns later', async () => {
+    world.holdLookup = { 'J-100': [], MISSING: [] }
+    world.lookupFinished = []
+    renderScreen()
+    const user = userEvent.setup()
+    const box = await screen.findByLabelText('Job number or scan')
+    await user.type(box, 'J-100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    await waitFor(() => expect(world.holdLookup['J-100']).toHaveLength(1))
+    await user.clear(box)
+    await user.type(box, 'MISSING')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    await waitFor(() => expect(world.holdLookup.MISSING).toHaveLength(1))
+    world.holdLookup.MISSING[0]()
+    expect(await screen.findByText('Unknown job.')).toBeInTheDocument()
+    world.holdLookup['J-100'][0]()
+    await waitFor(() => {
+      expect(world.lookupFinished).toContain('J-100')
+      expect(screen.getByText('Unknown job.')).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'J-100' })).not.toBeInTheDocument()
+    })
+    expect(posts).toHaveLength(0)
   })
 
   it('starts a job with one stored key and time', async () => {

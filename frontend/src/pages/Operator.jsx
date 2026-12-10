@@ -99,6 +99,7 @@ export default function Operator() {
   const [now, setNow] = useState(() => Date.now())
   const stationRef = useRef(station)
   stationRef.current = station
+  const scanSerial = useRef(0)
 
   const commands = useCommandQueue({
     username: user?.username,
@@ -219,10 +220,15 @@ export default function Operator() {
     event.preventDefault()
     const code = scan.trim()
     if (!code) return
+    const serial = ++scanSerial.current
+    setScanError('')
     try {
-      selectJob(await api.jobByCode(code))
+      const found = await api.jobByCode(code)
+      if (serial !== scanSerial.current) return
+      selectJob(found)
       setScan('')
     } catch (error) {
+      if (serial !== scanSerial.current) return
       setScanError(error.message || 'That job was not found.')
     }
   }
