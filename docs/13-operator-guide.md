@@ -18,7 +18,11 @@ If the tablet says "Ask a supervisor to choose the workstation on this device", 
 
 Open **Job number or scan**, type the job number, and press Enter. A USB scanner does the same thing: it types the number and sends Enter. The job opens. It does not start.
 
-You can also tap the job in the list, or use **Search jobs**. Search shows the first 50 matches and tells you when there are more. The exact job number still finds that job.
+You can also tap the job in the list, or use **Search jobs**. The list is grouped into **Active**, **Suspended**, and **Completed**. Active means not started or in progress, including a job with downtime in progress. Each row shows the job number, product, operation, workstation, planned quantity, processed quantity, remaining quantity, and status. With an assembly area, the groups show that area. A workstation with no assembly area shows the jobs assigned to it.
+
+Search asks the server and includes suspended and completed jobs. Each group shows 50 jobs at a time. **Next** and **Previous** load another page. The exact job number still finds that job.
+
+A suspended job stays in the list. **Start** on that same job resumes it. The quantity already recorded stays with it. A completed job stays in the list and opens read-only. Its history and quality stay visible. Record output, report downtime, scrap, rework, suspend, and complete are not offered, and the job cannot be reopened.
 
 ![A selected job that has not been started](images/operator/m1a-job-selected.png)
 

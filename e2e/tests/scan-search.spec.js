@@ -39,16 +39,18 @@ test('a scan selects the job and does not start it', async ({ page }) => {
   expect(starts).toEqual([])
 })
 
-test('search shows the first 50 matches and an exact number finds the later job', async ({ page }) => {
+test('search pages on the server and an exact number finds the later job', async ({ page }) => {
   await asOperator(page)
   await page.locator('#job-search').fill('E2E-PAGE')
-  await expect(page.getByText('Showing the first 50 matches. Type more of the job number.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /E2E-PAGE-001/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /E2E-PAGE-055/ })).toHaveCount(0)
-  const page2 = await page.request.get('/api/v1/jobs/?status=open&search=E2E-PAGE&page=2')
+  const page2 = await page.request.get('/api/v1/jobs/?status=active&search=E2E-PAGE&page=2')
   expect(page2.ok()).toBe(true)
   const body = await page2.json()
   expect(body.results.map((job) => job.job_number)).toContain('E2E-PAGE-055')
+  await page.getByRole('button', { name: 'Next active' }).click()
+  await expect(page.getByRole('button', { name: /E2E-PAGE-055/ })).toBeVisible()
   await page.locator('#job-search').fill('E2E-PAGE-055')
   await expect(page.getByRole('button', { name: /E2E-PAGE-055/ })).toBeVisible()
-  await expect(page.getByText('Showing the first 50 matches.')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Next active' })).toHaveCount(0)
 })
