@@ -383,6 +383,8 @@ The words used on the API match the categories already stored. First-pass accept
 
 **Approved rule.** Configurable standard resolution. Preferred hierarchy: (1) product + operation + cell + staffing; (2) product family + operation + cell + staffing; (3) operation + cell + staffing; (4) Learning Mode. Administrators may disable fallback levels. Fallback standards must be approved. Clearly identify the standard source. Continue collecting item-specific observations when using fallback standards. Do not assume all products in a family have equivalent assembly complexity.
 
+The paragraph above is the approved rule. [15 §9](15-remaining-development-roadmap.md#proposed-amendment-to-rule-r15) proposes a later amendment that inserts a workstation override and uses the name Assembly Area for the cell. That proposal is not approved. It does not replace this rule. Standard resolution stays off until an amendment is approved.
+
 **Business purpose.** New products need a target from day one, but a family-level guess must be visible as a guess and must not stop the system learning the real value.
 
 **Approved behaviour.**

@@ -1,8 +1,8 @@
 # 15 – Remaining development roadmap
 
-Planning document only. It was written against `main` at `410864ff858323db8f624d414c7122471584f006` (PR #19). It does not add application code, migrations, APIs, or screens. It does not deploy, and it does not change the Raspberry Pi install in [12](12-raspberry-pi-pilot.md).
+Planning document only. The first version was written against `main` at `410864ff858323db8f624d414c7122471584f006` (PR #19). Shamsham01 approved the sequence in §4 on 2026-12-10, with the decisions recorded in §9, after that version had been merged as `ee6a1d485e2883c7b6bd2b680d1d8f711dc409c3` (PR #20). This update records those decisions. It does not add application code, migrations, APIs, or screens. It does not deploy, and it does not change the Raspberry Pi install in [12](12-raspberry-pi-pilot.md). Implementation waits until this update is merged.
 
-The approved manufacturing rules in [07](07-manufacturing-requirements.md) stay the requirements. This plan says how the remaining work should be sequenced on top of the code that already exists. Where this plan asks for a behaviour the approved rule does not already state, it is marked **needs approval** and is not a change to that rule.
+The approved manufacturing rules in [07](07-manufacturing-requirements.md) stay the requirements. This plan says how the remaining work should be sequenced on top of the code that already exists. A proposed amendment to rule R15 is written in §9. It is not a change to that rule. The approved text in [07](07-manufacturing-requirements.md) stays in force until Shamsham01 approves the amendment.
 
 The milestone numbers in this document (M1 through M8) are this remaining-work sequence. They are not the Phase 1 decisions that [03](03-development-roadmap.md) also labels M1.
 
@@ -18,7 +18,7 @@ The milestone numbers in this document (M1 through M8) are this remaining-work s
 6. [Calendar, participation, handover, and labour](#6-calendar-participation-handover-and-labour)
 7. [Administrator documentation](#7-administrator-documentation)
 8. [Community release](#8-community-release)
-9. [Decisions needed](#9-decisions-needed)
+9. [Decisions](#9-decisions)
 10. [First implementation task](#10-first-implementation-task)
 
 ## 1. Current status
@@ -53,9 +53,9 @@ A physical barcode scanner has not been tested. [14](14-phase-3c-pilot.md) recor
 
 ## 2. Raspberry Pi pilot finding
 
-On 2026-12-10 the site operator reported that the first real Raspberry Pi 5 desk test is complete, and that production tracking, downtime, scrap, and rework were demonstrated on the hardware.
+On 2026-12-10 the site operator reported that the first real Raspberry Pi 5 desk test is complete, and that production tracking, downtime, scrap, and rework were demonstrated on the hardware. Shamsham01 accepted that report as user-reported validation.
 
-That sentence is the operator's report. This agent did not run that test. GitHub CI did not run it. The checks in [12](12-raspberry-pi-pilot.md) and [14](14-phase-3c-pilot.md) stand as written: those sessions did not use a physical Pi. A physical barcode scanner remains not tested. The operator's report did not include a scanner result.
+This agent did not run that test. GitHub CI did not test the hardware. The checks in [12](12-raspberry-pi-pilot.md) and [14](14-phase-3c-pilot.md) stand as written: those sessions did not use a physical Pi. Physical barcode scanning remains unverified. The operator's report did not include a scanner result.
 
 The Pi Compose profile and the install procedure stay as they are. Later milestones do not add services to that profile.
 
@@ -75,6 +75,8 @@ The Pi Compose profile and the install procedure stay as they are. Later milesto
 
 The proposed order was M1 operator experience, M2 catalogue and schedule import, M3 orders and jobs and sessions, M4A calendars, M4B participation, M5 Target Learning, M6 engines, M7 dashboards, M8 reporting and the community release.
 
+Shamsham01 approved that order, including the M2 and M3 split below. Small pull requests. The existing architecture stays. One change of implementation timing sits inside the same order: the operator journey is designed and documented in M1, and it is implemented only in M4B. M1 does not add temporary shift tracking.
+
 M1, M4A, M4B, M5, M6, M7, and M8 stay in that order. Two places in the code make a safer split inside M2 and M3.
 
 **Schedule import waits until an order exists.** A product row can be imported first: `Product`, `ProductFamily`, and `Operation` already exist, and an import that only writes master data cannot copy a processed quantity. A schedule row is different. The only place to put one today is `ProductionJob`, with `external_reference` as a string. The planned quantity then locks at the first production event, and the revision command that rule R16 requires is not built. Splitting or re-homing those rows later would be a repair of live jobs. The safer sequence is: catalogue import, then the order table and the audited plan revision, then schedule import onto orders. A schedule file never silently creates or overwrites a job that already has production events.
@@ -87,27 +89,27 @@ M1, M4A, M4B, M5, M6, M7, and M8 stay in that order. Two places in the code make
 
 **Participation comes before any stored Target Learning observation.** Rule R11 groups observations by staffing, and staffing comes from participation intervals (rule R7). An observation written before those intervals exist would have no staffing key. Backfilling one later would invent it. M5 may be designed earlier. It does not insert an observation row until M4B is in place, and it does not approve an observation until productive time excludes recorded pauses and identified rework time. Rework duration is not stored today. A quality event has no session and does not move the production clock. The first M5 schema change is a rework-time marker that adds no processed quantity. Approval stays manual and stays off until that accounting exists.
 
-**The OEE engines stay independently testable.** Availability needs the calendar and the pause intervals. Quality for OEE is the existing `FPY_V1` ratio, which is already computed and is not itself an OEE figure. Performance needs an approved standard version. The product of the three is official OEE only when all three inputs exist for that period. M6 may land the Availability function as soon as M4A is accepted, with fixture tests and no screen. The dashboard milestone still waits until the engines return an explicit "not available" result.
+**The OEE engines stay independently testable.** Availability needs the calendar and the pause intervals. Quality for OEE is the existing `FPY_V1` ratio, which is already computed and is not itself an OEE figure. Performance needs an approved standard version. Official OEE also needs valid quality data. The product of the three is official OEE only when the calendar, an approved standard, and valid quality data all exist for that period. Availability calculation tests may land as soon as M4A is accepted, with fixtures and no screen. Official OEE still waits for approved cycle-time standards and valid quality data. The dashboard milestone still waits until the engines return an explicit "not available" result.
 
 **Assembly Area is a label, not a migration, in M1.** The hierarchy Site → Department → Assembly Area → Workstation is already possible: `Department` belongs to a site, `AssemblyCell.department` is optional, and `Station.cell` is optional. Events, sessions, and jobs store `cell` as null when no area was chosen. A shared tablet is a workstation with no cell. That is a valid shape. M1 renames the words the operator and administrator see. It does not rename the `AssemblyCell` model, the `cell` columns, or the table. A Django rename would rewrite constraints and historical foreign keys without changing behaviour. It also does not insert an Assembly Area to fill a null. Site → Department → Workstation, with no area, remains valid. A workstation has no department of its own; the department is the area's department, and a workstation with no area has no department. Filters that need a department use that path and show "no department" when the path is empty.
 
 Nothing in this sequence rebuilds job lifecycle, quantity recording, pause, quality dispositions, auth, or the Compose install.
 
 ```
-M1  operator wording and workflow, on the commands that exist
+M1  journey specified; screen labels and suspend reason only. No shift tracking
 M2a product catalogue CSV
 M3a order table (nullable on existing jobs) and the R16 plan revision
 M2b schedule CSV onto orders
 M3b transfer of a suspended job, then split of remaining plan
-M4A shift calendar
-M4B participation, handover, labour time
-M5  Target Learning, approval last
+M4A shift calendar, configured by administrators
+M4B operator journey: START MY SHIFT, participation, handover, labour time
+M5  Target Learning, approval last. Resolution stays off until the R15 amendment
 M6  Availability, Performance, Quality, OEE, ETA
 M7  React dashboards
 M8  reporting views, export, community release docs
 ```
 
-M2a may be reviewed in parallel with the later M1 pull requests. It must not be merged in a way that writes jobs. M6 Availability tests may start after M4A, before M5 finishes. Official Performance and official OEE wait for approved standards.
+M2a may be reviewed in parallel with the later M1 pull requests. It must not be merged in a way that writes jobs. M6 Availability tests may start after M4A, before M5 finishes. Official Performance waits for an approved standard. Official OEE also waits for valid quality data.
 
 ## 5. Milestones
 
@@ -115,54 +117,57 @@ Each milestone below is **planned**. The "reuse" lines are the implemented piece
 
 ### M1 – Operator experience
 
-**Business objective.** An operator records output, downtime, scrap, and rework from the job they are on, and can suspend or finish that job without losing what was already recorded.
+**Business objective.** An operator can see the words for output, downtime, scrap, and rework, and can suspend a job with a reason, without a temporary shift feature. The full shift journey is specified here and built once, in M4B.
+
+**Operator journey, specified here and implemented only in M4B.** The steps are: log in; open or join the current shift; select or confirm the workstation; scan or select the job; start production; record output, downtime, and quality; hand over or end the shift. Administrators configure calendars. Operators do not create shift schedules. The system suggests the shift from the workstation calendar, and the operator confirms START MY SHIFT. That suggestion needs M4A, so M1 does not add a shift picker, a shift id, or a participation row. Login time is not shift start and is not labour start.
 
 **Technical scope.**
-- Primary actions on the work screen: Record Output, Report Downtime, Record Scrap, Record Rework.
+- Primary actions on the work screen, when the later M1 screen pull requests land: Record Output, Report Downtime, Record Scrap, Record Rework.
 - Secondary actions: Suspend Job, Complete Job. Start stays the way a job becomes current.
-- The words change. Report Downtime calls the existing pause command (`JOB_PAUSED`, then a reason, then resume). The pause event stays. The reserved `DOWNTIME_*` types stay unused.
-- Suspend Job is the existing suspend path (`SESSION_SUSPENDED`, job status `SUSPENDED`, session ended, workstation released, history kept). It gains a required reason. That reason is stored on the event. It is not a planned-stop flag and it does not change `classification_status`. Switching jobs keeps the current behaviour: one transaction, end reason `SUSPENDED_SWITCH`, the job stays open. Whether a switch also asks for a typed reason is decision D6.
-- Resume is start of a suspended job. Quantities, quality, downtime, and events stay on the same job.
-- Quality policy is a site setting. **B, explicit confirmation, is the recommended default**, because that is what the screen and `FPY_V1` do now. **A, good by default**, lets the operator move on without tapping first-pass accepted. Units left that way stay unclassified. They are not written as `FIRST_PASS_ACCEPTED` and they are not inspection-confirmed. Official first-pass yield ignores them. This needs approval (decision D4) because rule R6 does not define an assumed-good policy.
-- Scrap and rework are offered on the work screen and call the existing quality commands. The words are Record Rework (`rework_required`), Rework Completed (`rework_accepted`), and Scrap After Rework (`rework_scrap`). First-pass scrap stays the Scrap action. The Quality tab remains as the disposition summary so the current tests still have that screen. Both entry points use one API.
+- Report Downtime is approved. It calls the existing pause command (`JOB_PAUSED`, then a reason, then resume). `JOB_PAUSED` stays the only interruption event. The reserved `DOWNTIME_*` types stay unused.
+- Suspend Job is the existing suspend path (`SESSION_SUSPENDED`, job status `SUSPENDED`, session ended, workstation released, history kept). A suspension reason is mandatory. That reason is stored on the event. It is not a planned-stop flag and it does not change `classification_status`. Job switching is unchanged: one transaction, end reason `SUSPENDED_SWITCH`, the job stays open. Suspended jobs stay discoverable and resumable. Resume is start of that same job. Quantities, quality, downtime, and events stay on it.
+- Quality policies are approved as a direction. The default is explicit confirmation, which is what the screen and `FPY_V1` do now. Good-by-default is a future option. It must not write inspection-confirmed first-pass accepted events (`FIRST_PASS_ACCEPTED` / `FIRST_PASS_GOOD`). The states stay distinct: processed, provisionally accepted, inspection-confirmed, scrap, rework, and unresolved. M1-c is the design of that distinction, then a later implementation. This document is the design. It does not add the category.
+- Processed is the existing production count. Inspection-confirmed is today's first-pass accepted. Scrap is first-pass scrap plus scrap after rework. Rework is rework required, with Rework Completed and Scrap After Rework as the outcomes already stored. Unresolved is today's unclassified quantity: no disposition yet, and not good. Provisionally accepted is only the future good-by-default state. The proposed storage is a new quantity category, not `FIRST_PASS_GOOD` and not the same row as unclassified. First-pass yield uses inspection-confirmed units only. Rule R6 does not name provisionally accepted, so the implementation pull request waits until Shamsham01 approves that category (§9).
+- Scrap and rework on the work screen call the existing quality commands. The words are Record Rework (`rework_required`), Rework Completed (`rework_accepted`), and Scrap After Rework (`rework_scrap`). The Quality tab remains as the disposition summary so the current tests still have that screen.
 - Record Output and Complete show the resulting processed total before the command is sent, and they show whether the entry is an addition or a new cumulative total. A second tap of the same command reuses the idempotency key. The quantity engine is unchanged.
 - A completed job opens read-only. Its history and quality stay visible. The work actions are absent.
-- Suspended jobs are easier to find and start again: the open-job list already returns `SUSPENDED` jobs; the screen gains a clear suspended group and a resume action that calls `start`.
-- User-facing "Assembly Cell" becomes "Assembly Area" in the operator and administrator copy. Workstation stays workstation. No Assembly Area row is created for a workstation that does not have one.
+- User-facing "Assembly Cell" becomes "Assembly Area". The internal model stays `AssemblyCell` through M1. Assembly Area stays optional. Site → Department → Workstation and Site → Department → Assembly Area → Workstation both remain valid. No dummy Assembly Area is created. Workstation stays workstation.
+- Operator job creation stays disabled. `JOB_CREATION_ROLES` continues to refuse `operator`. The future requirements stay on the list for M3d: create a job from an item barcode, look up a production order from a barcode, enter a batch quantity, and select an imported schedule. None of those are built in M1.
 
 **Reuse.** Production commands, quality commands, `JobState`, `PauseInterval`, `job_quality`, the operator shell, `JOB_CREATION_ROLES`, and the existing idempotency behaviour.
 
-**Database changes.** None in the first pull request. A later M1 pull request may add one site setting for the quality policy if it cannot live in the existing environment configuration. It does not add a quantity category. It does not rename `AssemblyCell`. Suspend stores its reason in the existing event `payload` unless a review shows the payload cannot be rebuilt into the projection; only then does a single column get its own pull request.
+**Database changes.** None in M1-a. M1-b stores the suspend reason in the existing event `payload` unless a review shows the payload cannot be rebuilt into the projection; only then does a single column get its own pull request. M1 does not rename `AssemblyCell`. M1 does not add a shift table or a quality category.
 
-**API changes.** The existing command paths stay. Suspend accepts a required reason field. A read of site settings exposes the quality policy. No new disposition endpoint.
+**API changes.** The existing command paths stay. M1-b makes the suspend reason required. No new disposition endpoint and no shift endpoint.
 
-**Frontend changes.** Work-screen actions, dialogs, suspended and completed presentation, and the visible Assembly Area label. The Quality tab stays.
+**Frontend changes.** M1-a and M1-d change labels, dialogs, and the suspended and completed presentation. They do not add START MY SHIFT. The Quality tab stays.
 
-**Dependencies.** None on M2–M8. Depends on the implemented Phase 3 commands.
+**Dependencies.** The screen pull requests depend on the implemented Phase 3 commands. They do not depend on M4A. The shift steps depend on M4A and are built in M4B.
 
 **Pull requests.**
 
 | PR | Scope | Complexity |
 |---|---|---|
-| M1-a | Work-screen actions and words, mapped to existing commands. Dialogs show the resulting total. Suspend still uses today's payload. Assembly Area is a label. Tests extended | Small |
-| M1-b | Required suspend reason on the existing suspend command, with no availability classification. Switch behaviour unchanged unless D6 says otherwise | Small |
-| M1-c | Quality policy setting. Default B. Policy A does not write `FIRST_PASS_ACCEPTED`. Administrator section in [08](08-admin-configuration-guide.md) | Medium if it needs a column, otherwise small |
-| M1-d | Suspended-job grouping, resume, and read-only completed jobs | Small |
+| M1-a | Work-screen words on the existing commands: Record Output, Report Downtime, Record Scrap, Record Rework. Dialogs show the resulting total. Assembly Area is a label. No shift, no participation row, no migration, no new event. Suspend still uses today's payload. Operator job creation stays off | Small |
+| M1-b | Mandatory suspend reason on the existing suspend command, with no availability classification. Job switching unchanged. Suspended jobs stay discoverable and resumable | Small |
+| M1-c | Design of the six quality states, already in this section. Implementation only after the provisional category is approved. That implementation does not write `FIRST_PASS_ACCEPTED` for a provisional unit. Administrator section in [08](08-admin-configuration-guide.md) with the implementation, not before | Design now. Implementation is medium, and only after approval |
+| M1-d | Suspended-job grouping, resume, and read-only completed jobs. No shift control | Small |
 
 **Acceptance criteria.**
-- Record Output of an additional 4, then a cumulative 4, stores one increment of 4 and a rejected or zero-increment second interpretation is visible before save. A replay of the same key does not add 4 again.
-- Report Downtime writes `JOB_PAUSED`. Resume writes `JOB_RESUMED`. The interruption still appears on the supervisor interruption summary. The summary still does not call it Availability.
-- Record Scrap, Record Rework, Rework Completed, and Scrap After Rework match the current quality tests for `scrap`, `rework_required`, `rework_accepted`, and `rework_scrap`. Processed quantity is unchanged. Unclassified units remain unclassified under policy A and under policy B.
-- Suspend Job ends the session, leaves the job `SUSPENDED`, frees the workstation, keeps processed quantity and quality, and stores a reason. A following start at that workstation is allowed. No pause row is reclassified as planned non-production.
+- M1-a writes Report Downtime as `JOB_PAUSED` and does not write `DOWNTIME_STARTED`. The database has no new shift table after M1-a.
+- Record Output of an additional 4, then a cumulative 4, stores one increment of 4. A replay of the same key does not add 4 again.
+- Record Scrap, Record Rework, Rework Completed, and Scrap After Rework match the current quality tests. Processed quantity is unchanged. No command writes provisionally accepted.
+- Suspend Job ends the session, leaves the job `SUSPENDED`, frees the workstation, keeps processed quantity and quality, and stores a reason. Switching jobs still uses `SUSPENDED_SWITCH` and does not ask for that reason. A suspended job can be found and started again.
 - A completed job has no Record Output, Report Downtime, Record Scrap, Record Rework, Suspend, or Complete action.
-- A workstation with no assembly area still records production. The database gains no new `AssemblyCell` row from opening that screen.
+- A workstation with no assembly area still records production. The database gains no new `AssemblyCell` row. The model name is still `AssemblyCell`.
+- An operator still cannot create a job.
 - Existing backend, frontend, and browser tests still pass, plus the new cases above.
 
-**Automated tests.** Extend `backend/tests/test_production_commands.py`, `backend/tests/test_quality.py`, `frontend/src/test/operator.test.jsx`, and the relevant Playwright specs. Add a policy A test that asserts `first_pass_good` stays 0 when the operator does not confirm. Rebuild projections and assert the same totals.
+**Automated tests.** Extend `backend/tests/test_production_commands.py`, `backend/tests/test_quality.py`, `frontend/src/test/operator.test.jsx`, and the relevant Playwright specs. Assert Report Downtime still writes `JOB_PAUSED`, and that no M1 pull request inserts a shift row or a provisionally accepted quantity. Rebuild projections and assert the same totals.
 
-**Migration risks.** A rename of `AssemblyCell` in this milestone would touch every event and session foreign key for a label change. Leaving the stored name avoids that. A quality-policy column must default to explicit confirmation so existing sites do not change meaning on migrate. A suspend reason must not be written into `is_planned_stop` or into a pause classification.
+**Migration risks.** A rename of `AssemblyCell` in this milestone would touch every event and session foreign key for a label change. Leaving the stored name avoids that. A suspend reason must not be written into `is_planned_stop` or into a pause classification. A provisional-acceptance category is not migrated in M1.
 
-**Complexity.** Small overall, medium only if the policy needs a column.
+**Complexity.** Small. The quality-category migration stays out of M1 until the category in §9 is approved.
 
 ### M2 – Administrator bulk import
 
@@ -223,7 +228,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 - M3a adds `ProductionOrder` and a nullable foreign key from job to order. Existing jobs stay valid with a null order. No dummy order is inserted for them. The audited plan revision from rule R16 is the same milestone, in its own pull request before any split: original plan preserved, new plan, time, reason, and user stored as events, rejected when the new plan is below processed quantity. Operators cannot revise.
 - M3b transfer. A suspended job can be started at another authorised workstation. The job id, processed quantity, quality events, and earlier workstation attribution stay. The new session records the new workstation. Operator participation, once M4B exists, stays on the intervals already closed. Until M4B, transfer does not invent participation. Authorised, for the first version, means an active workstation at the same site. A compatibility list (operation allowed at a workstation) is a later pull request, because that table does not exist. The implementation extends `start` with those checks. It does not add a parallel transfer event that also moves quantity.
 - M3c split. Remaining planned quantity becomes a new job linked to the same order. The source job's current plan becomes its processed quantity, through the revision command, with a recorded reason. The new job has processed quantity 0, its own id, and its own job number. Processed quantity, scrap, rework, and production time are not copied. There is no merge.
-- Future operator policies, after the order model and only when an administrator turns them on: scan an item and create a single-unit job (planned quantity defaults to 1), scan an item and enter a batch quantity, scan an existing order, or select an imported job. A repeated scan does not create a second job. The server's idempotency key is the scan plus the resolved item or order, not the operator's click count. `JOB_CREATION_ROLES` today refuses `operator` at process start. Allowing operators to create jobs is an explicit code change to that guard, reviewed on its own, not a silent environment edit. This needs approval (decision D7).
+- Future operator policies, after the order model and only when an administrator turns them on: scan an item and create a single-unit job (planned quantity defaults to 1), scan an item and enter a batch quantity, scan an existing order, or select an imported job. A repeated scan does not create a second job. The server's idempotency key is the scan plus the resolved item or order, not the operator's click count. `JOB_CREATION_ROLES` today refuses `operator` at process start. Allowing operators to create jobs is an explicit code change to that guard, in M3d, not a silent environment edit. Decision 8 keeps that change out of M1.
 
 **Reuse.** `ProductionJob`, `ProductionSession`, `start`, suspend, quantity and quality events, `external_reference` (kept as a free-text note, not as the order key), `creation_key` on jobs, and the plan-lock trigger (the revision command is the only writer that may change a plan after events, and it writes events rather than a silent update).
 
@@ -295,17 +300,17 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 ### M4B – Operator participation
 
-**Business objective.** The site can see who was on a job, hand a job to the next person, and keep labour time separate from the time the job was open.
+**Business objective.** The operator journey specified in M1 is built here, once a calendar can suggest the shift. The site can see who was on a job, hand a job to the next person, and keep labour time separate from the time the job was open.
 
-**Technical scope.** Full behaviour is in [§6.2](#62-participation-handover-and-labour). Authentication session, participation interval, workstation production session, and job lifecycle are four different things. Login time is not labour time. Logout does not complete a job and does not end a production session. That last part is already true and must stay true.
+**Technical scope.** Full behaviour is in [§6.2](#62-participation-handover-and-labour). This is the first milestone that stores a shift on a person. M1 does not do it temporarily. Authentication session, participation interval, workstation production session, and job lifecycle are four different things. Login time is not shift start and is not labour start. Logout does not complete a job, does not end a production session, and is not downtime. Signing out already leaves the session running, and that stays true.
 
 **Reuse.** `recorded_by` on events, personal login, `Actor` and `actor_method`, production sessions, and the rule that signing out leaves the session running.
 
-**Database changes.** One migration for participation intervals: operator, job, workstation, start, end, shift (nullable until a calendar resolves it, then required when M4A returned `ok`), status, and data-quality flags. A unique constraint prevents a second open or overlapping interval for the same operator and the same job. Different operators may overlap.
+**Database changes.** One migration for participation intervals. Each interval stores operator id, scheduled shift id, actual participation start, workstation, timestamp, and data-quality status, plus the job and the actual end when the interval closes. A unique constraint prevents a second open or overlapping interval for the same operator and the same job. Different operators may overlap.
 
-**API changes.** Join, leave, and END MY SHIFT / HANDOVER. Handover closes the outgoing interval, leaves the job, quantities, downtime, and quality in place, and opens the incoming interval when the incoming operator signs in and takes over. The job history stays one job.
+**API changes.** START MY SHIFT, join, leave, and END MY SHIFT / HANDOVER. The server suggests the shift from the workstation calendar. The operator confirms it. Operators cannot create a shift schedule. END MY SHIFT / HANDOVER records the actual participation end, leaves the job unfinished, and leaves quantities, downtime, and quality in place. An incoming operator can take over that unfinished production by confirming their own shift and starting or resuming the same job. The job history stays one job.
 
-**Frontend changes.** Join, leave, and the handover action on the work screen. A visible state when production is running and no operator interval is open. Uncertain intervals are labelled. The screen does not show a labour total as if it were OEE Performance.
+**Frontend changes.** The journey in [§6.2](#62-participation-handover-and-labour): suggested shift, START MY SHIFT, workstation confirmation, job selection, then the M1 recording actions, then handover. A visible state when production is running and no operator interval is open. Uncertain intervals are labelled for reconciliation. The screen does not show a labour total as if it were OEE Performance.
 
 **Dependencies.** M4A, so a resolved shift can be stored. Before any M5 observation row. Before staffing-aware standards.
 
@@ -313,8 +318,8 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 | PR | Scope | Complexity |
 |---|---|---|
-| M4B-1 | Participation intervals, join and leave, overlap rules, production-with-no-operator state | Medium |
-| M4B-2 | END MY SHIFT / HANDOVER. Job stays open. Logout still does not stop production | Medium |
+| M4B-1 | START MY SHIFT from the workstation calendar. Participation intervals with operator, scheduled shift, actual start, workstation, timestamp, and data-quality status. No operator-authored schedules | Medium |
+| M4B-2 | END MY SHIFT / HANDOVER. Actual participation end. Job stays open. Logout is not downtime. Incoming operator can take over. Unattended production is explicit. Uncertain periods are flagged | Medium |
 | M4B-3 | Attribute events to a shift for reporting context. Uncertain quantity attribution keeps `occurred_at` and is flagged. No invented timestamps | Medium |
 
 **Acceptance criteria.** See [§6.2](#62-participation-handover-and-labour).
@@ -334,8 +339,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 - Sources include single-unit entries, a batch, a partial quantity, work that crosses a shift, a staffing change, identified rework time, excluded downtime, and outliers. A batch of 20 is one observation with quantity 20, not 20 observations (rule R1). An entry of several units on a single-unit job is one observation, flagged, as point P1 in [07](07-manufacturing-requirements.md).
 - Productive time is the session time minus recorded pause intervals and minus identified rework time. The same second is not attached to two observations. The accumulation rule in [04 §10](04-data-architecture.md#10-cycle-time-observation-design-documented-not-implemented) is the starting design: a quantity confirmation closes one window.
 - Rework time needs a marker before any observation is approved. The marker does not add processed quantity and does not change `job_quality` counts.
-- Resolution hierarchy requested for this plan: (1) product + operation + workstation + staffing, (2) family + operation + workstation + staffing, (3) operation + workstation + staffing, (4) Learning Mode. Levels can be turned off. Fallback standards are approved standards. The source level is stored on the resolution. Item-specific observations keep being stored when a fallback is used. Family members are not assumed to be equally complex (rule R15's default: level 2 is off until a family is marked comparable).
-- This hierarchy uses the workstation. Approved rule R15 uses the assembly cell. Those keys differ, and many workstations have no cell. Decision D5 has to confirm the key before M5-2 is merged. Until then, observations store both the workstation and the assembly area when one exists, and no standard is resolved.
+- Preferred hierarchy, approved as the direction and not yet a replacement for rule R15: (1) product + operation + Assembly Area + staffing; (2) product + operation + workstation + staffing, only where a workstation-specific override exists; (3) product family + operation + Assembly Area + staffing; (4) operation + Assembly Area + staffing; (5) Learning Mode. Assembly Area is the existing cell. Equivalent workstations share the Assembly Area standard. An override is created only when an administrator approves one. Observations record both the workstation and the Assembly Area when each is available. They do not invent an Assembly Area. The family level stays off until that family is marked comparable. The difference from rule R15, and the smallest amendment, are in §9. Resolution stays off until that amendment is approved.
 - Approved standard cycle time and rolling observed cycle time are separate fields. The rolling value never overwrites an approved version. Minimum observations, rolling window, and data-quality thresholds are settings. A proposed standard is a row waiting for a person. Default approval policy is manual (rule R10). Automatic approval is a later setting, default off. Versions keep effective dates and the observations they used. An unapproved or provisional standard is not available to official OEE.
 
 **Reuse.** Quantity events, pause intervals, sessions, `FPY_V1` (quality stays out of the cycle time), participation from M4B, calendar exclusions from M4A, and the pure-Python engine layout under `backend/engines/`.
@@ -346,7 +350,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 **Frontend changes.** A supervisor review list. Not the M7 dashboard. The operator screen does not show a Performance percentage.
 
-**Dependencies.** M4A and M4B. Rework-time marker before approval. Decision D5 before resolution is enabled.
+**Dependencies.** M4A and M4B. Rework-time marker before approval. The R15 amendment in §9 before resolution is enabled. M5-2 may store workstation and Assembly Area on an observation. It does not resolve a standard.
 
 **Pull requests.**
 
@@ -354,7 +358,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 |---|---|---|
 | M5-1 | Rework-time marker. No processed-quantity change. No observation row | Medium |
 | M5-2 | Observation capture, batch weight 1, no double-counted time, flags. No approval and no resolution | Large |
-| M5-3 | Rolling observed time, proposal, manual approval, versions. Resolution only after D5 | Large |
+| M5-3 | Rolling observed time, proposal, manual approval, versions. Resolution only after the R15 amendment is approved | Large |
 
 **Acceptance criteria.**
 - A batch of 20 processed in one confirmation is one observation with quantity 20 and weight 1.
@@ -362,8 +366,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 - Rework time is excluded from the learning duration by default and is still visible on the observation as excluded time.
 - An outlier is flagged and kept. Rejecting it records the reviewer and leaves the row in place.
 - Approving a standard creates the next version. The previous version's value is unchanged. The rolling average can move while the approved value stays.
-- With no approved standard, resolution is Learning Mode and official Performance is absent.
-- A family fallback is used only when that family is marked comparable and level 2 is enabled.
+- A family fallback is used only when that family is marked comparable. A workstation override is used only when that override has been approved. With no approved standard, the result is Learning Mode and official Performance is absent. Until the R15 amendment is approved, no observation resolves to a standard at all.
 
 **Automated tests.** Engine tests with fixtures for batch weight, partial quantities, pause exclusion, rework exclusion, cross-shift windows, staffing change (two arrangements, two observations), outlier retention, and version immutability. A projection or derivation rebuild reproduces the same observations. No test approves an observation that still has unverified productive time.
 
@@ -382,7 +385,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 - OEE = Availability × Performance × Quality.
 - Operating time and planned production time come from the calendar and from recorded sessions and pauses. Ideal time is processed quantity × the approved standard version effective at that time. Mixed products use each product's own standard. A historical period uses the version effective then, not the version approved later.
 - The same function is the only definition used by M7 and M8.
-- If the calendar is missing or in conflict, if quality inputs are missing, or if an approved standard is missing, the function returns not-available for the figure that needs that input. It does not return 0 or 1. Official OEE requires all three. Performance requires an approved standard. Provisional Target Learning values are not that standard.
+- If the calendar is missing or in conflict, if quality data is missing or not valid, or if an approved standard is missing, the function returns not-available for the figure that needs that input. It does not return 0 or 1. Official OEE requires a calendar, an approved cycle-time standard, and valid quality data. Performance requires an approved standard. Provisional Target Learning values are not that standard. Availability calculation tests may land after M4A, before those other inputs exist.
 - ETA uses remaining quantity, the approved standard, the recent observed rate, planned breaks, the calendar, and the current session state. An estimate from an approved standard and an estimate from the recent observed rate are different results and are labelled differently. An ETA is not an OEE figure.
 - Downtime inside planned production reduces operating time only once the calendar has confirmed the period and the pause classification is no longer `UNVERIFIED`. A reason an operator selected does not, by itself, remove time. Overlapping pauses at one workstation are one loss. Sensor overlap, when sensors exist, uses that same union (rule R4).
 
@@ -523,13 +526,18 @@ Four records stay separate:
 | Production session | The job was active or paused at one workstation |
 | Job lifecycle | Not started, in progress, suspended, or completed |
 
-Login time is not labour time. A person can be signed in and not on a job. A job can be in progress with no participation interval; that state is shown as production with no operator, not as a guessed operator. Logout does not end the production session and does not complete the job.
+The implemented journey, in M4B, follows this order.
 
-Join and leave record the interval. A staffing change is a join or a leave, not a new job. The same operator and the same job cannot have overlapping intervals. Two operators on one job may overlap. Uncertain intervals are flagged and are not converted into productive time.
+1. The operator logs in. The login timestamp is the authentication session. It is not the shift start and it is not the labour start.
+2. The operator opens or joins the current shift. Administrators have configured the calendar. The operator does not create a shift schedule. The system suggests the shift from the workstation calendar. The operator confirms START MY SHIFT. The stored interval has the operator id, the scheduled shift id, the actual participation start, the workstation, the timestamp, and a data-quality status.
+3. The operator selects or confirms the workstation.
+4. The operator scans or selects the job, then starts production.
+5. The operator records output, downtime, and quality with the actions specified in M1.
+6. END MY SHIFT / HANDOVER records the actual participation end. It does not complete the job. Logout is not downtime. The job history continues across shifts. An incoming operator can take over the unfinished production. Unattended production, a job running with no open participation interval, is an explicit state. Uncertain periods are flagged for reconciliation. They are not filled in with guessed productive time.
 
-END MY SHIFT / HANDOVER closes the outgoing participation, leaves the job unfinished, and leaves quantities, downtime, and quality on that job. The incoming person signs in and takes over, which opens their interval. The job history is one job. A shift boundary does not complete the job and does not start a second job by itself.
+A person can be signed in and not on a job. The same operator and the same job cannot have overlapping intervals. Two operators on one job may overlap. A staffing change is a join or a leave, not a new job.
 
-Events are attributed to the shift that contains their `occurred_at` when the calendar can resolve that workstation. A job that spans shifts keeps one history and appears in each shift's time. A downtime interval that crosses a boundary is split for the report and kept as one pause. A quantity stays at the timestamp it was recorded. If the shift that produced it is uncertain, the original timestamp remains and the quantity is flagged `uncertain_shift_attribution` (decision 2). No historical output timestamp is invented. A supervisor may later add an attribution event that references the original and does not replace it. Affected shift-level OEE stays provisional until that is resolved. Whole-job totals do not wait for it.
+Events are attributed to the shift that contains their `occurred_at` when the calendar can resolve that workstation. A job that spans shifts keeps one history and appears in each shift's time. A downtime interval that crosses a boundary is split for the report and kept as one pause. A quantity stays at the timestamp it was recorded. If the shift that produced it is uncertain, the original timestamp remains and the quantity is flagged `uncertain_shift_attribution` (manufacturing decision 2 in [07](07-manufacturing-requirements.md)). No historical output timestamp is invented. A supervisor may later add an attribution event that references the original and does not replace it. Affected shift-level OEE stays provisional until that is resolved. Whole-job totals do not wait for it.
 
 Labour time is the sum of participation intervals, with one operator's own overlaps counted once (rule R7). Two operators for 30 minutes are 30 minutes of production elapsed time and 60 minutes of labour. Labour productivity uses labour time. OEE Performance uses productive production time. It does not use the summed labour minutes.
 
@@ -556,11 +564,11 @@ Settings already specified here, all **planned**:
 
 | Setting | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
-| Quality policy | Chooses whether the work screen treats untouched units as needing an explicit good confirmation | B, explicit confirmation | A site that records scrap and rework only, and does not tap good for every unit | Policy A leaves those units unclassified. First-pass yield does not count them as good | Treating policy A as first-pass good would overstate Quality | Example Site, policy B: 4 processed and 3 confirmed good is FPY 3/4. The last unit stays unclassified |
+| Quality policy | Chooses explicit confirmation or, later, good-by-default | Explicit confirmation | A site that records scrap and rework only, after the provisional category in §9 is approved | Explicit confirmation writes inspection-confirmed first-pass accepted. Good-by-default would store provisionally accepted, which is not in the first-pass yield numerator | Writing good-by-default as `FIRST_PASS_ACCEPTED` would overstate Quality | Example Site, explicit confirmation: 4 processed and 3 inspection-confirmed is FPY 3/4. The last unit stays unresolved |
 | Catalogue import commit mode | Whether a file with any invalid row is rejected as a whole | Reject the whole file | A large file where partial loads are reviewed one group at a time | None until jobs are created from the imported master data | A partial load can create families the administrator did not notice | A 2,000-row CSV with one unknown family commits nothing |
-| Operator job creation | Whether operators may create a job from a scan or a selection | Off. The process refuses `operator` in `JOB_CREATION_ROLES` | Only after decision D7, and only by the reviewed code change | Extra jobs become extra processed totals if scans repeat | A repeated scan creating a second job double-counts the order | Scan of item `A100` twice creates one single-unit job |
+| Operator job creation | Whether operators may create a job from an item barcode, an order barcode, a batch quantity, or an imported schedule | Off. The process refuses `operator` in `JOB_CREATION_ROLES`. Stays off in M1 | Only in M3d, after a reviewed change to that guard | Extra jobs become extra processed totals if scans repeat | A repeated scan creating a second job double-counts the order | Scan of item `A100` twice creates one single-unit job |
 | Standard approval | Who may copy a rolling observed time into an approved version | Manual | A later phase may add automatic approval | Official Performance uses only approved versions | Automatic approval would change the meaning of 100% Performance without a person | Rolling 90 seconds, approved standard still 120 seconds |
-| Fallback levels | Which standard keys may be used when a more specific key has no approved standard | Level 2 off until the family is marked comparable. Levels 1 and 3 on. Level 4 is Learning Mode | When a family really shares one assembly method | Performance uses the named level | An unmarked family fallback treats unlike products as the same | Family `WIDGETS` unmarked: a new product stays in Learning Mode |
+| Fallback levels | Which standard keys may be used when a more specific approved standard is missing. Resolution stays off until the R15 amendment in §9 is approved | Assembly Area standard first. Workstation override only when one has been approved. Family level off until the family is marked comparable. Otherwise Learning Mode | When a family really shares one assembly method, or one workstation is genuinely different from the others in its area | Performance uses the named level. Equivalent workstations share the Assembly Area standard | An unmarked family fallback, or an automatic per-workstation standard, treats unlike work as the same or splits equivalent work apart | Family `WIDGETS` unmarked: a new product stays in Learning Mode. Two benches in one area share that area's standard unless an override exists |
 
 ## 8. Community release
 
@@ -583,24 +591,59 @@ M8 collects the operator-facing and administrator-facing set. Pieces that alread
 
 The release does not require Power BI, a cloud account, MQTT, or Grafana. The minimum Compose file stays the three long-running services plus the existing one-shot setup containers.
 
-## 9. Decisions needed
+## 9. Decisions
 
-These need Shamsham01's approval before the pull request that depends on them is opened. This roadmap does not implement them.
+Shamsham01 approved the following on 2026-12-10. They are recorded here. They do not by themselves change the approved wording of a manufacturing rule. Implementation still waits until this documentation update is merged.
 
-| Id | Decision | Recommendation |
-|---|---|---|
-| D1 | Confirm the sequence in §4, in particular schedule import after the order table, and split after the R16 revision command | Adopt it. Importing schedules as jobs now would lock plans that the code cannot legally revise |
-| D2 | User-facing Report Downtime while the stored event remains `JOB_PAUSED` | Adopt it. A second downtime event type would split the interruption record rule R12 and rule R4 already describe |
-| D3 | User-facing Assembly Area, stored model still `AssemblyCell`, no dummy areas, no table rename in M1 | Adopt it. The optional hierarchy is already in the foreign keys |
-| D4 | Quality policy A never writes `FIRST_PASS_ACCEPTED`. Default remains policy B | Adopt it. It keeps `FPY_V1` and the current "unclassified is not good" behaviour |
-| D5 | Standard resolution key: workstation, as this plan states, or assembly cell, as rule R15 states | Approve a key before M5-3. Observations can store both. Resolution stays off until the choice is made. A cell-only key cannot serve a workstation that has no assembly area without a dummy area |
-| D6 | A required reason on explicit Suspend Job. Switch keeps today's confirmation and `SUSPENDED_SWITCH` | Adopt the suspend reason. Leave switch as it is unless a typed reason on every switch is wanted |
-| D7 | Operators creating jobs from a scan or a selection | Leave off until a later reviewed change to `JOB_CREATION_ROLES`. The current process refuses `operator` |
-| D8 | M6 Availability tests may merge after M4A, before Target Learning is finished. Official OEE still waits for approved standards | Adopt it. The function is independently testable and it keeps the dashboard honest |
-| D9 | The operator's Pi report in §2 is accepted as a report, and the earlier "physical Pi not tested by CI" lines stay | Adopt it. The scanner stays not tested |
+| # | Approved decision |
+|---|---|
+| 1 | The sequence in §4. Small pull requests. The existing architecture stays |
+| 2 | The operator journey is designed in M1 and implemented only in M4B. M1 adds no temporary shift tracking. Administrators configure calendars. Operators do not create shift schedules. The system suggests the shift; the operator confirms START MY SHIFT. Login time is not shift start or labour start. END MY SHIFT / HANDOVER records the actual end, does not complete the job, and logout is not downtime. Job history continues. An incoming operator can take over unfinished production. Unattended production is explicit. Uncertain periods are flagged for reconciliation |
+| 3 | Report Downtime. `JOB_PAUSED` stays the only interruption event |
+| 4 | Assembly Area is the user-facing name. Internal `AssemblyCell` stays through M1. Assembly Area stays optional. Both hierarchies remain valid. No dummy areas |
+| 5 | Quality policies. Default is explicit confirmation. Good-by-default is a future option and must not write inspection-confirmed first-pass accepted events. Processed, provisionally accepted, inspection-confirmed, scrap, rework, and unresolved stay distinct. M1-c is design, then implementation |
+| 6 | The preferred standard hierarchy in M5. Where it differs from rule R15, the amendment below is the proposal. Resolution stays off until that amendment is approved |
+| 7 | Suspension reasons are mandatory. Job switching is unchanged in M1. Suspended jobs stay discoverable and resumable |
+| 8 | Operator job creation stays disabled in M1. Future requirements remain: item barcode job creation, production-order barcode lookup, batch quantity entry, and imported schedules |
+| 9 | Availability calculation tests may land after calendars. Official OEE still needs approved cycle-time standards and valid quality data |
+| 10 | The physical Pi desk test is user-reported validation. CI did not test the hardware. Physical barcode scanning remains unverified |
+
+### Proposed amendment to rule R15
+
+Rule R15, as approved, says the preferred hierarchy is:
+
+1. product + operation + cell + staffing
+2. product family + operation + cell + staffing
+3. operation + cell + staffing
+4. Learning Mode
+
+Observations are stored against product + operation + cell + staffing. The approved text in [07](07-manufacturing-requirements.md) is unchanged.
+
+The preferred hierarchy in decision 6 is:
+
+1. product + operation + Assembly Area + staffing
+2. product + operation + workstation + staffing, only where a workstation-specific override exists
+3. product family + operation + Assembly Area + staffing
+4. operation + Assembly Area + staffing
+5. Learning Mode
+
+Assembly Area is the existing cell, so level 1 is the same key as R15's level 1 under a new name. The conflict is the inserted workstation override, which moves the family level, the operation level, and Learning Mode down by one. R15 has no workstation key. The proposal also stores the workstation on the observation as well as the Assembly Area, when each is available. Equivalent workstations share the Assembly Area standard. A workstation with no Assembly Area and no approved override resolves to Learning Mode. No dummy area is created. The family level stays unused until that family is marked comparable, which is the existing R15 safeguard applied to the new level 3.
+
+**Smallest amendment, not yet approved.** Replace only the preferred-hierarchy sentence, and the two behaviour sentences that number the levels and name the observation key, with:
+
+> Preferred hierarchy: (1) product + operation + Assembly Area + staffing; (2) product + operation + workstation + staffing, only where an administrator has approved a workstation-specific override; (3) product family + operation + Assembly Area + staffing; (4) operation + Assembly Area + staffing; (5) Learning Mode. Assembly Area is the existing cell. Try levels 1 → 4 in order and use the first approved standard; if none, the job runs in Learning Mode. Observations store the workstation and the Assembly Area when each is available, including when a fallback standard was used. Equivalent workstations share the Assembly Area standard.
+
+Everything else in R15 stays: administrators may disable fallback levels, fallback standards must be approved, the source level is identified, item-specific observations continue, and products in a family are not assumed to be equally complex. Standard resolution is not implemented until Shamsham01 approves this amendment.
+
+### Still needs approval
+
+| Item | Why it is still open |
+|---|---|
+| The R15 amendment above | Decision 6 adopts the hierarchy as the plan and keeps resolution off until the rule text is approved. [07](07-manufacturing-requirements.md) must not be edited to match until then |
+| A stored category for provisionally accepted | Decision 5 requires that state to stay distinct from unresolved and from inspection-confirmed. Rule R6 does not name it. The proposed storage is a new quantity category that is not `FIRST_PASS_GOOD`. The implementation pull request for M1-c does not open until that category is approved |
 
 ## 10. First implementation task
 
-After this plan is approved, the first code change is **M1-a**: the work-screen actions and words, calling the commands that already exist, with no migration and no new event type. Record Output, Report Downtime, Record Scrap, and Record Rework become the primary actions. Suspend Job and Complete Job stay secondary. Report Downtime calls pause. The scrap and rework actions call the existing quality commands. Dialogs show the total the command would store. Assembly Area is a label. The Pi profile is not edited.
+After this documentation update is merged, the first code change is **M1-a**. It puts Record Output, Report Downtime, Record Scrap, and Record Rework on the work screen and calls the commands that already exist. Report Downtime writes `JOB_PAUSED`. Assembly Area is a label. The internal name stays `AssemblyCell`. Dialogs show the total the command would store. There is no migration, no new event type, no shift, no START MY SHIFT, and no participation row. Suspend Job and Complete Job stay secondary, and Suspend still uses today's payload until M1-b. Operator job creation stays off. The Pi profile is not edited.
 
 That task is not part of this pull request.

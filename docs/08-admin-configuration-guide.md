@@ -298,7 +298,7 @@ In the Django admin: **Product families** (groups of similar products), **Produc
 
 | | |
 |---|---|
-| What it will do | Allows a new product to borrow its family's approved target until it has its own (rule R15). |
+| What it will do | Allows a new product to borrow its family's approved target until it has its own (rule R15). A proposed extra workstation-override level is described in [15 §9](15-remaining-development-roadmap.md#proposed-amendment-to-rule-r15). It is not part of this setting, and it does not change rule R15. |
 | Recommended default | **Off** for every family (products are not assumed to be equally complex). |
 | When to change it | Only for families whose products really take about the same time. |
 | Effect on production metrics | Performance for new products is calculated from the family target instead of being blank. |
