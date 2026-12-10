@@ -187,7 +187,7 @@ Timestamps are not an ordering key. The events of one command share `occurred_at
 
 ### 3.5 Not in Phase 3
 
-Calendars and shifts (Phase 4), shift attribution (Phase 4), sensor and MQTT downtime (Phase 4; a manual interruption is the pause projection, §6), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7). Official Availability is not calculated. Quality dispositions are recorded by the Phase 3c API (§7.4). The operator screen does not record them. A correction command for a quality event, a separate rework duration and serial numbers are not built.
+Calendars and shifts (Phase 4), shift attribution (Phase 4), sensor and MQTT downtime (Phase 4; a manual interruption is the pause projection, §6), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7). Official Availability is not calculated. Quality dispositions are recorded by the Phase 3c API (§7.4) and on the operator screen's Quality tab. A correction command for a quality event, a separate rework duration and serial numbers are not built.
 
 ## 4. State machines
 
@@ -414,7 +414,7 @@ The partial unique indexes (§3.2) are a backstop only. They reject a second cur
 
 ## 11. Quantity handling
 
-- Phase 3a records **processed** quantities. Phase 3c records first-pass good, rework and scrap against those units (§7.4), using the existing categories. The quality commands do not add processed quantity. The operator screen does not record dispositions yet.
+- Phase 3a records **processed** quantities. Phase 3c records first-pass good, rework and scrap against those units (§7.4), using the existing categories. The quality commands do not add processed quantity. The operator screen records the same dispositions on the Quality tab and does not add processed quantity either.
 - `ADDITIONAL n`: increment = n.
 - `CUMULATIVE t`: increment = t − current total; t must be greater than the current total (equal is a no-op, rejected as `validation_error` to avoid empty events). At completion, a final cumulative quantity equal to the recorded total confirms it: the job completes and no quantity event is recorded.
 - Limits: one entry adds at most `max_per_entry`, and a job's total (and any cumulative value) is at most `max_total`, both configurable (§3.3). The per-entry limit never stops a cumulative entry on a large job.
@@ -443,7 +443,7 @@ Phase 3 has no calendar. It guarantees what shift reporting will need later:
 
 ## 14. Operator workflow
 
-Operators sign in with their own account (Decision 5); the signed-in name is shown on every screen, and signing out does not end production sessions. Slice 5 implements the screens below at `/operator`. A scan selects a job and does not start it. Scan-to-start is not available. The screen does not show OEE, an ETA, a learned target, sensors, scrap, rework, shifts, more than one person on a job, or parallel jobs. A waiting action keeps its original key, body and time, and is sent again only for the same person. Screens (React, touch-first, large targets, no metrics beyond progress):
+Operators sign in with their own account (Decision 5); the signed-in name is shown on every screen, and signing out does not end production sessions. Slice 5 implements the screens below at `/operator`. A scan selects a job and does not start it. Scan-to-start is not available. The screen records scrap and rework on the Quality tab. It does not show OEE, an ETA, a learned target, sensors, shifts, more than one person on a job, or parallel jobs. Unclassified units are not shown as good, and unresolved rework is not accepted or scrapped when the job is completed. There is no correction workflow. A waiting action keeps its original key, body and time, and is sent again only for the same person. Screens (React, touch-first, large targets, no metrics beyond progress):
 
 1. **Workstation setup** (once per device, administrator or supervisor): pick the workstation; stored in the browser's local storage, changeable from a menu.
 2. **Job list:** open jobs assigned to this workstation; a search box; a scan field that accepts keyboard-wedge scanners (a scan is typed text followed by Enter, so it works with or without a scanner, R2). Selecting a job opens the job panel.

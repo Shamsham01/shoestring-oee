@@ -1,3 +1,57 @@
+const QUALITY_WORDS = {
+  FIRST_PASS_GOOD: 'First-pass accepted',
+  REWORK_REQUIRED: 'Rework required',
+  REWORK_ACCEPTED: 'Rework accepted',
+  FIRST_PASS_SCRAP: 'Scrapped',
+  REWORK_SCRAP: 'Rework scrapped',
+}
+
+export const QUALITY_ACTIONS = {
+  first_pass_accepted: {
+    path: '/quality/first-pass-accepted/',
+    title: 'First-pass accepted',
+    verb: 'Save first-pass accepted',
+    needsReason: false,
+    confirm: false,
+    bucket: 'unclassified',
+  },
+  scrap: {
+    path: '/quality/scrap/',
+    title: 'Scrap',
+    verb: 'Confirm scrap',
+    needsReason: true,
+    confirm: true,
+    disposition: 'FIRST_PASS_SCRAP',
+    bucket: 'unclassified',
+  },
+  rework_required: {
+    path: '/quality/rework-required/',
+    title: 'Rework required',
+    verb: 'Save rework required',
+    needsReason: true,
+    confirm: false,
+    disposition: 'REWORK_REQUIRED',
+    bucket: 'unclassified',
+  },
+  rework_accepted: {
+    path: '/quality/rework-accepted/',
+    title: 'Rework accepted',
+    verb: 'Save rework accepted',
+    needsReason: false,
+    confirm: false,
+    bucket: 'rework',
+  },
+  rework_scrap: {
+    path: '/quality/rework-scrap/',
+    title: 'Rework scrap',
+    verb: 'Confirm rework scrap',
+    needsReason: true,
+    confirm: true,
+    disposition: 'REWORK_SCRAP',
+    bucket: 'rework',
+  },
+}
+
 const EVENT_WORDS = {
   JOB_STARTED: 'Started',
   JOB_PAUSED: 'Paused',
@@ -30,6 +84,10 @@ export function describeEvent(event) {
     const reason = event.reason_name || 'the chosen reason'
     return `${when} Pause reason set to ${reason}${who}.`
   }
+  if (QUALITY_WORDS[event.quantity_category]) {
+    const reason = event.reason_name ? ` (${event.reason_name})` : ''
+    return `${when} ${QUALITY_WORDS[event.quantity_category]}: ${event.quantity}${reason}${who}.`
+  }
   const verb = EVENT_WORDS[event.event_type] || 'Recorded'
   return `${when} ${verb}${who}${where}.`
 }
@@ -49,6 +107,34 @@ export function statusLabel(job) {
 
 export function progressText(job) {
   return `${job.processed_total} of ${job.planned_quantity}`
+}
+
+export function qualityAvailable(account, action) {
+  if (!account || !action) return 0
+  const value = action.bucket === 'rework' ? account.rework_unresolved : account.unclassified
+  return Number.isInteger(value) && value > 0 ? value : 0
+}
+
+export function qualityProblem({ value, available }) {
+  if (!Number.isInteger(value) || value < 1) return 'Enter at least 1.'
+  if (value > 1000000) return 'Enter 1,000,000 or less.'
+  if (value > available) {
+    return available < 1
+      ? 'No units are waiting for this record.'
+      : `Enter ${available} or fewer. Only that many units are waiting.`
+  }
+  return ''
+}
+
+export function ratioLabel(ratio) {
+  if (!ratio || !Number.isInteger(ratio.numerator) || !Number.isInteger(ratio.denominator)) {
+    return 'Not available'
+  }
+  return `${ratio.numerator} of ${ratio.denominator}`
+}
+
+export function dispositionLabel(category) {
+  return QUALITY_WORDS[category] || category || ''
 }
 
 export function quantityProblem({ method, value, processed }) {

@@ -30,6 +30,13 @@ jobs = [
     ("E2E-SCAN", "ST-01", "BATCH", 6),
     ("E2E-DONE", "ST-01", "BATCH", 2),
     ("E2E-OTHER", "ST-02", "BATCH", 3),
+    ("E2E-QUAL", "ST-01", "BATCH", 10),
+    ("E2E-QUAL-UNIT", "ST-01", "SINGLE_UNIT", 1),
+    ("E2E-QUAL-OPEN", "ST-01", "BATCH", 4),
+    ("E2E-QUAL-LEFT", "ST-01", "BATCH", 8),
+    ("E2E-QUAL-REWORK", "ST-01", "BATCH", 3),
+    ("E2E-QUAL-RETRY", "ST-01", "BATCH", 6),
+    ("E2E-QUAL-SHOW", "ST-01", "BATCH", 4),
 ]
 jobs.extend((f"E2E-PAGE-{index:03d}", "ST-01", "BATCH", 1) for index in range(1, 56))
 

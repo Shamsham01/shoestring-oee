@@ -78,10 +78,22 @@ If your sign-in has ended, sign in as yourself and the waiting action is sent. I
 
 Signing out does not stop the job. Restarting the system does not change the job or the quantity already saved.
 
+## Quality
+
+Open the job and press **Quality**. This is available after at least one unit has been processed, including while the job is paused or after it is completed. Until then, the tab says that nothing is counted as good.
+
+The tab shows processed, first-pass accepted, final accepted, scrap, rework required, rework accepted, unclassified, rework still waiting, and unresolved. It also shows first-pass yield, final yield, scrap rate and rework rate as "N of D", or "Not available" when the server did not return a rate. Unclassified units are not good. Rework still waiting is not accepted and is not scrap. Completing a job does not change those figures.
+
+The buttons are **First-pass accepted**, **Scrap**, **Rework required**, **Rework accepted** and **Rework scrap**. Quantity uses the number pad. Scrap, rework required and rework scrap need a reason from the list a supervisor configured. Scrap and rework scrap also ask you to confirm before anything is saved. First-pass accepted does not ask for a reason.
+
+A quality record does not increase the processed quantity. It cannot be edited or deleted. There is no correction on this screen. If a record was wrong, leave it and tell a supervisor. The waiting banner works the same way as for production: **Try again** sends the same record again and does not create a second one.
+
+A supervisor or administrator opens **Dashboard**, then **Quality**, for the totals across jobs. The filters are workstation, job number, product, operation, reason and a date range. A reporting sign-in cannot open that summary.
+
 ## What this screen does not do
 
 The operator screen does not show OEE, an ETA, a learned target, or a split of time. The name in the top bar is the product name. It is not a calculated figure.
 
-Also not on this screen: creating a job, changing the planned quantity, sensors, scrap, rework, shifts, more than one person on a job, or two jobs running at once. Scan does not start a job. Those are later work, or they are done by a supervisor elsewhere.
+Also not on this screen: creating a job, changing the planned quantity, sensors, shifts, more than one person on a job, two jobs running at once, or a way to correct a quality record. Scan does not start a job. Those are later work, or they are done by a supervisor elsewhere.
 
 Supervisors create jobs, products, workstations and pause reasons as described in [08](08-admin-configuration-guide.md).

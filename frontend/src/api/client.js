@@ -95,6 +95,12 @@ export const api = {
   interruptions: (params, signal) => request(query('/interruptions/', params), { signal }),
   interruptionSummary: (params, signal) => request(query('/interruptions/summary/', params), { signal }),
   reasons: (signal) => request(query('/reason-codes/', { kind: 'PAUSE', page_size: 100 }), { signal }),
+  products: (params, signal) => request(query('/products/', params), { signal }),
+  operations: (params, signal) => request(query('/operations/', params), { signal }),
+  jobQuality: (id, signal) => request(`/jobs/${id}/quality/`, { signal }),
+  qualityEvents: (id, signal) => request(query(`/jobs/${id}/quality/events/`, { page_size: 50 }), { signal }),
+  qualityReasons: (params, signal) => request(query('/quality/reasons/', { page_size: 100, ...params }), { signal }),
+  qualitySummary: (params, signal) => request(query('/quality/summary/', params), { signal }),
   /** Send one stored command. The key and body, including occurred_at, are the caller's. */
   command: (command, signal) => request(command.path, {
     method: 'POST',
