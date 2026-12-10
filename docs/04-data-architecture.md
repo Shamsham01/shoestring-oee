@@ -19,7 +19,9 @@ Sections 1–6 are the **original Phase 1 proposal**, kept unchanged except for 
 
 Implemented in Phase 2: master data, production jobs, the event store with idempotency, immutability trigger and projection registry, the watermark mechanism and the pure-Python quantity model. Not implemented in Phase 2: the event ingest API, projections, a calendar, standards, observations, OEE, reporting views and the export API.
 
-Phase 3a added the production command API and the job, session and pause projections. A manual interruption is that pause (`jobs_pauseinterval`): one row per `JOB_PAUSED`, closed by resume, by suspending the session, or by completing it. The row is rebuilt from the events. It is not a second event and not a second table. The read API separates production elapsed time, recorded interruption time and net productive time. Scheduled non-production is 0 until a calendar can confirm a planned reason. Choosing a planned reason does not remove the time. Official Availability and OEE are not calculated. Still not implemented: calendars, sensor or MQTT downtime, scrap and rework recording, standards, observations, OEE, reporting views and the export API.
+Phase 3a added the production command API and the job, session and pause projections. A manual interruption is that pause (`jobs_pauseinterval`): one row per `JOB_PAUSED`, closed by resume, by suspending the session, or by completing it. The row is rebuilt from the events. It is not a second event and not a second table. The read API separates production elapsed time, recorded interruption time and net productive time. Scheduled non-production is 0 until a calendar can confirm a planned reason. Choosing a planned reason does not remove the time. Official Availability and OEE are not calculated.
+
+Phase 3c records quality dispositions of units already processed. `job_quality` is one projection row per job (processed total and the five disposition counts). It is rebuilt from events and is not a second production count. A quality event has no production session, so it does not change production time and does not make a workstation look as if it has unfolded production history. Still not implemented: calendars, sensor or MQTT downtime, a quality correction command, a timed rework interval, serial tracking, the operator quality screen, standards, observations, OEE, reporting views and the export API.
 
 ## 1. Data ownership and authoritative sources
 
@@ -221,7 +223,11 @@ Identities, which the pure-Python engine (`backend/engines/quantities.py`) enfor
 - final accepted = first-pass good + reworked and accepted ≤ processed
 - first-pass yield (FPY) = first-pass good ÷ processed; final yield = final accepted ÷ processed
 
-Rework never increases processed, and a reworked unit never appears in first-pass good. Inconsistent data (dispositions exceeding processed, rework outcomes exceeding rework required) is stored and reported with data-quality flags rather than rejected, because shop-floor data is often incomplete. FPY is withheld when the counts are inconsistent.
+Rework never increases processed, and a reworked unit never appears in first-pass good. A quality command rejects a disposition that would exceed the units still unclassified, or a rework outcome that would exceed rework still required, and stores nothing. The pure summary still flags those shapes and withholds the rates when a filtered window does not balance, because a report must not show a confident FPY from inconsistent counts. Units with no disposition stay unclassified. They are not treated as good.
+
+The stored category names are the ones in the table. First-pass accepted on the API is `FIRST_PASS_GOOD`. Scrap on the API is first-pass scrap plus rework scrap. Unclassified and unresolved rework are remainders, not events. There is no in-progress event: those units stay in rework required until they are accepted or scrapped, so the original rework event is kept and the unit is not counted twice.
+
+A quality event is `FIRST_PASS_ACCEPTED`, `REWORK_RECORDED` or `SCRAP_RECORDED`. It carries the job, workstation, quantity, category, reason, operator, server timestamp and idempotency key. It does not carry a production session or a job or station sequence. Recording it does not change the production clock. Rework duration is not invented. A later event can mark a rework interval without adding processed quantity. A wrong quality event cannot be edited or deleted. A correction command (`EVENT_CORRECTED` / `EVENT_VOIDED` for quality) is not built yet.
 
 How the model covers the required cases:
 

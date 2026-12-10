@@ -160,24 +160,27 @@ Terms: a **job** is a planned piece of work (product, operation, planned quantit
 
 **Business purpose.** Rework hides lost capacity. Counting a reworked unit as good first time flatters quality; counting it twice inflates output.
 
-**Approved behaviour.** Implemented as the Phase 2 quantity model ([04 §7](04-data-architecture.md#7-production-quantity-model), `engines/quantities.py`):
+**Approved behaviour.** Implemented as the Phase 2 quantity model ([04 §7](04-data-architecture.md#7-production-quantity-model), `engines/quantities.py`) and recorded by the Phase 3c quality commands:
 - processed = first-pass good + rework required + first-pass scrap + awaiting disposition;
 - final accepted = first-pass good + reworked-and-accepted;
 - scrap = first-pass scrap + rework scrap;
 - OEE Quality (default) = First Pass Yield = first-pass good ÷ processed;
 - final yield = final accepted ÷ processed, reported separately.
 
-**Configuration options.** Quality definition used for OEE (planned; default `FPY_V1`; alternatives must have a distinct label and version, for example `FINAL_YIELD_V1`).
+The words used on the API match the categories already stored. First-pass accepted is `FIRST_PASS_GOOD`. Scrap is the sum of `FIRST_PASS_SCRAP` and `REWORK_SCRAP`. Units still awaiting a first disposition are unclassified, not good, and are not an event. Rework that is required but not yet accepted or scrapped is unresolved rework. There is no separate in-progress event: moving those units out of "required" before the outcome would drop them from the rework count or count them twice.
 
-**Data requirements.** Quantity events by category (`FIRST_PASS_GOOD`, `REWORK_REQUIRED`, `FIRST_PASS_SCRAP`, `REWORK_ACCEPTED`, `REWORK_SCRAP`; already in the event schema). OEE results store the quality definition and version used.
+**Configuration options.** Quality definition used for OEE (planned; default `FPY_V1`; alternatives must have a distinct label and version, for example `FINAL_YIELD_V1`). Scrap and rework reasons are master data: code, name, description, category, active, operator-selectable, and the dispositions they apply to. An optional parent is stored for a later hierarchy and is not used when recording.
 
-**Validation safeguards.** Dispositions exceeding processed units, or rework outcomes exceeding rework required, are flagged (`dispositions_exceed_processed`, `rework_outcomes_exceed_rework_required`) and FPY is withheld rather than shown wrongly. A reworked unit never adds to processed.
+**Data requirements.** One append-only event per disposition, with job, workstation, quantity, category, reason (required for scrap, rework required and rework scrap), operator, server time and an idempotency key. The event does not carry a production session and does not change processed quantity. OEE results, when they exist, store the quality definition and version used. The figures reported now are labelled `FPY_V1`.
+
+**Validation safeguards.** A command that would scrap or accept more units than are still unclassified, or accept or scrap more rework than is still required, is rejected inside the transaction and stores nothing. The same unit cannot be both scrapped and finally accepted. A retry of the same idempotency key does not count the unit twice. Two commands cannot take the same remaining unit. The pure summary still flags a window that does not balance (`dispositions_exceed_processed`, `rework_outcomes_exceed_rework_required`) and withholds the rates. A reworked unit never adds to processed. Missing quality data stays unresolved.
 
 **Acceptance criteria.**
-1. 10 processed, 8 good, 2 rework, then 1 rework accepted and 1 rework scrap gives FPY 80 %, final yield 90 %, scrap 1, processed 10. (Covered by existing tests in `tests/test_quantities.py`.)
-2. Every OEE figure shows which quality definition produced it.
+1. 10 processed, 8 good, 2 rework, then 1 rework accepted and 1 rework scrap gives FPY 80 %, final yield 90 %, scrap 1, processed 10. (Covered by `tests/test_quantities.py`.)
+2. 10 processed, 7 first-pass good, 2 rework required, 1 first-pass scrap, then both rework units accepted: processed stays 10, final accepted is 9, scrap is 1, FPY is 7/10, final yield is 9/10. (Covered by `tests/test_quality.py`.)
+3. Every OEE figure shows which quality definition produced it. The quality API reports `quality_definition: FPY_V1` and does not calculate OEE.
 
-**Implementation phase.** Model: Phase 2 (done). Recording: Phase 4. OEE use: Phase 7.
+**Implementation phase.** Model: Phase 2 (done). Recording API: Phase 3c (done). Operator screen, a correction command for a wrong quality event, a separate rework duration, serial tracking and OEE: not in this release. Operators cannot edit or delete a quality event. A wrong event needs a later correction command. Rework time is not invented; production time accounting is unchanged. A later event can mark a rework interval without adding processed quantity.
 
 ### R7 – Multiple operators
 
@@ -449,7 +452,7 @@ These apply to every rule and every phase.
 | R3 Quantity | All | | | | |
 | R4 Downtime | | Manual (+ optional sensor) | | | |
 | R5 Planned/unplanned | | Classifications, calendar model | | | PPT |
-| R6 Scrap and rework | | Recording | | | OEE Quality |
+| R6 Scrap and rework | Recording API (3c) | | | | OEE Quality |
 | R7 Multiple operators | Participation | | | | Labour productivity |
 | R8 Multiple shifts | No auto-close, handover, entry timestamps | Calendar, shift attribution | | | Shift reports, provisional flags |
 | R9 Observation quality | | | Flags | Review | |

@@ -1,0 +1,144 @@
+"""Dispositions of units that were already processed.
+
+The names are the quantity categories already stored on events (R6). The Phase 3c
+brief uses different words for the same buckets:
+
+* FIRST_PASS_ACCEPTED is ``FIRST_PASS_GOOD``.
+* SCRAPPED is ``FIRST_PASS_SCRAP`` plus ``REWORK_SCRAP``, not one event.
+* UNCLASSIFIED is units still awaiting a first disposition. It is not an event,
+  and it is not treated as good.
+* REWORK_IN_PROGRESS is rework required that is not yet accepted or scrapped.
+  There is no third event. Moving those units out of "required" before the
+  outcome would either drop them from the rework count or count them twice.
+
+A command that asks for more units than the bucket still holds is rejected.
+Rework accepted and rework scrap do not increase processed, and they are not
+first-pass good. The figures are kept for a later OEE Quality calculation.
+That calculation is not done here. Its approved default is first-pass yield
+(``FPY_V1``). Final yield is reported beside it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+from engines.production import Rejected
+from engines.quantities import QuantityCounts, summarise
+
+FIRST_PASS = frozenset({"FIRST_PASS_GOOD", "REWORK_REQUIRED", "FIRST_PASS_SCRAP"})
+REWORK_OUTCOMES = frozenset({"REWORK_ACCEPTED", "REWORK_SCRAP"})
+DISPOSITIONS = FIRST_PASS | REWORK_OUTCOMES
+
+# Event type stored for each category. Scrap and rework reuse the types the
+# event table already reserved. First-pass good is its own type so it is not a
+# second production quantity event.
+EVENT_TYPES = {
+    "FIRST_PASS_GOOD": "FIRST_PASS_ACCEPTED",
+    "REWORK_REQUIRED": "REWORK_RECORDED",
+    "REWORK_ACCEPTED": "REWORK_RECORDED",
+    "FIRST_PASS_SCRAP": "SCRAP_RECORDED",
+    "REWORK_SCRAP": "SCRAP_RECORDED",
+}
+
+
+@dataclass(frozen=True)
+class Counts:
+    processed: int = 0
+    first_pass_good: int = 0
+    rework_required: int = 0
+    first_pass_scrap: int = 0
+    rework_accepted: int = 0
+    rework_scrap: int = 0
+
+    def __post_init__(self):
+        for name, value in (
+            ("processed", self.processed),
+            ("first_pass_good", self.first_pass_good),
+            ("rework_required", self.rework_required),
+            ("first_pass_scrap", self.first_pass_scrap),
+            ("rework_accepted", self.rework_accepted),
+            ("rework_scrap", self.rework_scrap),
+        ):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+
+
+def first_pass_available(counts: Counts) -> int:
+    return (counts.processed - counts.first_pass_good - counts.rework_required
+            - counts.first_pass_scrap)
+
+
+def rework_available(counts: Counts) -> int:
+    return counts.rework_required - counts.rework_accepted - counts.rework_scrap
+
+
+def allocate(counts: Counts, category: str, quantity: int) -> Counts:
+    """Return the counts after one disposition, or reject it.
+
+    The same unit cannot be first-pass good and scrapped, or rework-accepted and
+    rework-scrapped: each command takes from one remaining bucket only.
+    """
+    if category not in DISPOSITIONS:
+        raise Rejected("validation_error", "Unknown quality disposition.", field="disposition")
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
+        raise Rejected("validation_error", "Quantity must be a positive whole number.",
+                       field="quantity")
+    if category in FIRST_PASS:
+        available = first_pass_available(counts)
+        if quantity > available:
+            raise Rejected(
+                "disposition_exceeds_available",
+                "That quantity is greater than the units still without a disposition.",
+                field="quantity", available=available, processed=counts.processed)
+        return replace(counts, **{category.lower(): getattr(counts, category.lower()) + quantity})
+    available = rework_available(counts)
+    if quantity > available:
+        raise Rejected(
+            "rework_exceeds_required",
+            "That quantity is greater than the rework still waiting for an outcome.",
+            field="quantity", available=available, rework_required=counts.rework_required)
+    return replace(counts, **{category.lower(): getattr(counts, category.lower()) + quantity})
+
+
+def _ratio(numerator: int, denominator: int, withhold: bool):
+    if withhold or denominator <= 0:
+        return None
+    return {"numerator": numerator, "denominator": denominator}
+
+
+def account(counts: Counts) -> dict:
+    """The reported figures. Rates are exact ratios, or null when they must not be shown."""
+    summary = summarise(QuantityCounts(
+        processed=counts.processed,
+        first_pass_good=counts.first_pass_good,
+        rework_required=counts.rework_required,
+        first_pass_scrap=counts.first_pass_scrap,
+        rework_accepted=counts.rework_accepted,
+        rework_scrap=counts.rework_scrap,
+    ))
+    blocking = {"dispositions_exceed_processed", "rework_outcomes_exceed_rework_required"}
+    exceed = [flag for flag in summary.flags if flag in blocking]
+    withhold = bool(exceed)
+    processed = summary.processed
+    unclassified = summary.awaiting_first_disposition
+    rework_unresolved = summary.awaiting_rework_outcome
+    return {
+        "processed": processed,
+        "first_pass_good": summary.first_pass_good,
+        "rework_required": summary.rework_required,
+        "rework_accepted": summary.reworked_and_accepted,
+        "rework_scrap": counts.rework_scrap,
+        "first_pass_scrap": counts.first_pass_scrap,
+        "scrap": summary.scrapped,
+        "final_accepted": summary.final_accepted,
+        "unclassified": unclassified,
+        "rework_unresolved": rework_unresolved,
+        "unresolved": unclassified + rework_unresolved,
+        "first_pass_yield": _ratio(summary.first_pass_good, processed, withhold),
+        "final_yield": _ratio(summary.final_accepted, processed, withhold),
+        "scrap_rate": _ratio(summary.scrapped, processed, withhold),
+        "rework_rate": _ratio(summary.rework_required, processed, withhold),
+        "coverage": _ratio(processed - unclassified, processed, withhold),
+        "flags": list(summary.flags),
+        "quality_definition": "FPY_V1",
+    }

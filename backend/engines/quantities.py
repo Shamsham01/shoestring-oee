@@ -13,8 +13,10 @@ those same units, never extra production:
 
 So processed = first_pass_good + rework_required + first_pass_scrap + awaiting,
 and a reworked unit contributes to final_accepted but never to first_pass_good.
-Inconsistent inputs are reported as data-quality flags rather than raised, because
-shop-floor data is often incomplete and must still be stored and reported.
+Inconsistent inputs are reported as data-quality flags rather than raised, so a
+filtered report can still show a window that does not balance. A quality command
+refuses those inputs and does not store them. Missing dispositions stay unresolved
+and are not treated as good.
 """
 
 from __future__ import annotations

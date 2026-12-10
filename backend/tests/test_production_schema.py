@@ -85,8 +85,14 @@ def test_pause_reasons_need_a_valid_classification(site):
                                                   classification="MADE_UP"))
     violates(lambda: md.ReasonCode.objects.create(site=site, kind="DOWNTIME", code="D1",
                                                   name="x", classification="TEMPORARY_PAUSE"))
+    violates(lambda: md.ReasonCode.objects.create(site=site, kind="DOWNTIME", code="D2", name="x",
+                                                  operator_selectable=True))
     violates(lambda: md.ReasonCode.objects.create(site=site, kind="SCRAP", code="S1", name="x",
                                                   operator_selectable=True))
+    scrap = md.ReasonCode.objects.create(
+        site=site, kind="SCRAP", code="S2", name="Damaged component", category="Material",
+        operator_selectable=True, applies_to=["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    assert scrap.operator_selectable is True
     violates(lambda: md.ReasonCode.objects.create(site=site, kind="NOPE", code="N1", name="x"))
     reason = md.ReasonCode.objects.create(site=site, kind="PAUSE", code="P3", name="x",
                                           classification="TEMPORARY_PAUSE")

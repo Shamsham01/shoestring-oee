@@ -2,7 +2,7 @@
 
 For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
 
-> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in supervisor or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is at `/operator`.** A supervisor or administrator chooses the workstation for that device. An operator then selects a job, from the list, by search or by scanning its number, and presses Start. The screen does not start a job from a scan alone. The operator screen shows recorded interruption time while a job is paused or running, and a supervisor reviews those records at **Dashboard**. That time is recorded, not a confirmed availability loss. Downtime recording from sensors, quality recording, shift calendars, Target Learning and OEE are not available yet. Those items are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
+> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in supervisor or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is at `/operator`.** A supervisor or administrator chooses the workstation for that device. An operator then selects a job, from the list, by search or by scanning its number, and presses Start. The screen does not start a job from a scan alone. The operator screen shows recorded interruption time while a job is paused or running, and a supervisor reviews those records at **Dashboard**. That time is recorded, not a confirmed availability loss. Downtime recording from sensors, the operator scrap and rework screen, shift calendars, Target Learning and OEE are not available yet. Scrap and rework can be recorded through the API (§9). Those items are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
 
 Status labels used throughout:
 
@@ -401,18 +401,22 @@ Automatic stop detection from Digital Shoestring sensing modules, over MQTT, is 
 
 ## 9. Scrap and Rework Configuration
 
-### 9.1 Scrap and rework reason codes — Implemented (records only)
+### 9.1 Scrap and rework reason codes — Implemented
 
-In the Django admin: **Reason codes**, kinds "Scrap" and "Rework". Recording arrives in Phase 4.
+In the Django admin: **Reason codes**, kinds "Scrap" and "Rework". There is no separate configuration screen. An operator, supervisor or administrator records a disposition at `/api/v1/quality/`. The operator screen does not show it yet.
+
+A scrap or rework reason has a code, name, description, category, an active flag, an operator-selectable flag, and the dispositions it applies to (`applies_to`). Pause and downtime reasons leave that list empty. An optional parent can be set for a later hierarchy; recording does not use it. Operators only see reasons marked operator-selectable. Supervisors and administrators may use any active reason of the right kind.
+
+The example site uses generic names, not a customer's codes: Damaged component, Assembly defect, Incorrect component, Failed inspection, Material defect, and Other. Categories in that example are Material, Assembly, Inspection and Other. Scrap reasons apply to first-pass scrap and rework scrap. Rework reasons apply to rework required.
 
 | | |
 |---|---|
-| What it does | Lists why units are scrapped or need rework. |
-| Recommended default | 5–10 reasons per kind. |
-| When to change it | When new failure modes appear. |
-| Effect on production metrics | Quality reports group by reason. |
-| Risks if set wrongly | "Other" used for most entries makes the data useless. |
-| Example | Scrap `DMG` "Damaged in handling"; rework `SOL` "Solder rework". |
+| What it does | Lists why units are scrapped or need rework, and which disposition each reason may record. |
+| Recommended default | A short generic list, including Other. |
+| When to change it | When a new failure mode should be offered to operators. |
+| Effect on production metrics | The quality summary groups disposition quantity by reason. It does not calculate OEE. |
+| Risks if set wrongly | "Other" used for most entries makes the data useless. A reason pointed at the wrong disposition is refused when someone tries to use it. |
+| Example | Scrap `DMG` "Damaged component", category Material. |
 
 ### 9.2 Quality definition for OEE — Planned (Phase 7)
 
@@ -565,7 +569,7 @@ Batches of 50–500 sleeves, two shifts, travellers with barcodes, counts entere
 | Jobs | Quantity mode batch; planned quantity from the order |
 | Quantity entry *(planned)* | "Total so far" shown first; handover count prompt on |
 | Calendar *(planned)* | 06:00–14:00 and 14:00–22:00, Mon–Fri |
-| Scrap and rework reasons | Scrap `DIM` Out of tolerance, `DMG` Damaged; rework `DEB` Deburr |
+| Scrap and rework reasons | Scrap `DMG` Damaged component, `MAT` Material defect; rework `ASM` Assembly defect |
 | Quality *(planned)* | First Pass Yield in OEE, final yield shown |
 | Backups | Daily to a NAS share, `--keep 30`, monthly copy kept for a year |
 

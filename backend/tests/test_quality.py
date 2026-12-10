@@ -1,0 +1,438 @@
+"""Quality dispositions of units that were already processed."""
+
+import json
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from django.db import connection
+from django.db.models import Sum
+
+from apps.core.errors import ApiError
+from apps.events.models import ProductionEvent
+from apps.events.services import IdempotencyConflict, rebuild_projections
+from apps.jobs.actor import Actor
+from apps.jobs.models import JobState, ProductionSession
+from apps.jobs.services import create_job, record_quantity, start_job
+from apps.masterdata.models import Operation, Product, ReasonCode, Station
+from apps.quality.models import JobQuality
+from apps.quality.services import record_disposition
+from engines.production import Rejected
+from engines.quality import Counts, account, allocate
+
+NOW = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+LATER = NOW + timedelta(minutes=30)
+
+
+def key():
+    return uuid.uuid4().hex
+
+
+def test_reference_case_keeps_processed_and_reports_both_yields():
+    counts = Counts(processed=10)
+    counts = allocate(counts, "FIRST_PASS_GOOD", 7)
+    counts = allocate(counts, "REWORK_REQUIRED", 2)
+    counts = allocate(counts, "FIRST_PASS_SCRAP", 1)
+    counts = allocate(counts, "REWORK_ACCEPTED", 2)
+    body = account(counts)
+    assert body["processed"] == 10
+    assert body["first_pass_good"] == 7
+    assert body["rework_required"] == 2
+    assert body["rework_accepted"] == 2
+    assert body["rework_scrap"] == 0
+    assert body["scrap"] == 1
+    assert body["final_accepted"] == 9
+    assert body["unclassified"] == 0
+    assert body["rework_unresolved"] == 0
+    assert body["unresolved"] == 0
+    assert body["first_pass_yield"] == {"numerator": 7, "denominator": 10}
+    assert body["final_yield"] == {"numerator": 9, "denominator": 10}
+    assert body["scrap_rate"] == {"numerator": 1, "denominator": 10}
+    assert body["rework_rate"] == {"numerator": 2, "denominator": 10}
+    assert body["coverage"] == {"numerator": 10, "denominator": 10}
+    assert body["quality_definition"] == "FPY_V1"
+    assert "units_awaiting_disposition" not in body["flags"]
+
+
+def test_missing_disposition_is_not_treated_as_good():
+    body = account(allocate(Counts(processed=10), "FIRST_PASS_GOOD", 7))
+    assert body["final_accepted"] == 7
+    assert body["unclassified"] == 3
+    assert body["unresolved"] == 3
+    assert body["coverage"] == {"numerator": 7, "denominator": 10}
+    assert body["first_pass_yield"] == {"numerator": 7, "denominator": 10}
+    assert "units_awaiting_disposition" in body["flags"]
+
+
+def test_zero_processed_has_no_rate():
+    body = account(Counts())
+    assert body["first_pass_yield"] is None
+    assert body["final_yield"] is None
+    assert body["scrap_rate"] is None
+    assert body["rework_rate"] is None
+
+
+def test_ceilings_reject_before_anything_is_stored():
+    counts = Counts(processed=1)
+    with pytest.raises(Rejected) as scrap:
+        allocate(counts, "FIRST_PASS_SCRAP", 2)
+    assert scrap.value.code == "disposition_exceeds_available"
+    required = allocate(counts, "REWORK_REQUIRED", 1)
+    accepted = allocate(required, "REWORK_ACCEPTED", 1)
+    with pytest.raises(Rejected) as again:
+        allocate(accepted, "REWORK_SCRAP", 1)
+    assert again.value.code == "rework_exceeds_required"
+    with pytest.raises(Rejected):
+        allocate(allocate(counts, "FIRST_PASS_GOOD", 1), "FIRST_PASS_SCRAP", 1)
+
+
+def _reason(site, kind, code, applies, selectable=True):
+    return ReasonCode.objects.create(
+        site=site, kind=kind, code=code, name=code, category="Material",
+        operator_selectable=selectable, applies_to=applies)
+
+
+def _ensure_roles():
+    from django.contrib.auth.models import Group
+
+    from apps.accounts.roles import ALL_ROLES
+    for role in ALL_ROLES:
+        Group.objects.get_or_create(name=role.value)
+
+
+def _running(site, make_user, code, planned=10, recorded=None):
+    _ensure_roles()
+    operator_user = make_user(f"op-{code}", "operator")
+    supervisor_user = make_user(f"sup-{code}", "supervisor")
+    operator, supervisor = Actor(operator_user), Actor(supervisor_user)
+    station = Station.objects.create(site=site, code=code, name=code)
+    product = Product.objects.create(site=site, code=f"P-{code}", name="Part")
+    operation = Operation.objects.create(site=site, code=f"O-{code}", name="Op")
+    job = create_job(
+        actor=supervisor, idempotency_key=key(), site_id=site.pk, job_number=f"JOB-{code}",
+        product_id=product.pk, operation_id=operation.pk, station_id=station.pk,
+        quantity_mode="BATCH", planned_quantity=planned).job
+    started = start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
+                        station_id=station.pk, now=NOW)
+    record_quantity(actor=operator, idempotency_key=key(), session_id=started.session.pk,
+                    method="ADDITIONAL", value=planned if recorded is None else recorded, now=NOW)
+    return operator, operator_user, supervisor_user, station, job, started.session
+
+
+def _record(operator, job, station, command, quantity, reason=None, idempotency_key=None,
+            notes="", occurred_at=None):
+    return record_disposition(
+        command=command, actor=operator, idempotency_key=idempotency_key or key(),
+        job_id=job.pk, station_id=station.pk, quantity=quantity,
+        reason_id=None if reason is None else reason.pk, notes=notes,
+        occurred_at=occurred_at, now=LATER)
+
+
+@pytest.mark.django_db
+def test_reference_case_is_stored_without_adding_output(site, make_user):
+    operator, _, _, station, job, session = _running(site, make_user, "REF", planned=10)
+    started_at = session.started_at
+    good = _reason(site, "REWORK", "FP", ["FIRST_PASS_GOOD"])
+    rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    _record(operator, job, station, "first_pass_accepted", 7, good)
+    _record(operator, job, station, "rework_required", 2, rework)
+    _record(operator, job, station, "scrap", 1, scrap)
+    _record(operator, job, station, "rework_accepted", 2)
+    state = JobState.objects.get(job=job)
+    row = JobQuality.objects.get(job=job)
+    session.refresh_from_db()
+    assert state.processed_total == 10
+    assert row.processed_total == 10
+    assert (row.first_pass_good, row.rework_required, row.first_pass_scrap) == (7, 2, 1)
+    assert (row.rework_accepted, row.rework_scrap) == (2, 0)
+    assert session.started_at == started_at
+    assert session.state == "ACTIVE"
+    assert ProductionSession.objects.filter(job=job).count() == 1
+    assert ProductionEvent.objects.filter(job=job, event_type="QUANTITY_RECORDED").count() == 1
+    stored = ProductionEvent.objects.get(job=job, event_type="SCRAP_RECORDED")
+    assert stored.session_id is None
+    assert stored.job_sequence is None
+    assert stored.station_sequence is None
+    assert stored.quantity_category == "FIRST_PASS_SCRAP"
+    assert stored.command_id is not None and stored.command_index == 1
+
+
+@pytest.mark.django_db
+def test_single_unit_scrap_and_rework_then_scrap(site, make_user):
+    operator, _, _, station, job, _session = _running(site, make_user, "ONE", planned=1)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    _record(operator, job, station, "scrap", 1, scrap)
+    body = account_of(job)
+    assert body["processed"] == 1
+    assert body["scrap"] == 1
+    assert body["final_accepted"] == 0
+    assert body["first_pass_yield"] == {"numerator": 0, "denominator": 1}
+
+    operator, _, _, station, job, _session = _running(site, make_user, "TWO", planned=2)
+    rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
+    again = _reason(site, "SCRAP", "INS", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    _record(operator, job, station, "rework_required", 2, rework)
+    _record(operator, job, station, "rework_accepted", 1)
+    _record(operator, job, station, "rework_scrap", 1, again)
+    body = account_of(job)
+    assert body["processed"] == 2
+    assert body["rework_required"] == 2
+    assert body["rework_accepted"] == 1
+    assert body["scrap"] == 1
+    assert body["final_accepted"] == 1
+    assert body["rework_unresolved"] == 0
+    assert body["first_pass_good"] == 0
+    assert JobState.objects.get(job=job).processed_total == 2
+
+
+def account_of(job):
+    from apps.quality.reads import job_account
+    return job_account(job.pk)
+
+
+@pytest.mark.django_db
+def test_invalid_transition_stores_nothing(site, make_user):
+    operator, _, _, station, job, _session = _running(site, make_user, "BAD", planned=4)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
+    with pytest.raises(ApiError) as over:
+        _record(operator, job, station, "scrap", 5, scrap)
+    assert over.value.get_codes() == "disposition_exceeds_available"
+    _record(operator, job, station, "rework_required", 1, rework)
+    _record(operator, job, station, "rework_accepted", 1)
+    with pytest.raises(ApiError) as extra:
+        _record(operator, job, station, "rework_scrap", 1, scrap)
+    assert extra.value.get_codes() == "rework_exceeds_required"
+    untouched = create_job(
+        actor=Actor(make_user("sup-none", "supervisor")), idempotency_key=key(), site_id=site.pk,
+        job_number="JOB-NONE", product_id=job.product_id, operation_id=job.operation_id,
+        station_id=station.pk, quantity_mode="BATCH", planned_quantity=4).job
+    with pytest.raises(ApiError) as early:
+        _record(operator, untouched, station, "scrap", 1, scrap)
+    assert early.value.get_codes() == "disposition_exceeds_available"
+    assert not ProductionEvent.objects.filter(job=untouched, event_type="SCRAP_RECORDED").exists()
+    assert JobQuality.objects.get(job=job).first_pass_scrap == 0
+    assert JobQuality.objects.get(job=job).rework_scrap == 0
+    assert ProductionEvent.objects.filter(job=job, event_type="SCRAP_RECORDED").count() == 0
+
+
+@pytest.mark.django_db
+def test_identical_retry_does_not_double_count(site, make_user):
+    operator, _, _, station, job, _session = _running(site, make_user, "IDEM", planned=4)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    shared = key()
+    at = NOW + timedelta(minutes=5)
+    first = _record(operator, job, station, "scrap", 1, scrap, shared, notes="edge",
+                    occurred_at=at)
+    second = _record(operator, job, station, "scrap", 1, scrap, shared, notes="edge",
+                     occurred_at=at)
+    assert first.created is True
+    assert second.created is False
+    assert second.events[0].id == first.events[0].id
+    assert JobQuality.objects.get(job=job).first_pass_scrap == 1
+    with pytest.raises(IdempotencyConflict):
+        _record(operator, job, station, "scrap", 2, scrap, shared, occurred_at=at)
+
+
+@pytest.mark.django_db
+def test_rebuild_reproduces_the_quality_row(site, make_user):
+    operator, _, _, station, job, _session = _running(site, make_user, "RBLD", planned=10)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
+    _record(operator, job, station, "first_pass_accepted", 7)
+    _record(operator, job, station, "rework_required", 2, rework)
+    _record(operator, job, station, "scrap", 1, scrap)
+    _record(operator, job, station, "rework_accepted", 2)
+    JobQuality.objects.all().delete()
+    report = rebuild_projections()
+    assert report.trusted
+    row = JobQuality.objects.get(job=job)
+    assert row.processed_total == 10
+    assert (row.first_pass_good, row.rework_required, row.first_pass_scrap,
+            row.rework_accepted) == (7, 2, 1, 2)
+
+
+@pytest.mark.django_db
+def test_missing_projection_fails_closed_and_a_later_quantity_still_adds(site, make_user):
+    operator, _, _, station, job, session = _running(
+        site, make_user, "MISS", planned=20, recorded=10)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    JobQuality.objects.filter(job=job).delete()
+    _record(operator, job, station, "scrap", 1, scrap)
+    row = JobQuality.objects.get(job=job)
+    assert (row.processed_total, row.first_pass_scrap) == (10, 1)
+    record_quantity(actor=operator, idempotency_key=key(), session_id=session.pk,
+                    method="ADDITIONAL", value=1, now=LATER)
+    row.refresh_from_db()
+    assert (row.processed_total, row.first_pass_scrap) == (11, 1)
+    assert JobState.objects.get(job=job).processed_total == 11
+    JobQuality.objects.filter(job=job).delete()
+    with pytest.raises(ApiError) as missing:
+        account_of(job)
+    assert missing.value.get_codes() == "projection_inconsistent"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_scrap_cannot_allocate_the_same_unit_twice(site, make_user):
+    operator, _, _, station, job, _session = _running(site, make_user, "RACE", planned=1)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    results = []
+
+    def scrap_one(idempotency_key):
+        from django.db import close_old_connections
+        close_old_connections()
+        try:
+            results.append(_record(operator, job, station, "scrap", 1, scrap, idempotency_key))
+        except Exception as exc:  # noqa: BLE001
+            results.append(exc)
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=scrap_one, args=(key(),)) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+        assert not thread.is_alive()
+    assert len(results) == 2
+    assert sum(1 for result in results if not isinstance(result, Exception)) == 1
+    assert any(isinstance(result, ApiError)
+               and result.get_codes() == "disposition_exceeds_available" for result in results)
+    assert JobQuality.objects.get(job=job).first_pass_scrap == 1
+    assert JobState.objects.get(job=job).processed_total == 1
+
+
+def post(client, path, body, idempotency_key=None):
+    return client.post(path, body, format="json", HTTP_IDEMPOTENCY_KEY=idempotency_key or key())
+
+
+def assert_error(response, status, code):
+    assert response.status_code == status, response.content
+    body = json.loads(response.content)
+    assert body["error"]["code"] == code
+
+
+@pytest.mark.django_db
+def test_api_records_reads_and_enforces_roles(api_client, csrf_client, site, make_user):
+    operator, operator_user, supervisor_user, station, job, _session = _running(
+        site, make_user, "API", planned=10)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    hidden = _reason(site, "SCRAP", "HID", ["FIRST_PASS_SCRAP"], selectable=False)
+    rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
+    reporting = make_user("rep-api", "reporting")
+    administrator = make_user("adm-api", "administrator")
+    body = {"workstation": str(station.pk), "job": str(job.pk), "quantity": 7,
+            "occurred_at": "2026-12-09T10:30:00+00:00"}
+    assert_error(post(api_client, "/api/v1/quality/first-pass-accepted/", body), 401,
+                 "not_authenticated")
+    api_client.force_login(reporting)
+    assert_error(post(api_client, "/api/v1/quality/first-pass-accepted/", body), 403,
+                 "permission_denied")
+    assert_error(api_client.get(f"/api/v1/jobs/{job.pk}/quality/"), 403, "permission_denied")
+    assert_error(api_client.get("/api/v1/quality/summary/"), 403, "permission_denied")
+
+    api_client.force_login(operator_user)
+    assert_error(api_client.get("/api/v1/quality/summary/"), 403, "permission_denied")
+    assert_error(post(api_client, "/api/v1/quality/scrap/", {
+        "workstation": str(station.pk), "job": str(job.pk), "quantity": 1, "reason": str(hidden.pk),
+    }), 403, "reason_not_permitted")
+    created = post(api_client, "/api/v1/quality/first-pass-accepted/", body)
+    assert created.status_code == 201, created.content
+    assert created.json()["quality"]["first_pass_good"] == 7
+    assert created.json()["quality"]["unclassified"] == 3
+    shared = key()
+    scrap_body = {"workstation": str(station.pk), "job": str(job.pk), "quantity": 1,
+                  "reason": str(scrap.pk), "notes": "chipped",
+                  "occurred_at": "2026-12-09T10:30:00+00:00"}
+    first = post(api_client, "/api/v1/quality/scrap/", scrap_body, shared)
+    second = post(api_client, "/api/v1/quality/scrap/", scrap_body, shared)
+    assert first.status_code == 201, first.content
+    assert second.status_code == 200, second.content
+    assert second["Idempotent-Replayed"] == "true"
+    assert second.json()["events"][0]["id"] == first.json()["events"][0]["id"]
+    assert JobQuality.objects.get(job=job).first_pass_scrap == 1
+    changed = dict(scrap_body, quantity=2)
+    assert_error(post(api_client, "/api/v1/quality/scrap/", changed, shared), 409,
+                 "idempotency_conflict")
+    post(api_client, "/api/v1/quality/rework-required/", {
+        "workstation": str(station.pk), "job": str(job.pk), "quantity": 2, "reason": str(rework.pk),
+        "occurred_at": "2026-12-09T10:30:00+00:00",
+    })
+    status = api_client.get(f"/api/v1/jobs/{job.pk}/quality/").json()
+    assert status["processed"] == 10
+    assert status["rework_unresolved"] == 2
+    assert status["rework_rate"] == {"numerator": 2, "denominator": 10}
+    history = api_client.get(f"/api/v1/jobs/{job.pk}/quality/events/").json()
+    assert history["count"] == 3
+    assert history["results"][0]["notes"] in {"", "chipped"}
+    assert history["results"][0]["sequence"] >= history["results"][-1]["sequence"]
+    reasons = api_client.get("/api/v1/quality/reasons/?disposition=FIRST_PASS_SCRAP").json()
+    assert {row["code"] for row in reasons["results"]} == {"DMG"}
+
+    api_client.force_login(supervisor_user)
+    summary = api_client.get("/api/v1/quality/summary/").json()
+    assert summary["processed"] == 10
+    assert summary["first_pass_good"] == 7
+    assert summary["scrap"] == 1
+    assert summary["first_pass_yield"] == {"numerator": 7, "denominator": 10}
+    assert any(row["code"] == "DMG" and row["quantity"] == 1 for row in summary["by_reason"])
+    filtered = api_client.get(f"/api/v1/quality/summary/?reason={scrap.pk}").json()
+    assert filtered["processed"] == 10
+    assert filtered["scrap"] == 1
+    assert filtered["first_pass_good"] == 0
+    window = api_client.get("/api/v1/quality/summary/?from=2026-12-09T10:20:00Z").json()
+    assert window["processed"] == 0
+    assert window["first_pass_yield"] is None
+    assert "dispositions_exceed_processed" in window["flags"]
+    by_station = api_client.get(
+        f"/api/v1/quality/summary/?workstation={station.pk}&job={job.pk}"
+        f"&product={job.product_id}&operation={job.operation_id}").json()
+    assert by_station["processed"] == 10
+
+    api_client.force_login(administrator)
+    assert_error(post(api_client, "/api/v1/quality/scrap/", {
+        "workstation": str(station.pk), "job": str(job.pk), "quantity": 1,
+        "reason": str(hidden.pk), "occurred_at": "2026-12-09T10:31:00+00:00",
+    }), 409, "disposition_exceeds_available")
+
+    csrf_client.force_login(operator_user)
+    assert_error(post(csrf_client, "/api/v1/quality/scrap/", scrap_body), 403, "permission_denied")
+
+
+@pytest.mark.django_db
+def test_inactive_reason_and_inactive_station_are_rejected(site, make_user):
+    operator, _, _, station, job, _session = _running(site, make_user, "OFF", planned=2)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    scrap.is_active = False
+    scrap.save(update_fields=["is_active"])
+    with pytest.raises(ApiError) as inactive:
+        _record(operator, job, station, "scrap", 1, scrap)
+    assert inactive.value.get_codes() == "not_found"
+    station.is_active = False
+    station.save(update_fields=["is_active"])
+    scrap.is_active = True
+    scrap.save(update_fields=["is_active"])
+    with pytest.raises(ApiError) as closed:
+        _record(operator, job, station, "scrap", 1, scrap)
+    assert closed.value.get_codes() == "not_found"
+
+
+@pytest.mark.django_db
+def test_summary_groups_every_disposition_quantity(site, make_user):
+    operator, _, supervisor_user, station, job, _session = _running(
+        site, make_user, "SUM", planned=6)
+    scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    other = _reason(site, "SCRAP", "OTH", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    _record(operator, job, station, "scrap", 2, scrap)
+    _record(operator, job, station, "scrap", 1, other)
+    from rest_framework.test import APIClient
+    client = APIClient()
+    client.force_login(supervisor_user)
+    body = client.get("/api/v1/quality/summary/").json()
+    assert body["scrap"] == 3
+    assert body["scrap_rate"] == {"numerator": 3, "denominator": 6}
+    assert sum(row["quantity"] for row in body["by_reason"]) == 3
+    assert ProductionEvent.objects.filter(job=job, quantity_category="FIRST_PASS_SCRAP").aggregate(
+        total=Sum("quantity"))["total"] == 3
