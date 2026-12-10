@@ -367,18 +367,19 @@ In the Django admin: **Production jobs → Add**. A supervisor or administrator 
 | Planned cell | Where the job is expected to run | empty | Optional | None (the actual cell is recorded on each action) | – | `CELL-01` |
 | Assigned workstation | The workstation whose operators will see this job first | empty | When the job belongs to one workstation. It can still be started at another | None until production tracking | – | `ST-01` |
 | Quantity mode | Single unit (one item at a time) or batch | – | – | A batch gives one cycle-time sample; single units each give one (rule R1) | Batches entered as single units overstate the number of samples. After the job's first production event this field is read-only | `BATCH` |
-| Planned quantity | How many to make | 1, including for a single-unit job. 1 is the default, not a limit ([07 Decision 1](07-manufacturing-requirements.md#decision-1--single-unit-planned-quantity-was-c1-r1-r16)) | Before any production is recorded against the job | Progress and, later, ETA | Must be at least 1. After the first production event the field is read-only in this screen and the database refuses a change. Changing it during production is **Planned** (milestone 3b): until then, complete the job short with a reason or create a follow-up job | `40` |
-| External reference | Order or ERP number | empty | Optional | None | – | `SO-55120` |
+| Planned quantity | How many to make. This stored value is the original plan | 1, including for a single-unit job. 1 is the default, not a limit ([07 Decision 1](07-manufacturing-requirements.md#decision-1--single-unit-planned-quantity-was-c1-r1-r16)) | Before any production event. After that, a supervisor revises the current plan (§6.4). The original stays | Progress uses the current plan | Must be at least 1. After the first event the original is read-only. A revision below the quantity already processed is refused | `40` |
+| Production order | The commercial quantity this job belongs to, if any | empty | Set only when the job is created, and only through the API. Existing jobs stay unassigned | The order's allocated quantity includes this job's current plan | The job's product must be the order's product. The link cannot be moved later | `ORD-100` |
+| External reference | A free-text note. It is not the production order | empty | Optional | None | – | `SO-55120` |
 
 ### 6.2 Job behaviour options — Planned (Phase 3)
 
 | Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
 | Quantity entry method | Whether operators enter "units added" or "total so far" | Both allowed; "units added" shown first | Sites that count from a display totaliser prefer "total so far" | None; both produce the same totals | None (the system converts between them) | Show "total so far" first at a cell with a counter |
-| Planned quantity revisions | Supervisors can change the planned quantity during production, with a reason; the original is kept (rule R16) | Supervisors and administrators | – | Progress uses the new target | Allowing operators would let targets be changed without oversight (not offered) | Order increased from 40 to 48 |
+| Planned quantity revisions | Supervisors and administrators change the current plan during production, with a reason. The original is kept (rule R16). See §6.4 | Supervisors and administrators | When the commercial quantity changes | Progress uses the new target | Operators cannot revise. A plan below the quantity already processed is refused and nothing is stored | Order increased from 40 to 48 |
 | Completing below plan | The operator screen asks for a reason when the recorded quantity is below the plan. The job is flagged short-closed. The plan itself does not change | Allowed with a reason | – | Flagged jobs are visible in reports | – | Material shortage: 38 of 40 |
 
-Quantity entry (add units or total so far) and finishing below the plan are on the operator screen. Changing the planned quantity during production is not.
+Quantity entry (add units or total so far) and finishing below the plan are on the operator screen. Changing the current plan is the supervisor revision in §6.4, not an edit of the original quantity.
 
 ### 6.3 Operator screen — Implemented
 
@@ -398,6 +399,18 @@ The screen shows progress against the plan and recorded time: session elapsed, r
 Jobs are still created in the Django admin or by a supervisor or administrator through `/api/v1/jobs/`. The operator screen has no control for creating a job. Day-to-day use is written out in [13-operator-guide.md](13-operator-guide.md).
 
 To give a tablet a different workstation, a supervisor or administrator signs in on that tablet and presses **Change workstation**. An operator does not see that button. Clearing the browser's saved data for the site also clears it (§2.5). There is nothing to reset in the database.
+
+### 6.4 Production orders and plan revisions — Implemented
+
+A production order is one commercial quantity for one product. Example: order `ORD-100` for product `WIDGET-A100`, original quantity 40, due date optional, priority optional. A supervisor or administrator creates it with `POST /api/v1/orders/`. `source` is `MANUAL` for an order typed here, or `SYSTEM` when the caller is recording an order that came from another system. The signed-in person is still the creator. There is no anonymous create.
+
+Jobs are the work. `POST /api/v1/jobs/` may include the order id. The job keeps its own number, operation, workstation, and plan. Two jobs, `J-24017` at `OP20` on `ST-01` and `J-24018` at another operation, can sit on `ORD-100`. Their plans are allocated quantity. They are not copies of the order's plan. A job created earlier, with no order, stays that way. Do not invent an order for it.
+
+The order's original quantity does not change. To change the current quantity, a supervisor or administrator sends `POST /api/v1/orders/{id}/planned-quantity/` with the new quantity and a reason, for example "Release increased" from 40 to 48. The same shape on `POST /api/v1/jobs/{id}/planned-quantity/` revises that job's current plan. Both calls need a signed-in session, the CSRF token, and an `Idempotency-Key`. Sending the same key again does not store a second revision. A plan below the quantity already processed is refused and stores nothing. An order cannot be revised below the sum of its jobs' current plans. Operators can read an order. They cannot create one or revise a plan. Reporting accounts cannot use these paths.
+
+`GET /api/v1/orders/{id}/quantity/` reports eight numbers. Original ordered and current ordered are the order's own quantities. Allocated is the sum of the jobs' current plans. Processed is what was made. Final accepted and scrap follow each job's quality policy, so a job on explicit confirmation and a job on Good by Default are not added as if they used one policy. Scrap is not treated as demand that has been met. Cancelled is 0; this screen has no cancel action and no automatic close. Outstanding is the current ordered quantity minus final accepted minus cancelled. Processed is shown beside that, and it is not the accepted figure.
+
+Django admin lists orders and revisions and does not edit them. Split, transfer, and merge are not available.
 
 ## 7. Shift Calendar Configuration
 

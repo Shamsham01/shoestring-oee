@@ -27,7 +27,7 @@ from apps.masterdata.models import (
     Station,
 )
 
-# Fixed once a job has production events (R16; revisions are milestone 3b).
+# The original plan. An authorised revision does not write these columns.
 PLAN_FIELDS = ("planned_quantity", "quantity_mode")
 
 
@@ -58,10 +58,18 @@ class ProductionJob(models.Model):
     planned_quantity = models.PositiveIntegerField(
         default=1,
         help_text="The original planned quantity (R16). Single-unit jobs default to 1. "
-                  "It cannot be changed once the job has production events; authorised "
-                  "revisions arrive in milestone 3b and will be recorded as events.")
-    external_reference = models.CharField(max_length=120, blank=True,
-                                          help_text="Order or ERP reference, if any.")
+                  "It cannot be changed once the job has any production event. An "
+                  "authorised revision is a PLAN_REVISED event and changes only the "
+                  "current plan on the job's state row.")
+    order = models.ForeignKey(
+        "orders.ProductionOrder", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="jobs",
+        help_text="Set when the job is created. Existing jobs stay unassigned, and the "
+                  "link cannot be changed afterwards. A later split of remaining plan "
+                  "would be another job on the same order.")
+    external_reference = models.CharField(
+        max_length=120, blank=True,
+        help_text="Free-text note. It is not the production order.")
     creation_key = models.CharField(
         max_length=120, unique=True, null=True, blank=True, editable=False,
         help_text="Idempotency key of the request that created the job, if created by the "
@@ -184,7 +192,7 @@ class JobState(models.Model):
     status = models.CharField(max_length=16, choices=JobStatus.choices,
                               default=JobStatus.NOT_STARTED)
     current_planned_quantity = models.PositiveIntegerField(
-        help_text="The original planned quantity, or the latest authorised revision (3b).")
+        help_text="The original planned quantity, or the latest PLAN_REVISED event.")
     processed_total = models.PositiveIntegerField(default=0)
     current_session = models.OneToOneField(ProductionSession, on_delete=models.PROTECT,
                                            null=True, blank=True, related_name="+")

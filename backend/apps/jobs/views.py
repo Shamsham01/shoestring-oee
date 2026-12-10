@@ -27,6 +27,7 @@ from apps.jobs.serializers import (
     PauseReasonSerializer,
     QuantityCommandSerializer,
     ReasonCodeSerializer,
+    RevisePlanSerializer,
     SessionSerializer,
     StartSerializer,
     StationDetailSerializer,
@@ -39,6 +40,7 @@ from apps.jobs.services import (
     pause_job,
     record_quantity,
     resume_job,
+    revise_job_plan,
     set_pause_reason,
     start_job,
     suspend_job,
@@ -242,6 +244,7 @@ def _job_data(job):
         "quality_policy": job.quality_policy.code,
         "quality_policy_version": job.quality_policy.version,
         "quality_policy_effective_at": job.quality_policy.effective_at,
+        "order": job.order_id,
     }
 
 
@@ -415,7 +418,8 @@ class JobListCreateView(_Page):
             operation_id=fields["operation"], station_id=station.pk,
             cell_id=fields.get("cell"), quantity_mode=fields["quantity_mode"],
             planned_quantity=fields.get("planned_quantity"),
-            external_reference=fields.get("external_reference") or "")
+            external_reference=fields.get("external_reference") or "",
+            order_id=fields.get("order"))
         return _command_response(result)
 
 
@@ -449,6 +453,32 @@ class JobDetailView(_Production):
             raise ApiError("Unknown job.", code="not_found", status_code=404,
                            details={"field": "job"})
         return Response(_job_data(job))
+
+
+class JobPlanRevisionView(_Production):
+    def post(self, request, job_id):
+        data = _object(request, RevisePlanSerializer().fields)
+        _json_int(data, "quantity")
+        fields = _validated(RevisePlanSerializer, data)
+        result = revise_job_plan(
+            actor=_actor(request), idempotency_key=_key(request), job_id=job_id,
+            quantity=fields["quantity"], reason=fields["reason"])
+        job = ProductionJob.objects.select_related(*_JOB_WITH).get(pk=result.job.pk)
+        event = result.events[0]
+        response = Response({
+            "job": _job_data(job),
+            "revision": {
+                "event_id": event.id,
+                "previous_quantity": event.payload.get("previous_quantity"),
+                "quantity": event.payload.get("planned_quantity"),
+                "reason": event.payload.get("reason"),
+                "occurred_at": event.occurred_at,
+                "recorded_by": event.recorded_by_id,
+            },
+        }, status=201 if result.created else 200)
+        if not result.created:
+            response["Idempotent-Replayed"] = "true"
+        return response
 
 
 class JobEventListView(_Page):
