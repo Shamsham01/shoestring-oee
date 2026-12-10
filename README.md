@@ -4,11 +4,12 @@ Open-source production tracking and OEE (Overall Equipment Effectiveness) for
 small manufacturers, designed for a Raspberry Pi (64-bit) on the factory network
 and for the [Digital Shoestring](https://www.digitalshoestring.net/) ecosystem.
 
-> **Status: foundation build (Phases 2 and 2.1).** The platform runs (database, API,
-> authentication, app shell) with least-privilege database roles, secret scanning,
-> optional HTTPS and verified backups. Production tracking screens, downtime, quality
-> and OEE features are not implemented yet. See [docs/03](docs/03-development-roadmap.md)
-> and the requirements baseline in [docs/07](docs/07-manufacturing-requirements.md).
+> **Status: production tracking is in place; OEE is not.** The platform runs with
+> least-privilege database roles, secret scanning, optional HTTPS and verified backups.
+> Operators can select a job, record quantity, pause, scrap and rework, and supervisors
+> can read those records. Shift calendars, Target Learning, OEE, ETA and Power BI are
+> planned in [docs/15](docs/15-remaining-development-roadmap.md). The requirements
+> baseline remains [docs/07](docs/07-manufacturing-requirements.md).
 
 ## What is here
 
@@ -74,6 +75,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
 9. [Phase 3 design](docs/09-phase-3-design.md)
 10. [Phase 2.1 security hardening](docs/10-phase-2-1-security.md)
 11. [Phase 3a implementation plan](docs/11-phase-3a-implementation-plan.md) (approved; in progress)
+12. [Phase 3a implementation report](docs/12-phase-3a-implementation.md)
+13. [Operator guide](docs/13-operator-guide.md)
+14. [Phase 3c pilot readiness](docs/14-phase-3c-pilot.md)
+15. [Remaining development roadmap](docs/15-remaining-development-roadmap.md) (planning)
 
 ## Licence
 

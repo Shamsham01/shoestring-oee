@@ -71,6 +71,8 @@ A future Assembler recipe would declare these three services with their environm
 
 MQTT broker and live push, barcode-scanner container, machine sensing, Grafana, logging stack, event ingest API, job/downtime/quality projections, shift calendar, standards and target learning, OEE and ETA engines, operator screens, dashboard, reporting views and export API, station tokens and operator badge/PIN, multi-site central management, published multi-arch images.
 
+The list above is the Phase 2 deferral, kept as history. Operator screens, production commands, pause projections, and quality recording have since been built. What remains is planned in [15](15-remaining-development-roadmap.md).
+
 ## 1. Design summary
 
 Shoestring OEE is **one Shoestring Assembler solution** (`recipe.toml`) built from existing service modules, with **one authoritative production service** backed by **one PostgreSQL database**.
