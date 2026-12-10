@@ -290,6 +290,7 @@ class Resume:
 class Suspend:
     session_id: Hashable
     at: datetime
+    reason_id: Hashable | None = None
 
 
 @dataclass(frozen=True)
@@ -443,8 +444,16 @@ def _suspend(state: ProductionState, c: Suspend, limits: QuantityLimits):
         raise Rejected("invalid_state", "This job's session has already ended.",
                        current_state=str(session.state))
     _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
+    if c.reason_id in (None, ""):
+        raise Rejected("validation_error", "A reason is required to suspend the job.",
+                       field="reason")
+    _check_id(c.reason_id, "reason")
+    # `reason` stays MANUAL or SWITCH. The operator's reason is a separate id so a
+    # job switch, which does not ask for one, still ends as SUSPENDED_SWITCH.
     yield Event(EventType.SESSION_SUSPENDED, c.at, session.job_id, session.station_id,
-                session.id, {"reason": str(SuspendReason.MANUAL)})
+                session.id, {"reason": str(SuspendReason.MANUAL),
+                             "suspend_reason_id": str(c.reason_id)},
+                reason_id=c.reason_id)
 
 
 def _record_quantity(state: ProductionState, c: RecordQuantity, limits: QuantityLimits):

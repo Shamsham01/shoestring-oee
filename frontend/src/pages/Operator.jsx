@@ -152,6 +152,11 @@ export default function Operator() {
     queryFn: ({ signal }) => api.reasons(signal),
     enabled: dialog?.type === 'reason',
   })
+  const suspendReasonsQuery = useQuery({
+    queryKey: ['reasons', 'SUSPEND'],
+    queryFn: ({ signal }) => api.suspendReasons(signal),
+    enabled: dialog?.type === 'suspend',
+  })
 
   const detail = stationQuery.data
   const job = jobQuery.data
@@ -365,7 +370,9 @@ export default function Operator() {
                 type: 'complete', method: 'ADDITIONAL', digits: '', reason: '', error: '', confirm: false,
                 occurredAt: null,
               })}
-              onSuspend={() => runSession('/production/suspend/')}
+              onSuspend={() => setDialog({
+                type: 'suspend', reasonId: '', error: '', occurredAt: clock.now().toISOString(),
+              })}
               onScrap={() => setWorkQuality('scrap')}
               onRework={() => setWorkQuality('rework_required')}
               onSwitch={() => { setSelectedId(null); setWorkQuality(null) }}
@@ -440,6 +447,20 @@ export default function Operator() {
           } else {
             setDialog(null)
           }
+        }}
+      />
+      <SuspendDialog
+        dialog={dialog?.type === 'suspend' ? dialog : null}
+        job={job}
+        reasons={pageRows(suspendReasonsQuery.data).filter((reason) => reason.operator_selectable)}
+        loading={suspendReasonsQuery.isPending}
+        error={suspendReasonsQuery.error}
+        busy={blocked}
+        onDismiss={() => setDialog(null)}
+        onChange={setDialog}
+        onSubmit={async (fields, occurredAt) => {
+          await commands.perform('/production/suspend/', fields, occurredAt)
+          setDialog(null)
         }}
       />
       <ReasonDialog
@@ -626,7 +647,7 @@ function JobPanel({
         <p className={mode === 'active' ? 'op-status-running' : undefined}>{statusLabel(job)}</p>
       )}
       {job.status === 'SUSPENDED' && (
-        <p>This job is suspended. Recorded time stays as it was until the job is started again.</p>
+        <p>This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it. The quantity already recorded stays with it.</p>
       )}
       {mode === 'elsewhere' && (
         <Alert variant="warning">This job is already running at another workstation.</Alert>
@@ -961,6 +982,59 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
         ) : (
           <Button type="button" variant="success" disabled={busy} onClick={() => submit(false)}>Complete</Button>
         )}
+      </div>
+    </Modal>
+  )
+}
+
+function SuspendDialog({ dialog, job, reasons, loading, error, busy, onDismiss, onChange, onSubmit }) {
+  const titleId = useId()
+  const sending = useRef(false)
+  if (!dialog || !job) return null
+  async function submit() {
+    if (sending.current || busy) return
+    if (!dialog.reasonId) {
+      onChange((current) => current && ({ ...current, error: 'Choose a reason.' }))
+      return
+    }
+    const session = job.current_session
+    if (!session) return
+    sending.current = true
+    try {
+      await onSubmit({ session, reason: dialog.reasonId }, dialog.occurredAt)
+    } finally {
+      sending.current = false
+    }
+  }
+  return (
+    <Modal open labelledBy={titleId} onDismiss={onDismiss}>
+      <h1 id={titleId} className="h4">Suspend job</h1>
+      <p>This job can be resumed later. Suspending it does not finish the job, and it does not remove the quantity already recorded.</p>
+      <dl className="op-figures">
+        <div><dt>Job number</dt><dd>{job.job_number}</dd></div>
+        <div><dt>Processed quantity</dt><dd data-testid="suspend-processed">{job.processed_total}</dd></div>
+      </dl>
+      {loading && <Loading label="Loading reasons" />}
+      {error && <ErrorAlert error={error} />}
+      {!loading && !reasons.length && <p>No suspension reasons are available yet. A supervisor can allow them.</p>}
+      <Form.Group className="mb-3" controlId="suspend-reason">
+        <Form.Label>Reason</Form.Label>
+        <Form.Select
+          value={dialog.reasonId}
+          onChange={(event) => onChange((current) => current && ({
+            ...current, reasonId: event.target.value, error: '',
+          }))}
+        >
+          <option value="">Choose a reason</option>
+          {reasons.map((reason) => (
+            <option key={reason.id} value={reason.id}>{reason.name}</option>
+          ))}
+        </Form.Select>
+      </Form.Group>
+      {dialog.error && <Alert variant="danger">{dialog.error}</Alert>}
+      <div className="d-flex gap-2">
+        <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
+        <Button type="button" variant="primary" disabled={busy} onClick={submit}>Confirm suspend</Button>
       </div>
     </Modal>
   )

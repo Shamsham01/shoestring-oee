@@ -40,7 +40,7 @@ function jsonLine(output) {
 export function jobFacts(jobNumber) {
   const output = django(`
 import json, os
-from apps.jobs.models import ProductionJob
+from apps.jobs.models import ProductionJob, WorkstationState
 from apps.events.models import ProductionEvent
 from apps.quality.models import JobQuality
 job = ProductionJob.objects.get(job_number=os.environ["E2E_JOB"])
@@ -53,8 +53,14 @@ for event in ProductionEvent.objects.filter(job=job).order_by("sequence"):
         "payload": event.payload,
         "occurred_at": event.occurred_at.isoformat(),
         "user": event.recorded_by.username if event.recorded_by_id else None,
+        "reason_id": str(event.reason_id) if event.reason_id else None,
     })
 state = job.state
+workstation_session = None
+if job.station_id:
+    station_state = WorkstationState.objects.filter(station_id=job.station_id).first()
+    if station_state is not None and station_state.current_session_id:
+        workstation_session = str(station_state.current_session_id)
 quality_row = JobQuality.objects.filter(job=job).first()
 quality = None if quality_row is None else {
     "processed": quality_row.processed_total,
@@ -73,6 +79,7 @@ print(json.dumps({
     "short": state.short_closed,
     "over": state.over_produced,
     "events": events,
+    "workstation_session": workstation_session,
 }))
 `, { E2E_JOB: jobNumber })
   return jsonLine(output)

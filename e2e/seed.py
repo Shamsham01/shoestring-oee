@@ -27,6 +27,7 @@ jobs = [
     ("E2E-DUP", "ST-01", "BATCH", 8),
     ("E2E-NET", "ST-01", "BATCH", 20),
     ("E2E-DOWN", "ST-01", "BATCH", 12),
+    ("E2E-SUSP", "ST-01", "BATCH", 12),
     ("E2E-SCAN", "ST-01", "BATCH", 6),
     ("E2E-DONE", "ST-01", "BATCH", 2),
     ("E2E-OTHER", "ST-02", "BATCH", 3),

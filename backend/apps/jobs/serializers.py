@@ -48,6 +48,12 @@ class SessionSerializer(serializers.Serializer):
     occurred_at = serializers.DateTimeField(required=False, allow_null=True)
 
 
+class SuspendSerializer(serializers.Serializer):
+    session = serializers.UUIDField()
+    reason = serializers.UUIDField()
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
 class PauseReasonSerializer(serializers.Serializer):
     session = serializers.UUIDField()
     pause_event = serializers.UUIDField()

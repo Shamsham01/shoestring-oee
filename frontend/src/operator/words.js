@@ -84,6 +84,10 @@ export function describeEvent(event) {
     const reason = event.reason_name || 'the chosen reason'
     return `${when} Downtime reason set to ${reason}${who}.`
   }
+  if (event.event_type === 'SESSION_SUSPENDED' || event.event_type === 'JOB_SUSPENDED') {
+    const reason = event.reason_name ? `: ${event.reason_name}` : ''
+    return `${when} Suspended${reason}${who}${where}.`
+  }
   if (QUALITY_WORDS[event.quantity_category]) {
     const reason = event.reason_name ? ` (${event.reason_name})` : ''
     return `${when} ${QUALITY_WORDS[event.quantity_category]}: ${event.quantity}${reason}${who}.`

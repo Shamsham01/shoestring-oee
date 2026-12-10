@@ -283,8 +283,12 @@ def test_a_gap_between_sessions_is_not_productive_or_an_interruption(
     session = _start(api_client, job, station, start)
     _pause(api_client, session, start + timedelta(minutes=5))
     _resume(api_client, session, start + timedelta(minutes=12))
+    reason = ReasonCode.objects.create(
+        site=job.site, kind="SUSPEND", code="S-CMP", name="Awaiting components",
+        operator_selectable=True)
     suspending = post(api_client, "/api/v1/production/suspend/", {
-        "session": session, "occurred_at": _stamp(start + timedelta(minutes=15)),
+        "session": session, "reason": str(reason.pk),
+        "occurred_at": _stamp(start + timedelta(minutes=15)),
     })
     assert suspending.status_code == 201, suspending.content
     _start(api_client, job, station, start + timedelta(minutes=30))
@@ -306,8 +310,12 @@ def test_suspended_time_matches_the_events_and_stays_still(api_client, job, stat
     assert resuming.status_code == 201, resuming.content
     _pause(api_client, session, start + timedelta(minutes=11))
     _resume(api_client, session, start + timedelta(minutes=13))
+    reason = ReasonCode.objects.create(
+        site=job.site, kind="SUSPEND", code="S-HND", name="Shift handover",
+        operator_selectable=True)
     suspending = post(api_client, "/api/v1/production/suspend/", {
-        "session": session, "occurred_at": _stamp(start + timedelta(minutes=14)),
+        "session": session, "reason": str(reason.pk),
+        "occurred_at": _stamp(start + timedelta(minutes=14)),
     })
     assert suspending.status_code == 201, suspending.content
     account = api_client.get(f"/api/v1/jobs/{job.pk}/time/").json()

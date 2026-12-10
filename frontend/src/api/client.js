@@ -95,6 +95,7 @@ export const api = {
   interruptions: (params, signal) => request(query('/interruptions/', params), { signal }),
   interruptionSummary: (params, signal) => request(query('/interruptions/summary/', params), { signal }),
   reasons: (signal) => request(query('/reason-codes/', { kind: 'PAUSE', page_size: 100 }), { signal }),
+  suspendReasons: (signal) => request(query('/reason-codes/', { kind: 'SUSPEND', page_size: 100 }), { signal }),
   products: (params, signal) => request(query('/products/', params), { signal }),
   operations: (params, signal) => request(query('/operations/', params), { signal }),
   jobQuality: (id, signal) => request(`/jobs/${id}/quality/`, { signal }),

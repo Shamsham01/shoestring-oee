@@ -117,6 +117,7 @@ class ReasonCode(SiteScopedModel):
         SCRAP = "SCRAP", "Scrap"
         REWORK = "REWORK", "Rework"
         PAUSE = "PAUSE", "Pause"
+        SUSPEND = "SUSPEND", "Suspend"
 
     kind = models.CharField(max_length=16, choices=Kind.choices)
     description = models.TextField(blank=True, default="")
@@ -132,13 +133,13 @@ class ReasonCode(SiteScopedModel):
     operator_selectable = models.BooleanField(
         default=False,
         help_text="Offered to operators when true. Pause reasons stay off until an "
-                  "administrator approves them (Decision 3). Scrap and rework reasons "
-                  "use the same flag.",
+                  "administrator approves them (Decision 3). Scrap, rework and "
+                  "suspend reasons use the same flag.",
     )
     applies_to = ArrayField(
         models.CharField(max_length=24), default=list, blank=True,
         help_text="Quality only: disposition categories this reason may record. "
-                  "Empty for pause and downtime reasons.",
+                  "Empty for pause, downtime and suspend reasons.",
     )
     parent = models.ForeignKey(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="children",
@@ -160,11 +161,11 @@ class ReasonCode(SiteScopedModel):
             ),
             models.CheckConstraint(
                 condition=(models.Q(operator_selectable=False)
-                           | models.Q(kind__in=["PAUSE", "SCRAP", "REWORK"])),
+                           | models.Q(kind__in=["PAUSE", "SCRAP", "REWORK", "SUSPEND"])),
                 name="reason_operator_selectable_for_known_kinds",
             ),
             models.CheckConstraint(
-                condition=models.Q(kind__in=["DOWNTIME", "SCRAP", "REWORK", "PAUSE"]),
+                condition=models.Q(kind__in=["DOWNTIME", "SCRAP", "REWORK", "PAUSE", "SUSPEND"]),
                 name="reason_kind_valid",
             ),
             models.CheckConstraint(

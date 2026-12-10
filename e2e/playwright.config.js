@@ -23,6 +23,7 @@ export default defineConfig({
   },
   projects: [
     { name: 'walkthrough', testMatch: /walkthrough\.spec/, use: { video: 'on' } },
-    { name: 'pilot', testIgnore: /walkthrough\.spec/, use: { video: 'off' } },
+    { name: 'pilot', testIgnore: /walkthrough\.spec|suspend\.spec/, use: { video: 'off' } },
+    { name: 'suspend-walkthrough', testMatch: /suspend\.spec/, use: { video: 'on' } },
   ],
 })

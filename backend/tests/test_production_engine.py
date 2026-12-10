@@ -177,7 +177,7 @@ def test_reason_can_be_set_once_even_after_resuming(started):
 
 
 def test_reason_cannot_be_set_after_the_session_ended(started):
-    _, state = run(started, Pause("s1", "p1", t(5)), Suspend("s1", t(6)))
+    _, state = run(started, Pause("s1", "p1", t(5)), Suspend("s1", t(6), "r1"))
     rejected(state, SetPauseReason("s1", "p1", "R1", "TEMPORARY_PAUSE", t(7)), "invalid_state")
 
 
@@ -263,6 +263,8 @@ def test_starting_another_job_suspends_the_current_one(started):
     assert [(e.type, e.session_id) for e in events] == [
         (EventType.SESSION_SUSPENDED, "s1"), (EventType.JOB_STARTED, "s2")]
     assert events[0].payload["reason"] == "SWITCH"
+    assert events[0].reason_id is None
+    assert "suspend_reason_id" not in events[0].payload
     assert events[1].payload["switched_from_session"] == "s1"
     assert state.jobs["A"].status is JobStatus.SUSPENDED
     assert state.jobs["A"].current_session_id is None
@@ -281,16 +283,25 @@ def test_switch_back_and_move_to_another_workstation(started):
     _, state = run(started, Start("B", "S1", "s2", t(10)), Start("A", "S1", "s3", t(20)))
     assert state.jobs["B"].status is JobStatus.SUSPENDED
     assert state.jobs["A"].current_session_id == "s3"
-    _, state = run(state, Suspend("s3", t(25)), Start("A", "S2", "s4", t(30)))
+    _, state = run(state, Suspend("s3", t(25), "r1"), Start("A", "S2", "s4", t(30)))
     assert state.sessions["s4"].station_id == "S2"
     assert state.current_session_at("S1") is None
 
 
 def test_manual_suspend_keeps_job_open(started):
-    events, state = run(started, Suspend("s1", t(5)))
+    events, state = run(started, Suspend("s1", t(5), "r1"))
     assert events[0].payload["reason"] == "MANUAL"
+    assert events[0].payload["suspend_reason_id"] == "r1"
+    assert events[0].reason_id == "r1"
+    assert "classification" not in events[0].payload
+    assert "classification_status" not in events[0].payload
     assert state.jobs["A"].status is JobStatus.SUSPENDED
     assert state.sessions["s1"].end_reason is EndReason.SUSPENDED_MANUAL
+
+
+def test_manual_suspend_requires_a_reason(started):
+    error = rejected(started, Suspend("s1", t(5)), "validation_error")
+    assert error.details["field"] == "reason"
 
 
 # --- completion and short close ----------------------------------------------
@@ -365,7 +376,7 @@ def _completed(state):
 
 
 def _suspended(state):
-    return run(state, Suspend("s1", t(1)))[1]
+    return run(state, Suspend("s1", t(1), "r1"))[1]
 
 
 def _paused(state):
@@ -401,7 +412,7 @@ def test_naive_or_backdated_times_are_rejected(started):
 
 
 def test_new_session_cannot_overlap_earlier_activity_at_the_workstation(started):
-    _, state = run(started, Suspend("s1", t(30)))
+    _, state = run(started, Suspend("s1", t(30), "r1"))
     rejected(state, Start("B", "S1", "s2", t(29)), "validation_error")
     rejected(state, Start("A", "S2", "s2", t(29)), "validation_error")
 
@@ -409,7 +420,7 @@ def test_new_session_cannot_overlap_earlier_activity_at_the_workstation(started)
 def test_state_is_immutable(started):
     with pytest.raises(TypeError):
         started.jobs["X"] = None
-    decide(started, Suspend("s1", t(1)))
+    decide(started, Suspend("s1", t(1), "r1"))
     assert started.sessions["s1"].state is SessionState.ACTIVE
 
 
@@ -436,7 +447,7 @@ def _random_command(rng, state, step, at):
     if kind == 4:
         return Resume(session, at)
     if kind == 5:
-        return Suspend(session, at)
+        return Suspend(session, at, f"R{step}")
     entry = QuantityEntry(rng.choice([ADD, CUM]), rng.randint(1, 15))
     if kind == 6:
         return RecordQuantity(session, entry, at, confirm_over_production=rng.random() < 0.5)
