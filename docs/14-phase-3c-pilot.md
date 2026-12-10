@@ -2,7 +2,7 @@
 
 Checked on 2026-12-10 against an isolated Docker Compose stack, not the running site and not a Raspberry Pi. Playwright ran 28 browser tests through nginx. Frontend unit tests: 47 passed. The backend quality API was not changed in this pass.
 
-Quality records cannot be edited or deleted. There is no correction workflow. Completing a job does not turn unclassified units into good units and does not resolve rework. A quality record does not increase processed quantity. OEE is not calculated. Target Learning is not part of this check.
+Quality records cannot be edited or deleted. There is no correction workflow. Completing a job does not turn unclassified units into good units and does not resolve rework. A quality record does not increase processed quantity. OEE is not calculated. Target Learning is not part of this check. The Raspberry Pi row below is the result of this check. A later operator report is recorded in [15](15-remaining-development-roadmap.md) and does not change this table.
 
 | Check | Result | What was actually run |
 | --- | --- | --- |

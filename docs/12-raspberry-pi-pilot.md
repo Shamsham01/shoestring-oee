@@ -211,4 +211,4 @@ Certificate files and the rest of the steps are in [08 §2.4](08-admin-configura
 
 ## What was not checked
 
-A physical Raspberry Pi was not used. Docker Compose v5.8.0 was not the version on the machine that ran the repository checks. Target Learning and OEE were not started. There is still no way to correct a quality record.
+A physical Raspberry Pi was not used for the checks in this document. Docker Compose v5.8.0 was not the version on the machine that ran the repository checks. Target Learning and OEE were not started. There is still no way to correct a quality record. The site operator later reported a hardware desk test; that report is recorded in [15](15-remaining-development-roadmap.md) and is not a result of these steps or of CI. A physical barcode scanner remains not tested.

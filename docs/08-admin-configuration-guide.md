@@ -257,6 +257,8 @@ To try the system with fictional data first: `docker compose exec backend python
 
 ## 4. Assembly Cell Configuration
 
+The stored record is still an assembly cell. [15](15-remaining-development-roadmap.md) plans to show the words Assembly Area on screen, and to leave this table's name and any missing cell as they are. No placeholder cell is added. The steps below describe the records that exist today.
+
 ### 4.1 Departments, cells and workstations — Implemented (records only)
 
 In the Django admin: **Departments** (optional grouping), **Assembly cells** (where work is done) and **Stations** (each shared PC or tablet used to record work, usually at one cell).
