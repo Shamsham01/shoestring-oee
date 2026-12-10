@@ -396,7 +396,7 @@ describe('operator screen', () => {
     renderScreen()
     const user = await openJob()
     await user.click(screen.getByRole('button', { name: 'Start' }))
-    expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(posts).toHaveLength(1)
     expect(posts[0].key).toBe('key-1')
     expect(posts[0].body).toMatchObject({
@@ -409,19 +409,22 @@ describe('operator screen', () => {
     running()
     renderScreen()
     const user = await openJob()
-    await user.click(await screen.findByRole('button', { name: 'Pause' }))
-    expect(await screen.findByRole('heading', { name: 'Why is the job paused?' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Report downtime' }))
+    expect(await screen.findByRole('heading', { name: 'Report downtime' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Waiting for material' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Team briefing' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Skip for now' }))
-    expect(await screen.findByText('Paused: no reason recorded yet')).toBeInTheDocument()
-    expect(await screen.findByTestId('current-interruption')).toHaveTextContent(/This interruption: 3 min/)
+    expect(await screen.findByRole('heading', { name: 'Downtime in progress' })).toBeInTheDocument()
+    expect(screen.getByText('Reason: none recorded yet')).toBeInTheDocument()
+    expect(await screen.findByTestId('current-interruption')).toHaveTextContent(/Current duration: 3 min/)
     await user.click(await screen.findByRole('button', { name: 'Choose a reason' }))
     await user.click(await screen.findByRole('button', { name: 'Waiting for material' }))
-    expect(await screen.findByText('Paused: Waiting for material')).toBeInTheDocument()
+    expect(await screen.findByText('Reason: Waiting for material')).toBeInTheDocument()
     expect(posts.some((post) => post.url.endsWith('/pause-reason/') && post.body.reason === 'reason-1')).toBe(true)
-    await user.click(screen.getByRole('button', { name: 'Resume' }))
-    expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    const pause = posts.find((post) => post.url.endsWith('/pause/'))
+    expect(pause.body).not.toHaveProperty('reason')
+    await user.click(screen.getByRole('button', { name: 'Resume production' }))
+    expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(await screen.findByTestId('last-interruption')).toHaveTextContent('Waiting for material')
     expect(screen.getByTestId('last-interruption')).toHaveTextContent('3 min 0 s')
     expect(posts.at(-1).url).toMatch(/\/resume\/$/)
@@ -437,7 +440,7 @@ describe('operator screen', () => {
     await waitFor(() => expect(posts.some((post) => post.body.value === 1 && post.body.method === 'ADDITIONAL')).toBe(true))
     expect(await screen.findByTestId('progress')).toHaveTextContent('2 of 3')
 
-    await user.click(screen.getByRole('button', { name: 'Record quantity' }))
+    await user.click(screen.getByRole('button', { name: 'Record output' }))
     await user.click(await screen.findByRole('tab', { name: 'Total so far' }))
     await user.click(screen.getByRole('button', { name: '2' }))
     await user.click(screen.getByRole('button', { name: 'Save quantity' }))
@@ -449,9 +452,11 @@ describe('operator screen', () => {
     running({ processed_total: 35 })
     renderScreen()
     const user = await openJob()
-    await user.click(await screen.findByRole('button', { name: 'Record quantity' }))
+    await user.click(await screen.findByRole('button', { name: 'Record output' }))
     await user.click(await screen.findByRole('button', { name: '1' }))
     await user.click(screen.getByRole('button', { name: '0' }))
+    expect(screen.getByText('I have completed 10 more.')).toBeInTheDocument()
+    expect(screen.getByTestId('expected-total')).toHaveTextContent('45')
     await user.click(screen.getByRole('button', { name: 'Save quantity' }))
     expect(await screen.findByText(/above the plan of 40/)).toBeInTheDocument()
     expect(posts).toHaveLength(0)
@@ -477,11 +482,69 @@ describe('operator screen', () => {
     expect(posts[0].body.job).toBe('job-2')
   })
 
+  it('suspends the current job without asking for a reason', async () => {
+    running()
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Suspend job' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].url).toMatch(/\/suspend\/$/)
+    expect(posts[0].body).toEqual({
+      session: 'sess-1', occurred_at: '2026-12-09T10:15:00.000Z',
+    })
+    expect(posts[0].key).toBe('key-1')
+  })
+
+  it('offers no production actions on a finished job', async () => {
+    running({ status: 'COMPLETED', processed_total: 4, current_session: null, current_session_status: null })
+    world.station.current_session = null
+    renderScreen()
+    const user = await openJob()
+    expect(await screen.findByText('This job is finished. It cannot be changed here.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Record output' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Report downtime' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Record scrap' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Record rework' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Suspend job' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Complete job' })).not.toBeInTheDocument()
+  })
+
+  it('records rework from the work screen and does not call processed units good', async () => {
+    running({ processed_total: 6 })
+    world.quality = {
+      processed: 6, first_pass_good: 0, rework_required: 0, rework_accepted: 0,
+      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 0,
+      unclassified: 6, rework_unresolved: 0, unresolved: 6,
+      first_pass_yield: null, final_yield: null, scrap_rate: null, rework_rate: null,
+      flags: [],
+    }
+    world.qualityReasons = [{
+      id: 'rework-1', code: 'ASM', name: 'Assembly defect', kind: 'REWORK',
+      applies_to: ['REWORK_REQUIRED'],
+    }]
+    renderScreen()
+    const user = await openJob()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record rework' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Record rework' }))
+    expect(screen.getByRole('heading', { name: 'Rework required' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'First-pass accepted' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '2', exact: true }))
+    await user.selectOptions(screen.getByLabelText('Reason'), 'Assembly defect')
+    await user.click(screen.getByRole('button', { name: 'Save rework required' }))
+    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/rework-required/'))).toBe(true))
+    expect(posts[0].body).toMatchObject({
+      workstation: 'st-1', job: 'job-1', quantity: 2, reason: 'rework-1',
+    })
+    expect(posts[0].body).not.toHaveProperty('disposition')
+  })
+
   it('requires a reason to finish below the plan and completes at the plan', async () => {
     running({ processed_total: 38 })
     renderScreen()
     const user = await openJob()
-    await user.click(await screen.findByRole('button', { name: 'Complete' }))
+    await user.click(await screen.findByRole('button', { name: 'Complete job' }))
+    expect(screen.getByTestId('complete-additional')).toHaveTextContent('None')
+    expect(screen.getByTestId('expected-final')).toHaveTextContent('38')
     await user.click(screen.getAllByRole('button', { name: 'Complete' }).at(-1))
     expect(await screen.findByText(/reason to finish below the plan/)).toBeInTheDocument()
     expect(posts).toHaveLength(0)
@@ -490,14 +553,17 @@ describe('operator screen', () => {
     await waitFor(() => expect(posts).toHaveLength(1))
     expect(posts[0].body.short_close_reason).toBe('Material shortage')
     expect(posts[0].body.confirm_over_production).toBe(false)
+    expect(posts[0].body.final_quantity).toBeUndefined()
   })
 
   it('warns before completing above the plan', async () => {
     running({ processed_total: 40 })
     renderScreen()
     const user = await openJob()
-    await user.click(await screen.findByRole('button', { name: 'Complete' }))
+    await user.click(await screen.findByRole('button', { name: 'Complete job' }))
     await user.type(await screen.findByLabelText('Final quantity, if you have one'), '5')
+    expect(screen.getByTestId('complete-additional')).toHaveTextContent('5')
+    expect(screen.getByTestId('expected-final')).toHaveTextContent('45')
     await user.click(screen.getAllByRole('button', { name: 'Complete' }).at(-1))
     expect(await screen.findByText(/above the plan of 40/)).toBeInTheDocument()
     expect(posts).toHaveLength(0)
@@ -517,7 +583,7 @@ describe('operator screen', () => {
     expect(stored[0].key).toBe(posts[0].key)
     expect(stored[0].body).toEqual(posts[0].body)
     await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(posts).toHaveLength(2)
     expect(posts[1].key).toBe(posts[0].key)
     expect(posts[1].body).toEqual(posts[0].body)
@@ -572,7 +638,7 @@ describe('operator screen', () => {
     failNext = { status: 409, code: 'invalid_state', message: 'This job was paused by Alex at 10:02.', details: null }
     renderScreen()
     const user = await openJob()
-    await user.click(await screen.findByRole('button', { name: 'Pause' }))
+    await user.click(await screen.findByRole('button', { name: 'Report downtime' }))
     expect(await screen.findByText('This job was paused by Alex at 10:02.')).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem(QUEUE_KEY))).toEqual([])
     expect(screen.queryByText(/Waiting to send/)).not.toBeInTheDocument()
@@ -617,7 +683,12 @@ describe('operator screen', () => {
     expect(await screen.findByTestId('quality-unclassified')).toHaveTextContent('10')
     expect(screen.getByText(/Unclassified units are not good/)).toBeInTheDocument()
     expect(screen.getByText(/no correction on this screen/i)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Scrap' }))
+    expect(screen.queryByRole('button', { name: 'Scrap' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rework required' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'First-pass accepted' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Work' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record scrap' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Record scrap' }))
     await user.click(screen.getByRole('button', { name: '1', exact: true }))
     expect(screen.getByRole('button', { name: 'Confirm scrap' })).toBeDisabled()
     await user.selectOptions(screen.getByLabelText('Reason'), 'Damaged component')
@@ -629,6 +700,7 @@ describe('operator screen', () => {
       workstation: 'st-1', job: 'job-1', quantity: 1, reason: 'scrap-1',
       occurred_at: '2026-12-09T10:15:00.000Z',
     })
+    await user.click(screen.getByRole('button', { name: 'Quality' }))
     expect(await screen.findByTestId('quality-unclassified')).toHaveTextContent('9')
   })
 
@@ -648,8 +720,8 @@ describe('operator screen', () => {
     failNext = 'network'
     renderScreen()
     const user = await openJob()
-    await user.click(screen.getByRole('button', { name: 'Quality' }))
-    await user.click(await screen.findByRole('button', { name: 'Scrap' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record scrap' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Record scrap' }))
     await user.click(screen.getByRole('button', { name: '2', exact: true }))
     await user.selectOptions(screen.getByLabelText('Reason'), 'Damaged component')
     await user.click(screen.getByRole('button', { name: 'Confirm scrap' }))

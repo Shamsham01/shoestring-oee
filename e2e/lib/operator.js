@@ -57,7 +57,7 @@ export async function findJob(page, number) {
 export async function startJob(page) {
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })
-  const pause = page.getByRole('button', { name: 'Pause' })
+  const pause = page.getByRole('button', { name: 'Report downtime' })
   await expect(dialog.or(pause)).toBeVisible()
   if (await dialog.isVisible()) {
     await page.locator('dialog').getByRole('button', { name: /^Start / }).click()
@@ -66,13 +66,16 @@ export async function startJob(page) {
 }
 
 export async function saveQuantity(page, digits, { method = 'ADDITIONAL', confirm = false } = {}) {
-  await page.getByRole('button', { name: 'Record quantity' }).click()
+  await page.getByRole('button', { name: 'Record output' }).click()
   const dialog = page.locator('dialog')
-  await expect(dialog.getByRole('heading', { name: 'Record quantity' })).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'Record output' })).toBeVisible()
   if (method === 'CUMULATIVE') await dialog.getByRole('tab', { name: 'Total so far' }).click()
   for (const digit of digits) {
     await dialog.getByRole('button', { name: digit, exact: true }).click()
   }
+  const phrase = method === 'CUMULATIVE' ? /altogether\./ : /more\./
+  await expect(dialog.getByText(phrase)).toBeVisible()
+  await expect(dialog.getByTestId('expected-total')).not.toHaveText('—')
   await dialog.getByRole('button', { name: 'Save quantity' }).click()
   if (confirm) {
     await dialog.getByRole('button', { name: 'Confirm quantity' }).click()

@@ -10,7 +10,7 @@ A physical barcode scanner was not plugged in for this check. The check typed th
 
 A supervisor or administrator chooses the workstation on that tablet. It stays chosen after a refresh and after the next person signs in. An operator does not see **Change workstation**.
 
-![Workstation chosen on the operator screen](images/operator/workstation.png)
+![Workstation chosen on the operator screen](images/operator/m1a-workstation.png)
 
 If the tablet says "Ask a supervisor to choose the workstation on this device", ask a supervisor. They sign in on that tablet and press **Change workstation**, or they clear the browser's saved data for this site and choose again. There is no device list on the server. See [08 §2.5](08-admin-configuration-guide.md#25-raspberry-pi-5-on-the-site-network--implemented).
 
@@ -20,55 +20,75 @@ Open **Job number or scan**, type the job number, and press Enter. A USB scanner
 
 You can also tap the job in the list, or use **Search jobs**. Search shows the first 50 matches and tells you when there are more. The exact job number still finds that job.
 
-![A selected job that has not been started](images/operator/job-selected.png)
+![A selected job that has not been started](images/operator/m1a-job-selected.png)
 
 An unknown number shows "Unknown job." Nothing is started.
 
-## Start, pause, resume
+## The work screen
+
+While a job is running, the large buttons are **Record output**, **Report downtime**, **Record scrap** and **Record rework**. **Suspend job** and **Complete job** sit below a line. They are smaller, because they end the work rather than record it. **Switch job** is with them.
 
 **Start** begins the job. The screen says Running and shows recorded time for the job: session elapsed, recorded interruption, and net productive time. Suspended time and time when the job is not running are not included. A recorded interruption is not a confirmed availability loss. Its classification stays unverified. The screen does not show official availability.
 
-![A job that is running](images/operator/running.png)
+![A job that is running](images/operator/m1a-running.png)
 
-**Pause** is the interruption. There is no separate downtime button. Pause asks why. You only see reasons a supervisor has marked for operators, for example "Waiting for material". You do not see reasons that are not for operators, such as a planned briefing. **Skip for now** leaves the reason unset. You can choose a reason once. After that it stays. While the job is paused the screen shows that status, the reason or that none is recorded yet, how long this interruption has run, and **Resume**. The classification stays unverified.
+The job list can include other open jobs in this assembly area. That is the same optional grouping a supervisor calls an assembly cell in the records. A workstation with no assembly area still works. Nothing new is created to fill a gap.
 
-![Pause reasons an operator can choose](images/operator/pause-reason.png)
+## Report downtime
 
-**Resume** continues the same job. The screen then shows how long that recorded interruption was. **History** lists the pause, the reason and the resume. It cannot be edited.
+**Report downtime** is the interruption. It uses the same record as the old pause. There is no second downtime record, and availability is not calculated from it. The button asks why. You only see reasons a supervisor has marked for operators, for example "Waiting for material". You do not see reasons that are not for operators, such as a planned briefing. **Skip for now** leaves the reason unset. You can choose a reason once. After that it stays.
 
-## Quantity
+![Downtime reasons an operator can choose](images/operator/m1a-downtime-reason.png)
 
-**Record quantity** then **Add units** is for units you have just finished. **Total so far** is for a count you can read off, such as a counter. Type the number on the pad and press **Save quantity**.
+While downtime is in progress the screen says **Downtime in progress**, the reason or that none is recorded yet, the current duration, and **Resume production**. The classification stays unverified.
 
-Adding 5, then setting the total so far to 12, records 12 in total. The second entry counts the 7 that were not in the first entry. It does not count 5 and then 12 on top.
+![Downtime in progress](images/operator/m1a-downtime.png)
+
+**Resume production** continues the same job. The screen then shows how long that recorded interruption was. **History** lists the downtime report, the reason and the resume. It cannot be edited.
+
+## Record output
+
+**Record output** opens a count. It shows the plan, what is already recorded, the number you enter, and the expected new total.
+
+**Add units** means "I have completed this many more." **Total so far** means "I have completed this many altogether."
+
+Adding 5, then setting the total so far to 12, records 12 in total. The second entry counts the 7 that were not in the first entry. It does not count 5 and then 12 on top. The expected total is what will be stored. Saving does not add the entered number on top of that total.
 
 A total that is not higher than what is already recorded is refused. An empty number is refused. Zero added units is refused. Going above the plan asks you to confirm before anything is saved.
 
 On a single-unit job, **+1** records one unit. The fourth unit on a job planned for 3 asks you to confirm.
 
-![Progress after a quantity was saved](images/operator/quantity.png)
+![Progress after output was saved](images/operator/m1a-quantity.png)
 
-## Switch jobs
+## Scrap and rework
 
-If another job is running or paused at this workstation, starting a different job asks first. The screen names the job that will be suspended. Confirming suspends that job and starts the new one together. You can start the suspended job again later. It is still open. History shows both.
+**Record scrap** and **Record rework** are on the work screen. They open the same counts as before. Scrap and rework need a reason. Scrap asks you to confirm. Neither one increases the processed quantity, and neither one marks the other units as good.
 
-Only one job is current at the workstation.
+**Quality** stays for the figures: processed, first-pass accepted, final accepted, scrap, rework, unclassified, and the rates. Unclassified units are not good. First-pass accepted, rework accepted and rework scrap stay on that tab. A finished job shows the figures and does not offer new records.
 
-## Finish
+![Recording scrap from the work screen](images/operator/m1a-scrap.png)
 
-**Complete** shows the quantity recorded. Below the plan, type a reason. The job is marked completed short. The plan stays the same. For example, 12 of 20 with the reason "Material ran out".
+## Suspend or complete
+
+**Suspend job** stops the job at this workstation and leaves it open. It does not ask for a reason. You can start it again later. Recorded time stays as it was until then.
+
+If another job is running or downtime is in progress at this workstation, starting a different job asks first. The screen names the job that will be suspended. Confirming suspends that job and starts the new one together. Only one job is current at the workstation.
+
+**Complete job** shows the plan, what is already processed, any additional quantity you type, and the expected final processed quantity. Leaving the additional quantity blank keeps what is already recorded. It does not remove output.
+
+Below the plan, type a reason. The job is marked completed short. The plan stays the same. For example, 12 of 20 with the reason "Material ran out".
 
 Above the plan, confirm the warning. The job is marked completed over plan. The plan stays the same.
 
-A job with nothing recorded cannot be completed from this screen. A finished job says it cannot be changed here. Start, quantity and complete are not offered again.
+A job with nothing recorded cannot be completed from this screen. A finished job says it cannot be changed here. Record output, report downtime, scrap, rework, suspend and complete are not offered again.
 
-![Completing below the plan](images/operator/complete.png)
+![Completing below the plan](images/operator/m1a-complete.png)
 
 ## History
 
-**History** lists what happened, in plain words: who, the workstation, the pause reason, quantities added or the total so far, a suspension, and completion. It cannot be edited.
+**History** lists what happened, in plain words: who, the workstation, the downtime reason, quantities added or the total so far, a suspension, and completion. It cannot be edited.
 
-![History of the finished job](images/operator/history.png)
+![History of the finished job](images/operator/m1a-history.png)
 
 ## If the network fails
 
@@ -78,13 +98,13 @@ If your sign-in has ended, sign in as yourself and the waiting action is sent. I
 
 Signing out does not stop the job. Restarting the system does not change the job or the quantity already saved.
 
-## Quality
+## Quality detail
 
-Open the job and press **Quality**. This is available after at least one unit has been processed, including while the job is paused or after it is completed. Until then, the tab says that nothing is counted as good.
+Open the job and press **Quality** after at least one unit has been processed. Until then, the tab says that nothing is counted as good. While downtime is in progress the figures are still there. After the job is finished the figures stay, and the tab does not offer a new record.
 
 The tab shows processed, first-pass accepted, final accepted, scrap, rework required, rework accepted, unclassified, rework still waiting, and unresolved. It also shows first-pass yield, final yield, scrap rate and rework rate as "N of D", or "Not available" when the server did not return a rate. Unclassified units are not good. Rework still waiting is not accepted and is not scrap. Completing a job does not change those figures.
 
-The buttons are **First-pass accepted**, **Scrap**, **Rework required**, **Rework accepted** and **Rework scrap**. Quantity uses the number pad. Scrap, rework required and rework scrap need a reason from the list a supervisor configured. Scrap and rework scrap also ask you to confirm before anything is saved. First-pass accepted does not ask for a reason.
+**First-pass accepted**, **Rework accepted** and **Rework scrap** stay on this tab. **Record scrap** and **Record rework** are on the work screen, so they are not repeated here. Quantity uses the number pad. Rework scrap needs a reason and a confirmation. First-pass accepted does not ask for a reason.
 
 A quality record does not increase the processed quantity. It cannot be edited or deleted. There is no correction on this screen. If a record was wrong, leave it and tell a supervisor. The waiting banner works the same way as for production: **Try again** sends the same record again and does not create a second one.
 
@@ -94,6 +114,8 @@ A supervisor or administrator opens **Dashboard**, then **Quality**, for the tot
 
 The operator screen does not show OEE, an ETA, a learned target, or a split of time. The name in the top bar is the product name. It is not a calculated figure.
 
-Also not on this screen: creating a job, changing the planned quantity, sensors, shifts, more than one person on a job, two jobs running at once, or a way to correct a quality record. Scan does not start a job. Those are later work, or they are done by a supervisor elsewhere.
+Shift work is not on this screen. A later release is planned to let you confirm the shift, press **Start my shift**, hand the job to the next person, and press **End my shift**. None of that is implemented. Signing in does not start a shift. Signing out does not end one, and it does not record downtime.
+
+Also not on this screen: creating a job, changing the planned quantity, sensors, more than one person on a job, two jobs running at once, or a way to correct a quality record. Scan does not start a job. Those are later work, or they are done by a supervisor elsewhere.
 
 Supervisors create jobs, products, workstations and pause reasons as described in [08](08-admin-configuration-guide.md).
