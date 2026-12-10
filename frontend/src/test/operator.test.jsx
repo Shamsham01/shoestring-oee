@@ -820,4 +820,46 @@ describe('operator screen', () => {
     expect(screen.getByRole('button', { name: 'Save first-pass accepted' })).toBeDisabled()
     expect(posts).toHaveLength(0)
   })
+
+  it('records completed rework under Good by Default and keeps the remainder good', async () => {
+    running({ processed_total: 4, quality_policy: 'GOOD_BY_DEFAULT' })
+    world.quality = {
+      processed: 4, first_pass_good: 4, rework_required: 0, rework_accepted: 0,
+      successfully_reworked: 0, rework_scrap: 0, first_pass_scrap: 0, scrap: 0,
+      final_good: 4, final_accepted: 4, unclassified: 0, allocatable: 4,
+      rework_unresolved: 0, unresolved: 0,
+      first_pass_yield: { numerator: 4, denominator: 4 },
+      final_yield: { numerator: 4, denominator: 4 },
+      scrap_rate: { numerator: 0, denominator: 4 },
+      rework_rate: { numerator: 0, denominator: 4 },
+      flags: [], quality_definition: 'GOOD_BY_DEFAULT_V1', quality_policy: 'GOOD_BY_DEFAULT',
+      quality_policy_version: 'GOOD_BY_DEFAULT_V1',
+    }
+    world.qualityReasons = [{
+      id: 'rework-1', code: 'ASM', name: 'Assembly defect', kind: 'REWORK',
+      applies_to: ['REWORK_REQUIRED'],
+    }]
+    renderScreen()
+    const user = await openJob()
+    await user.click(screen.getByRole('button', { name: 'Quality' }))
+    expect(await screen.findByText(/Recorded output is good unless scrap or successfully completed rework is reported/)).toBeInTheDocument()
+    expect(screen.getByTestId('quality-policy')).toHaveTextContent('Good by Default (GOOD_BY_DEFAULT_V1)')
+    expect(screen.getByTestId('quality-first-pass')).toHaveTextContent('4')
+    expect(screen.getByTestId('quality-final')).toHaveTextContent('4')
+    expect(screen.queryByText(/Unclassified units are not good/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rework required' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'First-pass accepted' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Work' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record rework' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Record rework' }))
+    expect(screen.getByText(/still recorded as good/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '1', exact: true }))
+    await user.selectOptions(screen.getByLabelText('Reason'), 'Assembly defect')
+    await user.click(screen.getByRole('button', { name: 'Save rework' }))
+    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/rework-completed/'))).toBe(true))
+    const rework = posts.find((post) => post.url.includes('/quality/rework-completed/'))
+    expect(rework.body).toMatchObject({
+      workstation: 'st-1', job: 'job-1', quantity: 1, reason: 'rework-1',
+    })
+  })
 })

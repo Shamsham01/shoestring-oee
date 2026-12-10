@@ -27,7 +27,7 @@ from django.conf import settings
 from django.db import connection
 
 # Tables the runtime may only read and append to.
-APPEND_ONLY_TABLES = frozenset({"events_productionevent"})
+APPEND_ONLY_TABLES = frozenset({"events_productionevent", "quality_policy"})
 # Tables the runtime may only read.
 READ_ONLY_TABLES = frozenset({"django_migrations"})
 # Projection rows that must survive for the life of the job or workstation.

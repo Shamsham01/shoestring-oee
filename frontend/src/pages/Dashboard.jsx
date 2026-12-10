@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Alert, Button, Form, Table } from 'react-bootstrap'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, pageRows } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { hasAnyRole, ROLES } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
-import { dispositionLabel, durationLabel, formatWhen, ratioLabel } from '../operator/words'
+import { dispositionLabel, durationLabel, formatWhen, goodByDefault, ratioLabel } from '../operator/words'
 
 const REVIEWERS = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
 
@@ -246,6 +246,10 @@ function QualityBoard() {
     queryKey: ['quality-summary', applied],
     queryFn: ({ signal }) => api.qualitySummary(applied, signal),
   })
+  const policy = useQuery({
+    queryKey: ['quality-policy'],
+    queryFn: ({ signal }) => api.qualityPolicy(signal),
+  })
 
   async function applyFilters(event) {
     event.preventDefault()
@@ -281,9 +285,14 @@ function QualityBoard() {
       <h1>Quality</h1>
       <p>
         These figures are the quality records the server returned.
-        Unclassified units are not good. Rework still waiting is not accepted and is not scrap.
-        There is no correction workflow: these records cannot be edited or deleted.
+        {body?.mixed_policies
+          ? ' This filter includes more than one quality policy. Each policy is shown on its own.'
+          : goodByDefault(body)
+            ? ' Recorded output is good unless scrap or successfully completed rework is reported.'
+            : ' Unclassified units are not good. Rework still waiting is not accepted and is not scrap.'}
+        {' '}There is no correction workflow: these records cannot be edited or deleted.
       </p>
+      <PolicyChoice policy={policy} />
       <Form onSubmit={applyFilters} className="row g-3 mb-4">
         <SelectField id="quality-workstation" label="Workstation" value={draft.workstation} onChange={setField('workstation')} blank="All workstations" rows={pageRows(stations.data)} />
         <Form.Group className="col-md-4" controlId="quality-job">
@@ -308,7 +317,11 @@ function QualityBoard() {
       {filterError && <Alert variant="danger">{filterError}</Alert>}
       {summary.isPending && <Loading label="Loading quality" />}
       {summary.error && <ErrorAlert error={summary.error} onRetry={() => summary.refetch()} />}
-      {body && <QualityFigures body={body} />}
+      {body?.mixed_policies
+        ? body.policies.map((section) => (
+          <QualityFigures key={`${section.quality_policy}-${section.quality_policy_version}`} body={section} />
+        ))
+        : body && <QualityFigures body={body} />}
     </>
   )
 }
@@ -327,19 +340,64 @@ function SelectField({ id, label, value, onChange, blank, rows }) {
   )
 }
 
+function PolicyChoice({ policy }) {
+  const client = useQueryClient()
+  const current = policy.data?.current
+  const select = useMutation({
+    mutationFn: (code) => api.selectQualityPolicy(code),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['quality-policy'] }),
+  })
+  if (!current) return null
+  const next = current.code === 'GOOD_BY_DEFAULT' ? 'EXPLICIT_CONFIRMATION' : 'GOOD_BY_DEFAULT'
+  const nextLabel = next === 'GOOD_BY_DEFAULT' ? 'Good by Default' : 'Explicit confirmation'
+  return (
+    <section className="mb-4" aria-labelledby="quality-policy-heading">
+      <h2 id="quality-policy-heading" className="h5">Policy for new jobs</h2>
+      <p data-testid="quality-policy-current">
+        {current.code === 'GOOD_BY_DEFAULT' ? 'Good by Default' : 'Explicit confirmation'}
+        {' '}({current.version}). Jobs already created keep the policy they were stamped with.
+      </p>
+      {select.error && <ErrorAlert error={select.error} />}
+      <Button
+        type="button"
+        variant="outline-primary"
+        disabled={select.isPending}
+        onClick={() => select.mutate(next)}
+      >
+        Use {nextLabel} for new jobs
+      </Button>
+    </section>
+  )
+}
+
 function QualityFigures({ body }) {
-  const figures = [
-    ['Processed', body.processed, 'quality-processed'],
-    ['First-pass accepted', body.first_pass_good, 'quality-first-pass'],
-    ['Scrap', body.scrap, 'quality-scrap-total'],
-    ['Rework required', body.rework_required, 'quality-rework-required'],
-    ['Rework accepted', body.rework_accepted, 'quality-rework-accepted'],
-    ['Final accepted', body.final_accepted, 'quality-final'],
-    ['Unresolved', body.unresolved, 'quality-unresolved'],
-  ]
+  const reported = goodByDefault(body)
+  const version = body.quality_policy_version || body.quality_definition
+  const figures = reported
+    ? [
+      ['Processed', body.processed, 'quality-processed'],
+      ['First-pass good', body.first_pass_good, 'quality-first-pass'],
+      ['Scrap', body.scrap, 'quality-scrap-total'],
+      ['Successfully reworked', body.successfully_reworked ?? body.rework_accepted, 'quality-reworked'],
+      ['Final good', body.final_good ?? body.final_accepted, 'quality-final'],
+    ]
+    : [
+      ['Processed', body.processed, 'quality-processed'],
+      ['First-pass accepted', body.first_pass_good, 'quality-first-pass'],
+      ['Scrap', body.scrap, 'quality-scrap-total'],
+      ['Rework required', body.rework_required, 'quality-rework-required'],
+      ['Rework accepted', body.rework_accepted, 'quality-rework-accepted'],
+      ['Final accepted', body.final_accepted, 'quality-final'],
+      ['Unresolved', body.unresolved, 'quality-unresolved'],
+    ]
   return (
     <section aria-labelledby="quality-totals">
       <h2 id="quality-totals" className="h4">Totals for this filter</h2>
+      {version ? (
+        <p data-testid="quality-definition">
+          {reported ? 'Good by Default' : 'Explicit confirmation'} ({version}).
+        </p>
+      ) : null}
       {figures.map(([label, value, testId]) => (
         <p key={testId} data-testid={testId}>{label}: {value}</p>
       ))}

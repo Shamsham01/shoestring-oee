@@ -31,6 +31,12 @@ from apps.masterdata.models import (
 PLAN_FIELDS = ("planned_quantity", "quantity_mode")
 
 
+def default_quality_policy_id():
+    """Policy in force for a job created outside the command service."""
+    from apps.quality.policy import policy_for_new_job
+    return policy_for_new_job().pk
+
+
 class ProductionJob(models.Model):
     class QuantityMode(models.TextChoices):
         SINGLE_UNIT = "SINGLE_UNIT", "Single unit"
@@ -63,6 +69,14 @@ class ProductionJob(models.Model):
     creation_fingerprint = models.CharField(
         max_length=64, blank=True, default="", editable=False,
         help_text="SHA-256 of that request. The same key with a different fingerprint is rejected.")
+    quality_policy = models.ForeignKey(
+        "quality.QualityPolicy",
+        on_delete=models.PROTECT,
+        related_name="jobs",
+        default=default_quality_policy_id,
+        help_text="The quality policy in force when this job was created. It does not change "
+                  "when a later policy is selected.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

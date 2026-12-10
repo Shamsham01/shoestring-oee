@@ -20,6 +20,8 @@ from apps.jobs.views import (
     _require_single_site,
 )
 from apps.quality import reads
+from apps.quality.models import QualityPolicy
+from apps.quality.policy import policy_data, policy_for_new_job, select_policy
 from apps.quality.services import record_disposition
 
 _BODY = ("workstation", "job", "quantity", "reason", "notes", "occurred_at")
@@ -104,6 +106,11 @@ class ReworkScrapView(_Record):
     command = "rework_scrap"
 
 
+class ReworkCompletedView(_Record):
+    command = "rework_completed"
+    summary = "Record rework that is already completed and accepted"
+
+
 class JobQualityView(_Production):
     @extend_schema(summary="Quality figures for one job")
     def get(self, request, job_id):
@@ -146,6 +153,27 @@ class QualityReasonListView(_Production):
         } for row in page])
 
 
+class QualityPolicyView(_Supervisor):
+    @extend_schema(summary="Quality policy used for new jobs")
+    def get(self, request):
+        current = policy_for_new_job()
+        rows = QualityPolicy.objects.order_by("-effective_at")
+        return Response({
+            "current": policy_data(current),
+            "policies": [policy_data(row) for row in rows],
+        })
+
+    @extend_schema(summary="Select the quality policy for jobs created from now")
+    def post(self, request):
+        data = _object(request, ("code",))
+        code = data.get("code")
+        if not isinstance(code, str):
+            raise ApiError("code is required.", code="validation_error", status_code=400,
+                           details={"field": "code"})
+        row, created = select_policy(code)
+        return Response(policy_data(row), status=201 if created else 200)
+
+
 class QualitySummaryView(_Supervisor):
     @extend_schema(summary="Quality totals for a supervisor", parameters=[
         OpenApiParameter(name=name, required=False, type=str)
@@ -177,4 +205,6 @@ def _history_row(event):
         "quantity_category": event.quantity_category,
         "disposition": payload.get("disposition"),
         "notes": notes if isinstance(notes, str) else "",
+        "quality_policy": payload.get("quality_policy"),
+        "quality_definition": payload.get("quality_definition"),
     }

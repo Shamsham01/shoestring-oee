@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Form } from 'react-bootstrap'
 import { clock } from './clock'
 import {
-  QUALITY_ACTIONS, dispositionLabel, qualityAvailable, qualityProblem, ratioLabel,
+  QUALITY_ACTIONS, dispositionLabel, goodByDefault, qualityAvailable, qualityProblem, ratioLabel,
 } from './words'
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back']
@@ -14,23 +14,50 @@ export default function QualityPanel({
   const action = actionKey ? QUALITY_ACTIONS[actionKey] : null
   const reasons = action?.disposition ? (reasonsByDisposition[action.disposition] || []) : []
   const actions = Object.entries(QUALITY_ACTIONS).filter(([key]) => !omit.includes(key))
+  const reported = goodByDefault(account)
+  const policyVersion = account.quality_policy_version || account.quality_definition
 
   return (
     <section aria-label="Quality">
       <p>
-        Unclassified units are not good. Rework still waiting is not accepted and is not scrap.
+        {reported
+          ? 'Recorded output is good unless scrap or successfully completed rework is reported. '
+          : 'Unclassified units are not good. Rework still waiting is not accepted and is not scrap. '}
         These records cannot be edited or deleted. There is no correction on this screen.
       </p>
+      {policyVersion ? (
+        <p data-testid="quality-policy">
+          {reported ? 'Good by Default' : 'Explicit confirmation'} ({policyVersion}).
+        </p>
+      ) : null}
       <dl className="op-quality">
         <Figure label="Processed" value={account.processed} />
-        <Figure label="First-pass accepted" value={account.first_pass_good} testId="quality-first-pass" />
-        <Figure label="Final accepted" value={account.final_accepted} testId="quality-final" />
+        <Figure
+          label={reported ? 'First-pass good' : 'First-pass accepted'}
+          value={account.first_pass_good}
+          testId="quality-first-pass"
+        />
+        <Figure
+          label={reported ? 'Final good' : 'Final accepted'}
+          value={reported ? (account.final_good ?? account.final_accepted) : account.final_accepted}
+          testId="quality-final"
+        />
         <Figure label="Scrap" value={account.scrap} testId="quality-scrap" />
-        <Figure label="Rework required" value={account.rework_required} />
-        <Figure label="Rework accepted" value={account.rework_accepted} testId="quality-rework-accepted" />
-        <Figure label="Unclassified" value={account.unclassified} testId="quality-unclassified" />
-        <Figure label="Rework still waiting" value={account.rework_unresolved} testId="quality-rework-waiting" />
-        <Figure label="Unresolved" value={account.unresolved} testId="quality-unresolved" />
+        {reported ? (
+          <Figure
+            label="Successfully reworked"
+            value={account.successfully_reworked ?? account.rework_accepted}
+            testId="quality-reworked"
+          />
+        ) : (
+          <>
+            <Figure label="Rework required" value={account.rework_required} />
+            <Figure label="Rework accepted" value={account.rework_accepted} testId="quality-rework-accepted" />
+            <Figure label="Unclassified" value={account.unclassified} testId="quality-unclassified" />
+            <Figure label="Rework still waiting" value={account.rework_unresolved} testId="quality-rework-waiting" />
+            <Figure label="Unresolved" value={account.unresolved} testId="quality-unresolved" />
+          </>
+        )}
       </dl>
       <p data-testid="quality-rates">
         First-pass yield {ratioLabel(account.first_pass_yield)}.
@@ -63,7 +90,10 @@ export default function QualityPanel({
         <ul className="op-history" data-testid="quality-history">
           {events.map((event) => (
             <li key={event.id}>
-              {dispositionLabel(event.disposition || event.quantity_category)}: {event.quantity}
+              {reported && (event.disposition === 'REWORK_ACCEPTED' || event.quantity_category === 'REWORK_ACCEPTED')
+                ? 'Rework recorded'
+                : dispositionLabel(event.disposition || event.quantity_category)}
+              : {event.quantity}
               {event.reason_name ? ` (${event.reason_name})` : ''}
             </li>
           ))}
@@ -128,8 +158,10 @@ export function QualityDialog({ action, available, reasons, onClose, onSave }) {
     <dialog ref={ref} aria-labelledby="quality-title" onClose={onClose}>
       <h1 id="quality-title" className="h4">{action.title}</h1>
       <p>
-        {available} {available === 1 ? 'unit is' : 'units are'} waiting.
-        {action.confirm
+        {action.note
+          ? `${available} ${available === 1 ? 'unit is' : 'units are'} still recorded as good. ${action.note}`
+          : `${available} ${available === 1 ? 'unit is' : 'units are'} waiting.`}
+        {action.note ? '' : action.confirm
           ? ' Confirming records scrap. It cannot be edited or deleted, and this screen has no correction.'
           : ' This record cannot be edited or deleted, and this screen has no correction.'}
       </p>

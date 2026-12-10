@@ -50,6 +50,16 @@ export const QUALITY_ACTIONS = {
     disposition: 'REWORK_SCRAP',
     bucket: 'rework',
   },
+  rework_completed: {
+    path: '/quality/rework-completed/',
+    title: 'Record rework',
+    verb: 'Save rework',
+    needsReason: true,
+    confirm: false,
+    disposition: 'REWORK_REQUIRED',
+    bucket: 'allocatable',
+    note: 'Saving marks them as successfully reworked. It does not increase the processed quantity.',
+  },
 }
 
 const EVENT_WORDS = {
@@ -115,8 +125,16 @@ export function progressText(job) {
 
 export function qualityAvailable(account, action) {
   if (!account || !action) return 0
-  const value = action.bucket === 'rework' ? account.rework_unresolved : account.unclassified
+  let value
+  if (action.bucket === 'rework') value = account.rework_unresolved
+  else if (goodByDefault(account)) value = account.allocatable ?? account.unclassified
+  else value = account.unclassified
   return Number.isInteger(value) && value > 0 ? value : 0
+}
+
+export function goodByDefault(account) {
+  return account?.quality_definition === 'GOOD_BY_DEFAULT_V1'
+    || account?.quality_policy === 'GOOD_BY_DEFAULT'
 }
 
 export function qualityProblem({ value, available }) {

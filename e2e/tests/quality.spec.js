@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { jobFacts } from '../lib/stack.js'
+import { django, jobFacts } from '../lib/stack.js'
 import { asOperator, findJob, saveQuantity, signIn, startJob } from '../lib/operator.js'
 
 async function recordQuality(page, { button, digits, reason, save, from = 'quality', heading }) {
@@ -215,4 +215,89 @@ test('a supervisor sees the quality summary for one job', async ({ page }) => {
   await expect(page.getByRole('cell', { name: 'Damaged component' })).toBeVisible()
   await expect(page.getByText('There is no correction workflow:')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Quality' })).toBeVisible()
+  await expect(page.getByTestId('quality-policy-current')).toContainText('Explicit confirmation')
+  await expect(page.getByTestId('quality-definition')).toContainText('Explicit confirmation (FPY_V1)')
+})
+
+test('good by default counts recorded output as good unless scrap or rework is reported', async ({ page }) => {
+  django(`
+import json
+from datetime import timedelta
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.utils import timezone
+from apps.jobs.actor import Actor
+from apps.jobs.models import ProductionJob
+from apps.jobs.services import create_job
+from apps.masterdata.models import Operation, Product, Station
+from apps.quality.models import QualityPolicy
+from apps.quality.policy import (
+    EXPLICIT, EXPLICIT_VERSION, GOOD_BY_DEFAULT, GOOD_BY_DEFAULT_VERSION,
+)
+job = ProductionJob.objects.filter(job_number="E2E-GBD2").first()
+if job is None:
+    user = get_user_model().objects.get(username="e2e-sup")
+    product = Product.objects.get(code="WIDGET-A100")
+    operation = Operation.objects.get(code="OP20")
+    station = Station.objects.get(code="ST-01")
+    with transaction.atomic():
+        moment = timezone.now()
+        QualityPolicy.objects.create(
+            code=GOOD_BY_DEFAULT, version=GOOD_BY_DEFAULT_VERSION, effective_at=moment)
+        job = create_job(
+            actor=Actor(user=user), idempotency_key="e2e-create-E2E-GBD2",
+            site_id=station.site_id, job_number="E2E-GBD2", product_id=product.pk,
+            operation_id=operation.pk, station_id=station.pk, cell_id=station.cell_id,
+            quantity_mode="BATCH", planned_quantity=4).job
+        QualityPolicy.objects.create(
+            code=EXPLICIT, version=EXPLICIT_VERSION,
+            effective_at=moment + timedelta(microseconds=1))
+print(json.dumps({"policy": job.quality_policy.code}))
+`)
+  await asOperator(page)
+  await findJob(page, 'E2E-GBD2')
+  await startJob(page)
+  await saveQuantity(page, '4')
+  await page.getByRole('button', { name: 'Quality', exact: true }).click()
+  await expect(page.getByText('Recorded output is good unless scrap or successfully completed rework is reported.')).toBeVisible()
+  await expect(page.getByTestId('quality-policy')).toContainText('Good by Default (GOOD_BY_DEFAULT_V1)')
+  await expect(page.getByTestId('quality-first-pass')).toHaveText('4')
+  await expect(page.getByTestId('quality-final')).toHaveText('4')
+  await expect(page.getByText('Unclassified units are not good.')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Rework required', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Record rework', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Record rework', exact: true }).click()
+  const rework = page.locator('dialog')
+  await expect(rework.getByText('still recorded as good')).toBeVisible()
+  await rework.getByRole('button', { name: '1', exact: true }).click()
+  await rework.getByLabel('Reason').selectOption({ label: 'Assembly defect' })
+  await rework.getByRole('button', { name: 'Save rework' }).click()
+  await expect(rework).toBeHidden()
+  await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
+  const scrap = page.locator('dialog')
+  await scrap.getByRole('button', { name: '1', exact: true }).click()
+  await scrap.getByLabel('Reason').selectOption({ label: 'Damaged component' })
+  await scrap.getByRole('button', { name: 'Confirm scrap' }).click()
+  await expect(scrap).toBeHidden()
+  await page.getByRole('button', { name: 'Quality', exact: true }).click()
+  await expect(page.getByTestId('quality-first-pass')).toHaveText('2')
+  await expect(page.getByTestId('quality-final')).toHaveText('3')
+  await expect(page.getByTestId('quality-scrap')).toHaveText('1')
+  await expect(page.getByTestId('quality-reworked')).toHaveText('1')
+  await expect(page.getByTestId('quality-rates')).toContainText('First-pass yield 2 of 4')
+  await expect(page.getByTestId('quality-rates')).toContainText('Final yield 3 of 4')
+  await expect(page.getByTestId('quality-history')).toContainText('Rework recorded')
+  const facts = jobFacts('E2E-GBD2')
+  expect(facts.processed).toBe(4)
+  expect(facts.quality_policy).toBe('GOOD_BY_DEFAULT')
+  expect(facts.quality).toEqual({
+    processed: 4,
+    first_pass_good: 0,
+    rework_required: 1,
+    first_pass_scrap: 1,
+    rework_accepted: 1,
+    rework_scrap: 0,
+  })
+  expect(facts.events.filter((event) => event.type === 'FIRST_PASS_ACCEPTED')).toHaveLength(0)
 })
