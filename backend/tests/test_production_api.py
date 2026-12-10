@@ -387,7 +387,9 @@ def test_schema_lists_the_production_api(api_client, operator):
                  "/api/v1/reason-codes/", "/api/v1/production/start/",
                  "/api/v1/production/pause/", "/api/v1/production/pause-reason/",
                  "/api/v1/production/resume/", "/api/v1/production/suspend/",
-                 "/api/v1/production/quantity/", "/api/v1/production/complete/"):
+                 "/api/v1/production/quantity/", "/api/v1/production/complete/",
+                 "/api/v1/interruptions/", "/api/v1/interruptions/summary/",
+                 "/api/v1/jobs/{job_id}/time/", "/api/v1/stations/{station_id}/time/"):
         assert path in schema["paths"], path
 
 

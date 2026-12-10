@@ -477,6 +477,8 @@ class ReasonCodeListView(_Page):
             "id": row.id,
             "code": row.code,
             "name": row.name,
+            "description": row.description,
+            "category": row.category,
             "kind": row.kind,
             "classification": row.classification,
             "operator_selectable": row.operator_selectable,

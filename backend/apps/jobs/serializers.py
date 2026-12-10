@@ -179,7 +179,69 @@ class ReasonCodeSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     code = serializers.CharField()
     name = serializers.CharField()
+    description = serializers.CharField()
+    category = serializers.CharField()
     kind = serializers.CharField()
     classification = serializers.CharField()
     operator_selectable = serializers.BooleanField()
     site = serializers.UUIDField()
+
+
+class InterruptionReasonSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    code = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField()
+    category = serializers.CharField()
+    classification = serializers.CharField()
+
+
+class InterruptionEventsSerializer(serializers.Serializer):
+    pause = serializers.UUIDField()
+    reason = serializers.UUIDField(allow_null=True)
+    close = serializers.UUIDField(allow_null=True)
+
+
+class InterruptionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    job = serializers.UUIDField()
+    job_number = serializers.CharField()
+    workstation = serializers.UUIDField()
+    workstation_code = serializers.CharField()
+    session = serializers.UUIDField()
+    started_at = serializers.DateTimeField()
+    ended_at = serializers.DateTimeField(allow_null=True)
+    duration_seconds = serializers.IntegerField()
+    reason = InterruptionReasonSerializer(allow_null=True)
+    classification = serializers.CharField()
+    classification_status = serializers.CharField()
+    data_quality = serializers.CharField()
+    late = serializers.BooleanField()
+    counts_as_scheduled_non_production = serializers.BooleanField()
+    events = InterruptionEventsSerializer()
+
+
+class InterruptionSummaryRowSerializer(serializers.Serializer):
+    id = serializers.UUIDField(allow_null=True)
+    code = serializers.CharField()
+    name = serializers.CharField()
+    seconds = serializers.IntegerField()
+    count = serializers.IntegerField()
+
+
+class InterruptionSummarySerializer(serializers.Serializer):
+    as_of = serializers.DateTimeField()
+    interruption_seconds = serializers.IntegerField()
+    by_reason = InterruptionSummaryRowSerializer(many=True)
+    unclassified_count = serializers.IntegerField()
+    data_quality = serializers.DictField(child=serializers.IntegerField())
+    scheduled_non_production_seconds = serializers.IntegerField()
+
+
+class TimeAccountSerializer(serializers.Serializer):
+    as_of = serializers.DateTimeField()
+    production_elapsed_seconds = serializers.IntegerField()
+    recorded_interruption_seconds = serializers.IntegerField()
+    net_productive_seconds = serializers.IntegerField()
+    scheduled_non_production_seconds = serializers.IntegerField()
+    open_interruption = serializers.BooleanField()

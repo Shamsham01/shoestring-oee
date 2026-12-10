@@ -11,7 +11,8 @@ Sections 1–4 are the original Phase 1 roadmap, kept for reference. Changes app
 | 1 Repository audit | Done (PR #1) |
 | 2 Architecture and foundation | Done (PR #2): Compose stack, PostgreSQL, Django apps, event store, watermark, quantity model, auth, React shell, CI (see 06) |
 | 2.1 Security hardening and requirements baseline | Done (PR #4): least-privilege database roles, secret scanning, optional HTTPS, verified backups (10); 16 approved manufacturing rules (07); admin guide (08); Phase 3 design (09) |
-| 3 onwards | In progress (milestone 3a, slice 1). Phase 3 is specified by [09](09-phase-3-design.md), which supersedes the scope list below; milestone 3a approved on 2026-12-09 and built in six slices per [11](11-phase-3a-implementation-plan.md) (decisions in [07 §4.7](07-manufacturing-requirements.md#47-phase-3a-decisions-approved-2026-12-09)) |
+| 3a | Done (PRs #5–#14). Production commands, pause projection, operator screen, pilot checks. Specified by [09](09-phase-3-design.md) and [11](11-phase-3a-implementation-plan.md) |
+| 3b | In progress. PR A is the downtime read model: one interruption per pause, reason configuration, and read APIs for duration, classification review and time accounting. Official Availability and OEE are not part of it. The operator downtime screen and the supervisor summary screen are the next PR, and they are not started |
 
 M1 decisions (§4) as answered in the Phase 2 brief:
 

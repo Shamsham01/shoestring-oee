@@ -154,6 +154,8 @@ Downtime, scrap and job events all need the same job/product/cell context at the
 
 `sm_SensingDC` → `sm_analysis` threshold → MQTT `downtime/event/<equipment_uuid>/start|stop` (the existing upstream contract, kept unchanged) → MQTT handler in `production-core` (`@EventHandler.register`) → the same ingest path as REST with `source=sensor`. A deterministic `event_uuid` is derived from (equipment, timestamp, state), so retained or redelivered messages are de-duplicated.
 
+Not deployed. When it is, a sensor start or stop must open or close the same pause a person records with pause and resume. It must not insert a second interval for a stop that already has a pause, because both would be counted. Reason codes of kind `DOWNTIME` stay records until that ingest exists. MQTT is not the system of record.
+
 ### 3.3 Barcode scanner on the Pi (optional)
 
 `sm_barcode_dc` with a new plugin publishes `oee/<site>/station/<station>/scan {raw, ts}`. Core resolves the code through `Identifier`/`IdentifierPattern` (job, product, operator or reason) and pushes the result to that station's UI over MQTT. The UI then issues the REST command. Keyboard-wedge scanners plugged into a workstation simply type into the focused operator-app field.

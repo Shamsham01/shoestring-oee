@@ -51,7 +51,10 @@ def test_example_site_has_pause_reasons_and_assigned_workstations(db):
     call_command("load_example_site")
     site = md.Site.objects.get(code="example-site")
     pauses = md.ReasonCode.objects.filter(site=site, kind="PAUSE")
-    assert pauses.count() == 4
+    assert pauses.count() == 8
+    assert set(pauses.filter(code__in=["P-MAT", "P-FLT", "P-BRK", "P-MTG"]).values_list(
+        "code", flat=True)) == {"P-MAT", "P-FLT", "P-BRK", "P-MTG"}
+    assert pauses.get(code="P-TOOL").name == "Tooling issue"
     # Decision 3 / P3: planned non-production is not something operators choose.
     for reason in pauses:
         assert reason.classification

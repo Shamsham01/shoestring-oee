@@ -187,7 +187,7 @@ Timestamps are not an ordering key. The events of one command share `occurred_at
 
 ### 3.5 Not in Phase 3
 
-Calendars and shifts (Phase 4), shift attribution (Phase 4), downtime intervals (Phase 4), quality dispositions (Phase 4; the event categories already exist), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7).
+Calendars and shifts (Phase 4), shift attribution (Phase 4), sensor and MQTT downtime (Phase 4; a manual interruption is the pause projection, §6), quality dispositions (Phase 4; the event categories already exist), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7). Official Availability is not calculated.
 
 ## 4. State machines
 
@@ -270,7 +270,19 @@ Classifications are fixed in code (R12). The reasons within them are configurabl
 | `TEMPORARY_PAUSE` | Short personal or operational pause | Availability loss (configurable later, for example as a performance loss below a short-stop threshold; open item U12) |
 | `UNKNOWN_INTERRUPTION` | No reason given | Availability loss, flagged unclassified |
 
-The treatments above apply only to **verified** time. Every pause also carries a `classification_status`. In Phase 3a it is `UNVERIFIED` for all pauses, because no production calendar exists to establish whether the time was scheduled. Unverified time is never treated as confirmed planned non-production or as confirmed unplanned downtime, and wherever a period contains unverified or unclassified time the Phase 7 engine reports official Availability and OEE as unavailable rather than estimating them (3a-D2).
+The treatments above apply only to **verified** time. Every pause also carries a `classification_status`. It is `UNVERIFIED` for every pause, because no production calendar exists to establish whether the time was scheduled. Unverified time is never treated as confirmed planned non-production or as confirmed unplanned downtime, and wherever a period contains unverified or unclassified time the Phase 7 engine reports official Availability and OEE as unavailable rather than estimating them (3a-D2).
+
+The downtime read API adds a review label on top of the stored classification. It does not change the stored reason or the stored classification, and it is not an availability decision:
+
+| Review label | When |
+|---|---|
+| `UNVERIFIED` | No reason, or the reason's classification is `UNKNOWN_INTERRUPTION` |
+| `UNPLANNED` | Reason classification `UNPLANNED_DOWNTIME` or `TEMPORARY_PAUSE` |
+| `PLANNED_NON_PRODUCTION` | Reason classification `PLANNED_NON_PRODUCTION` |
+
+`counts_as_scheduled_non_production` is false on every row, and `scheduled_non_production_seconds` is 0. An operator cannot remove time by picking a planned reason.
+
+Duration is the stored event time: `ended_at − started_at` when the pause is closed, and the server clock minus `started_at` while it is open. The client does not supply the clock. Overlapping spans are merged before a job or workstation total is added, so a gap between sessions is neither productive time nor an interruption. One pause is one interruption. Suspending the session or completing the job closes a pause that is still open, at that command's time. A retry of the same idempotency key does not open a second one.
 
 ## 7. REST API
 
@@ -288,7 +300,13 @@ All under `/api/v1/`, JSON, session authentication with CSRF, the Phase 2 error 
 | `GET /jobs/lookup/?code=` | Resolve a scanned or typed job number to one job (barcode input) |
 | `GET /jobs/{id}/` | Job with state, names, progress and the current session's status |
 | `GET /jobs/{id}/events/` | Event history, newest first, paginated. Read-only |
-| `GET /reason-codes/?kind=PAUSE` | Pause reasons the user may select (operators: operator-selectable only) |
+| `GET /jobs/{id}/time/` | Production elapsed, recorded interruption, net productive time, and scheduled non-production (0) for one job |
+| `GET /stations/{id}/time/` | The same four figures for one workstation |
+| `GET /interruptions/` | One row per pause. Filters: `workstation`, `job`, `reason`, `from`, `to`, `classification` (the review label), `data_quality` |
+| `GET /interruptions/summary/` | The same filters. Duration inside the window, grouped by reason, plus unclassified and data-quality counts |
+| `GET /reason-codes/?kind=PAUSE` | Pause reasons the user may select (operators: operator-selectable only), including description and category |
+
+An interruption row carries the pause id, job, workstation, session, start, end, duration in whole seconds, the reason (or none), the review classification, `classification_status` (`UNVERIFIED`), a data-quality label, whether a timestamp was late, and the ids of the pause, reason and closing events. Data quality is `ONGOING_UNCLASSIFIED`, `ONGOING`, `UNCLASSIFIED` or `RECORDED`. The list returns the full duration. The summary clips duration to `from`/`to`. There is no command on these paths. Pause, reason and resume stay the commands in §7.2.
 
 ### 7.2 Production commands (operator and above)
 
