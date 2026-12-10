@@ -19,7 +19,8 @@ test('operator records a job from scan through completion', async ({ page }) => 
 
   await startJob(page)
   await expect(page.getByText('Running')).toBeVisible()
-  await expect(page.getByText('This is not a measure of productive time.')).toBeVisible()
+  await expect(page.getByTestId('recorded-elapsed')).toBeVisible()
+  await expect(page.getByText('not a confirmed availability loss')).toBeVisible()
   await expect(page.locator('main')).not.toContainText(/\bOEE\b/)
   await page.screenshot({ path: join(shots, 'running.png') })
 
@@ -34,6 +35,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
 
   await page.getByRole('button', { name: 'Resume' }).click()
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible()
+  await expect(page.getByTestId('last-interruption')).toContainText('Waiting for material')
 
   await saveQuantity(page, '5')
   await expect(page.getByTestId('progress')).toHaveText('5 of 20')

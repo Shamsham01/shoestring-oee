@@ -118,6 +118,7 @@ describe('operator screen', () => {
         { id: 'reason-1', code: 'MAT', name: 'Waiting for material', kind: 'PAUSE', classification: 'UNPLANNED_DOWNTIME', operator_selectable: true, site: 'site-1' },
         { id: 'reason-2', code: 'MEET', name: 'Team briefing', kind: 'PAUSE', classification: 'PLANNED_NON_PRODUCTION', operator_selectable: false, site: 'site-1' },
       ],
+      lastInterruption: null,
       events: [{
         id: 'ev-1', event_type: 'JOB_STARTED', occurred_at: '2026-12-09T10:00:00.000Z',
         operator_name: 'Sam Lee', station_name: 'Bench 1', quantity: null,
@@ -167,6 +168,33 @@ describe('operator screen', () => {
           : json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
       }
       if (pathname.endsWith('/events/')) return json(200, page(world.events))
+      if (pathname.endsWith('/time/')) {
+        const paused = Boolean(world.jobs['job-1'].open_pause)
+        return json(200, {
+          as_of: '2026-12-09T10:20:00.000Z',
+          production_elapsed_seconds: 900,
+          recorded_interruption_seconds: paused || world.lastInterruption ? 180 : 0,
+          net_productive_seconds: paused ? 720 : 900,
+          scheduled_non_production_seconds: 0,
+          open_interruption: paused,
+        })
+      }
+      if (pathname === '/api/v1/interruptions/') {
+        const row = world.jobs['job-1']
+        const open = row.open_pause
+        const item = open ? {
+          id: open.pause_event,
+          job: row.id,
+          job_number: row.job_number,
+          started_at: open.started_at,
+          ended_at: null,
+          duration_seconds: 180,
+          reason: open.reason_name ? { name: open.reason_name, code: open.reason_code } : null,
+          classification_status: 'UNVERIFIED',
+          data_quality: open.reason_name ? 'ONGOING' : 'ONGOING_UNCLASSIFIED',
+        } : world.lastInterruption
+        return json(200, page(item ? [item] : []))
+      }
       if (pathname.startsWith('/api/v1/jobs/')) {
         const id = pathname.split('/')[4]
         return world.jobs[id]
@@ -237,6 +265,18 @@ describe('operator screen', () => {
       return { events: [], session: world.station.current_session, job: row }
     }
     if (path.endsWith('/resume/')) {
+      const pause = row.open_pause
+      world.lastInterruption = {
+        id: pause?.pause_event || 'pause-1',
+        job: row.id,
+        job_number: row.job_number,
+        started_at: pause?.started_at,
+        ended_at: '2026-12-09T10:08:00.000Z',
+        duration_seconds: 180,
+        reason: pause?.reason_name ? { name: pause.reason_name, code: pause.reason_code } : null,
+        classification_status: 'UNVERIFIED',
+        data_quality: pause?.reason_name ? 'RECORDED' : 'UNCLASSIFIED',
+      }
       row.current_session_status = 'ACTIVE'
       row.open_pause = null
       world.station.current_session = { ...world.station.current_session, state: 'ACTIVE' }
@@ -342,12 +382,16 @@ describe('operator screen', () => {
     expect(screen.getByRole('button', { name: 'Waiting for material' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Team briefing' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Skip for now' }))
+    expect(await screen.findByText('Paused: no reason recorded yet')).toBeInTheDocument()
+    expect(await screen.findByTestId('current-interruption')).toHaveTextContent(/This interruption: 3 min/)
     await user.click(await screen.findByRole('button', { name: 'Choose a reason' }))
     await user.click(await screen.findByRole('button', { name: 'Waiting for material' }))
     expect(await screen.findByText('Paused: Waiting for material')).toBeInTheDocument()
     expect(posts.some((post) => post.url.endsWith('/pause-reason/') && post.body.reason === 'reason-1')).toBe(true)
     await user.click(screen.getByRole('button', { name: 'Resume' }))
     expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(await screen.findByTestId('last-interruption')).toHaveTextContent('Waiting for material')
+    expect(screen.getByTestId('last-interruption')).toHaveTextContent('3 min 0 s')
     expect(posts.at(-1).url).toMatch(/\/resume\/$/)
     expect(posts.at(-1).body.occurred_at).toBe(posts.at(-1).body.occurred_at)
     expect(posts.at(-1).key).toBeTruthy()

@@ -137,11 +137,30 @@ export function orderJobs(stationJobs, cellJobs, stationId) {
   return { assigned, worked, cell }
 }
 
-export function elapsedLabel(startedAt, now) {
-  const start = new Date(startedAt).getTime()
-  if (Number.isNaN(start)) return ''
-  const minutes = Math.max(0, Math.floor((now - start) / 60000))
-  const hours = Math.floor(minutes / 60)
-  if (hours) return `${hours} h ${minutes % 60} min`
-  return `${minutes} min`
+export function durationLabel(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  if (hours) return `${hours} h ${minutes} min ${secs} s`
+  if (minutes) return `${minutes} min ${secs} s`
+  return `${secs} s`
 }
+
+/** Move open totals forward from the server figure. A closed session does not move. */
+export function liveAccount(account, { now, fetchedAt, sessionOpen, paused }) {
+  if (!account) return null
+  const extra = sessionOpen ? Math.max(0, Math.floor((now - fetchedAt) / 1000)) : 0
+  return {
+    elapsed: account.production_elapsed_seconds + extra,
+    interruption: account.recorded_interruption_seconds + (paused ? extra : 0),
+    net: account.net_productive_seconds + (sessionOpen && !paused ? extra : 0),
+  }
+}
+
+export function interruptionSeconds(row, { now, fetchedAt }) {
+  if (!row) return null
+  if (row.ended_at) return row.duration_seconds
+  return row.duration_seconds + Math.max(0, Math.floor((now - fetchedAt) / 1000))
+}
+

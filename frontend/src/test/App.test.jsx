@@ -107,6 +107,6 @@ describe('App shell', () => {
   it('renders the dashboard route for permitted roles', async () => {
     mockBackend({ user: ADMIN })
     renderAt('/dashboard')
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Recorded interruptions' })).toBeInTheDocument()
   })
 })

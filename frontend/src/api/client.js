@@ -91,6 +91,9 @@ export const api = {
   job: (id, signal) => request(`/jobs/${id}/`, { signal }),
   jobByCode: (code, signal) => request(query('/jobs/lookup/', { code }), { signal }),
   events: (id, signal) => request(query(`/jobs/${id}/events/`, { page_size: 50 }), { signal }),
+  jobTime: (id, signal) => request(`/jobs/${id}/time/`, { signal }),
+  interruptions: (params, signal) => request(query('/interruptions/', params), { signal }),
+  interruptionSummary: (params, signal) => request(query('/interruptions/summary/', params), { signal }),
   reasons: (signal) => request(query('/reason-codes/', { kind: 'PAUSE', page_size: 100 }), { signal }),
   /** Send one stored command. The key and body, including occurred_at, are the caller's. */
   command: (command, signal) => request(command.path, {
