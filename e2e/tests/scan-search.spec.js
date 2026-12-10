@@ -17,6 +17,12 @@ test('a scan selects the job and does not start it', async ({ page }) => {
   await page.locator('#scan-job').press('Enter')
   await expect(page.getByText('Unknown job.')).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'NO-SUCH-JOB' })).toHaveCount(0)
+  const lookups = []
+  const noteLookup = (response) => {
+    if (response.request().method() !== 'GET' || !response.url().includes('/jobs/lookup/')) return
+    lookups.push(new URL(response.url()).searchParams.get('code'))
+  }
+  page.on('response', noteLookup)
   await page.locator('#scan-job').evaluate((input) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     function scan(code) {
@@ -27,7 +33,9 @@ test('a scan selects the job and does not start it', async ({ page }) => {
     scan('E2E-SCAN')
     scan('NO-SUCH-JOB')
   })
+  await expect.poll(() => lookups.includes('E2E-SCAN') && lookups.includes('NO-SUCH-JOB')).toBe(true)
   await expect(page.getByText('Unknown job.')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: 'E2E-SCAN' })).toHaveCount(0)
   expect(starts).toEqual([])
 })
 

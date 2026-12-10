@@ -68,11 +68,19 @@ On a single-unit job, **+1** records one unit. The fourth unit on a job planned 
 
 ![Recording scrap from the work screen](images/operator/m1a-scrap.png)
 
-## Suspend or complete
+## Report downtime or suspend the job
 
-**Suspend job** stops the job at this workstation and leaves it open. It does not ask for a reason. You can start it again later. Recorded time stays as it was until then.
+Use **Report downtime** when the job stays at this workstation and production has stopped. The job stays current. Choose a downtime reason, or skip it and choose once later. **Resume production** continues that same session. The stored record is still a pause. It is not a suspension.
 
-If another job is running or downtime is in progress at this workstation, starting a different job asks first. The screen names the job that will be suspended. Confirming suspends that job and starts the new one together. Only one job is current at the workstation.
+Use **Suspend job** when this job should leave the workstation and stay unfinished. The screen shows the job number and the processed quantity, and it asks for a reason before anything is saved. Cancelling sends nothing. Confirming ends the session and frees the workstation. The job is not completed, and it is not copied. The processed quantity, the downtime already recorded, and the quality already recorded stay on this job.
+
+The reason is one an administrator has allowed, for example "Awaiting components", "Workstation unavailable", "Shift handover", "Work reassigned", or "Other". A missing or unknown reason is refused.
+
+Suspension does not mark the time as scheduled non-production. It does not remove scheduled time from future Availability. Availability is not calculated from a suspension, and the reason is not a confirmed availability loss.
+
+**Start** on that same job resumes it. Search still finds the job number. Do not create another job for the same work. The quantity does not go back to zero.
+
+If another job is running or downtime is in progress at this workstation, starting a different job asks first. The screen names the job that will be suspended. Confirming suspends that job and starts the new one together. That switch does not ask for the suspend reason. Only one job is current at the workstation.
 
 **Complete job** shows the plan, what is already processed, any additional quantity you type, and the expected final processed quantity. Leaving the additional quantity blank keeps what is already recorded. It does not remove output.
 
@@ -86,7 +94,7 @@ A job with nothing recorded cannot be completed from this screen. A finished job
 
 ## History
 
-**History** lists what happened, in plain words: who, the workstation, the downtime reason, quantities added or the total so far, a suspension, and completion. It cannot be edited.
+**History** lists what happened, in plain words: who, the workstation, the downtime reason, quantities added or the total so far, a suspension and its reason, and completion. It cannot be edited.
 
 ![History of the finished job](images/operator/m1a-history.png)
 

@@ -79,7 +79,7 @@ def test_job_completed_takes_precedence_over_a_backdated_time():
 
 
 def test_ended_session_of_an_open_job_is_still_invalid_state():
-    _, state = run(jobs(("A", 10)), Start("A", "S1", "s1", t(0)), Suspend("s1", t(1)))
+    _, state = run(jobs(("A", 10)), Start("A", "S1", "s1", t(0)), Suspend("s1", t(1), "r1"))
     for command in (Pause("s1", "p1", t(2)), Resume("s1", t(2)), Suspend("s1", t(2)),
                     RecordQuantity("s1", QuantityEntry(ADD, 1), t(2)), Complete("s1", t(2))):
         rejected(state, command, "invalid_state")
@@ -220,7 +220,7 @@ def test_garbage_input_never_crashes_the_engine(started, seed):
             lambda: Pause(pick("s1"), pick("p2"), pick(t(2))),
             lambda: SetPauseReason(pick("s1"), pick("p1"), pick("R1"), pick(UNKNOWN), pick(t(2))),
             lambda: Resume(pick("s1"), pick(t(2))),
-            lambda: Suspend(pick("s1"), pick(t(2))),
+            lambda: Suspend(pick("s1"), pick(t(2)), pick("R1")),
             lambda entry=entry: RecordQuantity(pick("s1"), pick(entry), pick(t(2)),
                                                pick("DURING_JOB"), pick(False)),
             lambda entry=entry: Complete(pick("s1"), pick(t(2)), pick(entry), pick(False),
@@ -417,7 +417,7 @@ def test_job_and_session_must_agree(started):
 
 def test_started_job_without_last_event_time_is_rejected():
     """Otherwise the backdating check would be skipped for this job."""
-    _, state = run(jobs(("A", 10)), Start("A", "S1", "s1", t(10)), Suspend("s1", t(20)))
+    _, state = run(jobs(("A", 10)), Start("A", "S1", "s1", t(10)), Suspend("s1", t(20), "r1"))
     state = state.with_job(replace(state.jobs["A"], last_event_at=None))
     invalid_state(state, Start("A", "S2", "s2", t(5)))
 
@@ -457,7 +457,7 @@ def test_session_commands_check_the_workstation_last_event_time(started):
 
 
 def test_start_is_checked_against_the_job_history_at_another_workstation():
-    _, state = run(jobs(("A", 10)), Start("A", "S1", "s1", t(10)), Suspend("s1", t(20)))
+    _, state = run(jobs(("A", 10)), Start("A", "S1", "s1", t(10)), Suspend("s1", t(20), "r1"))
     assert state.workstations["S2"].last_event_at is None
     rejected(state, Start("A", "S2", "s2", t(19)), "validation_error")
     run(state, Start("A", "S2", "s2", t(20)))
@@ -472,7 +472,7 @@ def test_minimal_state_is_enough():
 
 
 def test_rebuilt_workstation_state_matches_the_events(started):
-    events, state = run(started, Start("B", "S1", "s2", t(5)), Suspend("s2", t(7)),
+    events, state = run(started, Start("B", "S1", "s2", t(5)), Suspend("s2", t(7), "r1"),
                         Start("A", "S2", "s3", t(9)))
     assert state.workstations["S1"] == Workstation("S1", None, t(7))
     assert state.workstations["S2"] == Workstation("S2", "s3", t(9))
@@ -487,7 +487,7 @@ def test_pause_id_cannot_be_reused_within_a_session(started):
 
 
 def test_manual_suspend_from_paused_closes_the_open_pause(started):
-    _, state = run(started, Pause("s1", "p1", t(1)), Suspend("s1", t(4)))
+    _, state = run(started, Pause("s1", "p1", t(1)), Suspend("s1", t(4), "r1"))
     assert state.sessions["s1"].pauses[0].ended_at == t(4)
     assert state.sessions["s1"].open_pause is None
 

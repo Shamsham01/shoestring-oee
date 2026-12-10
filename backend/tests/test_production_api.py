@@ -13,8 +13,16 @@ from rest_framework.test import APIClient
 
 from apps.accounts.roles import ALL_ROLES
 from apps.events.models import ProductionEvent
-from apps.jobs.models import JobState, ProductionSession
+from apps.events.services import rebuild_projections
+from apps.jobs.models import (
+    JobState,
+    PauseInterval,
+    ProductionJob,
+    ProductionSession,
+    WorkstationState,
+)
 from apps.masterdata.models import ReasonCode, Station
+from apps.quality.models import JobQuality
 
 from .test_api_auth import assert_error
 
@@ -440,6 +448,153 @@ def test_concurrent_starts_through_the_api(site, make_user):
     assert [response.status_code for response in results] == [201, 201]
     assert ProductionSession.objects.filter(
         station=station, state__in=["ACTIVE", "PAUSED"]).count() == 1
+
+
+@pytest.mark.django_db
+def test_suspend_stores_the_reason_and_leaves_the_job_resumable(
+        api_client, operator, supervisor, job, station, pause_reason):
+    login(api_client, supervisor)
+    created = _create(api_client, job.site, job, station, "SUSPEND-1", 10)
+    other = _create(api_client, job.site, job, station, "SUSPEND-2", 10)
+    assert created.status_code == 201 and other.status_code == 201
+    suspend_reason = ReasonCode.objects.create(
+        site=job.site, kind="SUSPEND", code="S-CMP", name="Awaiting components",
+        operator_selectable=True)
+    hidden = ReasonCode.objects.create(
+        site=job.site, kind="SUSPEND", code="S-HID", name="Not for operators",
+        operator_selectable=False)
+    scrap = ReasonCode.objects.create(
+        site=job.site, kind="SCRAP", code="DMG", name="Damaged component",
+        operator_selectable=True, applies_to=["FIRST_PASS_SCRAP"])
+    login(api_client, operator)
+    job_id = created.json()["job"]["id"]
+    other_id = other.json()["job"]["id"]
+    started = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": job_id, "occurred_at": "2026-12-09T10:00:00Z",
+    })
+    assert started.status_code == 201, started.content
+    session = started.json()["session"]["id"]
+    missing = post(api_client, "/api/v1/production/suspend/", {"session": session})
+    assert_error(missing, 400, "validation_error")
+    assert_error(post(api_client, "/api/v1/production/suspend/", {
+        "session": session, "reason": "not-an-id",
+    }), 400, "validation_error")
+    assert_error(post(api_client, "/api/v1/production/suspend/", {
+        "session": session, "reason": str(pause_reason.pk),
+    }), 403, "reason_not_permitted")
+    assert_error(post(api_client, "/api/v1/production/suspend/", {
+        "session": session, "reason": str(uuid.uuid4()),
+    }), 404, "not_found")
+    assert_error(post(api_client, "/api/v1/production/suspend/", {
+        "session": session, "reason": str(hidden.pk),
+    }), 403, "reason_not_permitted")
+    counted = post(api_client, "/api/v1/production/quantity/", {
+        "session": session, "method": "ADDITIONAL", "value": 4,
+        "occurred_at": "2026-12-09T10:05:00Z",
+    })
+    assert counted.status_code == 201, counted.content
+    paused = post(api_client, "/api/v1/production/pause/", {
+        "session": session, "occurred_at": "2026-12-09T10:06:00Z",
+    })
+    assert paused.status_code == 201, paused.content
+    pause_event = paused.json()["events"][0]["id"]
+    reasoned = post(api_client, "/api/v1/production/pause-reason/", {
+        "session": session, "pause_event": pause_event, "reason": str(pause_reason.pk),
+        "occurred_at": "2026-12-09T10:07:00Z",
+    })
+    assert reasoned.status_code == 201, reasoned.content
+    resumed = post(api_client, "/api/v1/production/resume/", {
+        "session": session, "occurred_at": "2026-12-09T10:08:00Z",
+    })
+    assert resumed.status_code == 201, resumed.content
+    scrapped = post(api_client, "/api/v1/quality/scrap/", {
+        "workstation": str(station.pk), "job": job_id, "quantity": 1, "reason": str(scrap.pk),
+        "occurred_at": "2026-12-09T10:09:00Z",
+    })
+    assert scrapped.status_code == 201, scrapped.content
+    shared = key()
+    body = {"session": session, "reason": str(suspend_reason.pk),
+            "occurred_at": "2026-12-09T10:10:00Z"}
+    first = post(api_client, "/api/v1/production/suspend/", body, shared)
+    assert first.status_code == 201, first.content
+    again = post(api_client, "/api/v1/production/suspend/", body, shared)
+    assert again.status_code == 200
+    assert again["Idempotent-Replayed"] == "true"
+    assert again.json()["events"][0]["id"] == first.json()["events"][0]["id"]
+    assert again.json()["events"][0]["occurred_at"] == first.json()["events"][0]["occurred_at"]
+    conflict = post(api_client, "/api/v1/production/suspend/", {
+        "session": session, "reason": str(suspend_reason.pk),
+        "occurred_at": "2026-12-09T10:11:00Z",
+    }, shared)
+    assert_error(conflict, 409, "idempotency_conflict")
+    event = ProductionEvent.objects.get(pk=first.json()["events"][0]["id"])
+    assert event.event_type == "SESSION_SUSPENDED"
+    assert event.reason_id == suspend_reason.pk
+    assert event.payload["reason"] == "MANUAL"
+    assert event.payload["suspend_reason_id"] == str(suspend_reason.pk)
+    assert "classification" not in event.payload
+    assert "classification_status" not in event.payload
+    assert event.payload["client_occurred_at"] == "2026-12-09T10:10:00+00:00"
+    assert ProductionEvent.objects.filter(
+        job_id=job_id, event_type="SESSION_SUSPENDED").count() == 1
+    state = JobState.objects.get(job_id=job_id)
+    assert state.status == "SUSPENDED"
+    assert state.processed_total == 4
+    assert state.current_session_id is None
+    assert WorkstationState.objects.get(station=station).current_session_id is None
+    ended = ProductionSession.objects.get(pk=session)
+    assert ended.state == "ENDED"
+    assert ended.end_reason == "SUSPENDED_MANUAL"
+    assert PauseInterval.objects.filter(session_id=session, reason_id=pause_reason.pk).exists()
+    account = api_client.get(f"/api/v1/jobs/{job_id}/time/").json()
+    assert account["scheduled_non_production_seconds"] == 0
+    quality = api_client.get(f"/api/v1/jobs/{job_id}/quality/").json()
+    assert quality["processed"] == 4
+    assert quality["scrap"] == 1
+    history = api_client.get(f"/api/v1/jobs/{job_id}/events/").json()["results"]
+    suspended_row = next(row for row in history if row["event_type"] == "SESSION_SUSPENDED")
+    assert suspended_row["reason_name"] == "Awaiting components"
+    assert any(row["event_type"] == "JOB_PAUSED" for row in history)
+    assert any(row["event_type"] == "SCRAP_RECORDED" for row in history)
+    restarted = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": job_id, "occurred_at": "2026-12-09T10:20:00Z",
+    })
+    assert restarted.status_code == 201, restarted.content
+    assert restarted.json()["job"]["id"] == job_id
+    assert restarted.json()["job"]["processed_total"] == 4
+    assert restarted.json()["job"]["status"] == "IN_PROGRESS"
+    assert ProductionJob.objects.filter(job_number="SUSPEND-1").count() == 1
+    switched = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": other_id, "occurred_at": "2026-12-09T10:25:00Z",
+    })
+    assert switched.status_code == 201, switched.content
+    switch_event = ProductionEvent.objects.get(pk=switched.json()["events"][0]["id"])
+    assert switch_event.event_type == "SESSION_SUSPENDED"
+    assert switch_event.payload["reason"] == "SWITCH"
+    assert switch_event.reason_id is None
+    assert "suspend_reason_id" not in switch_event.payload
+    other_session = switched.json()["session"]["id"]
+    done = post(api_client, "/api/v1/production/complete/", {
+        "session": other_session,
+        "final_quantity": {"method": "ADDITIONAL", "value": 10},
+        "occurred_at": "2026-12-09T10:30:00Z",
+    })
+    assert done.status_code == 201, done.content
+    assert_error(post(api_client, "/api/v1/production/suspend/", {
+        "session": other_session, "reason": str(suspend_reason.pk),
+        "occurred_at": "2026-12-09T10:31:00Z",
+    }), 409, "job_completed")
+    assert_error(post(api_client, "/api/v1/production/suspend/", {
+        "session": session, "reason": str(suspend_reason.pk),
+        "occurred_at": "2026-12-09T10:32:00Z",
+    }), 409, "invalid_state")
+    rebuild_projections()
+    assert JobState.objects.get(job_id=job_id).status == "SUSPENDED"
+    assert JobState.objects.get(job_id=job_id).processed_total == 4
+    assert JobQuality.objects.get(job_id=job_id).first_pass_scrap == 1
+    event.refresh_from_db()
+    assert event.reason_id == suspend_reason.pk
+    assert PauseInterval.objects.filter(session_id=session).exists()
 
 
 def test_error_body_is_json_only():

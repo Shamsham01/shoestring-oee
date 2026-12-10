@@ -202,11 +202,57 @@ def resume_job(*, actor: Actor, idempotency_key: str, session_id, occurred_at=No
         lambda session, at: engine.Resume(str(session.pk), at))
 
 
-def suspend_job(*, actor: Actor, idempotency_key: str, session_id, occurred_at=None,
-                now=None) -> CommandResult:
-    return _session_command(
-        "suspend", actor, idempotency_key, session_id, occurred_at, now,
-        lambda session, at: engine.Suspend(str(session.pk), at))
+def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id,
+                occurred_at=None, now=None) -> CommandResult:
+    """End the session and keep the job open. The reason is stored on that event.
+
+    It is not a pause classification and it is not a planned stop. Job switching
+    does not call this: a switch still records ``reason`` ``SWITCH`` with no
+    suspend reason.
+    """
+    _require_actor(actor)
+    _require_production(actor)
+    key = _check_key(idempotency_key)
+    session_id = _uuid(session_id, "session")
+    reason = _suspend_reason(actor, reason_id)
+    fingerprint = _request_fingerprint("suspend", actor, {
+        "session_id": str(session_id), "reason_id": str(reason.pk),
+        "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    at, late = _resolve_time(occurred_at, now)
+
+    def build(session, moment):
+        if reason.site_id != session.job.site_id:
+            raise ApiError("The reason is not at this job's site.", code="site_mismatch",
+                           status_code=409, details={"field": "reason"})
+        return engine.Suspend(str(session.pk), moment, str(reason.pk))
+
+    return _run_session(key, fingerprint, session_id, at, late, actor, build,
+                        client_occurred_at=_client_time(occurred_at))
+
+
+def _suspend_reason(actor: Actor, reason_id):
+    if reason_id in (None, ""):
+        raise _invalid("A reason is required to suspend the job.", field="reason")
+    reason = ReasonCode.objects.filter(pk=_uuid(reason_id, "reason"), is_active=True).first()
+    if reason is None:
+        raise ApiError("Unknown reason.", code="not_found", status_code=404,
+                       details={"field": "reason"})
+    if reason.kind != ReasonCode.Kind.SUSPEND:
+        raise ApiError("That is not a suspend reason.", code="reason_not_permitted",
+                       status_code=403, details={"field": "reason"})
+    if reason.is_planned_stop or reason.classification:
+        raise ApiError("A suspend reason cannot classify time.", code="reason_not_permitted",
+                       status_code=403, details={"field": "reason"})
+    operator_only = (actor.has_role("operator")
+                     and not actor.has_role("supervisor", "administrator"))
+    if operator_only and not reason.operator_selectable:
+        raise ApiError("That suspend reason is not available to operators.",
+                       code="reason_not_permitted", status_code=403, details={"field": "reason"})
+    return reason
 
 
 def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_event_id,

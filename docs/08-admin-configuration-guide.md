@@ -340,8 +340,8 @@ People sign in at `/operator` with their own account. The signed-in name stays o
 3. **Start** begins the job. If another job is running or downtime is in progress at this workstation, the screen says that job will be suspended and asks before starting the new one. Only one job is current.
 4. **Report downtime** is the interruption. It writes the same pause record. There is no second downtime button and no availability figure. It offers the operator-selectable reasons. **Skip for now** leaves the reason unset. **Choose a reason** can set it once. After that the reason is shown and cannot be changed here. While downtime is in progress, the screen says so, shows the reason or that none is recorded, how long it has run, and **Resume production**.
 5. **Resume production** continues the job and shows the duration of that recorded interruption. **Record output** has **Add units** ("I have completed this many more") and **Total so far** ("I have completed this many altogether"), and a number pad. The dialog shows the plan, the quantity already recorded, the number entered and the expected new total. A single-unit job also has **+1**. A total that is not higher than the quantity already recorded is refused on the screen. Going above the plan asks for confirmation before anything is saved. **Record scrap** and **Record rework** are on the work screen. The Quality tab keeps the figures and the other quality records.
-6. **Suspend job** leaves the job open and does not ask for a reason. **Complete job** shows the plan, the quantity already processed, any additional quantity, and the expected final processed quantity. A blank additional quantity does not remove recorded output. Below the plan, a reason is required. Above the plan, the screen asks for confirmation. A job with nothing recorded cannot be completed from this screen. The planned quantity does not change. A finished job cannot be changed here.
-7. **History** lists what happened in plain words, including who, the workstation, a downtime reason, and the quantity that was entered. It cannot be edited.
+6. **Suspend job** ends the session, frees the workstation, and leaves the job unfinished. The dialog shows the job number and the processed quantity, requires a suspend reason, and says the job can be resumed later. Cancel sends nothing. The same job stays searchable. **Start** on that job resumes it. Processed quantity, downtime history and quality history stay. Suspension does not mark time as scheduled non-production and does not remove scheduled time from future Availability. **Report downtime** is the other choice: the job stays current, the record is a pause, and **Resume production** continues that session. Starting a different job at a busy workstation still asks once, then suspends the current job and starts the new one together. That switch does not ask for the suspend reason. **Complete job** shows the plan, the quantity already processed, any additional quantity, and the expected final processed quantity. A blank additional quantity does not remove recorded output. Below the plan, a reason is required. Above the plan, the screen asks for confirmation. A job with nothing recorded cannot be completed from this screen. The planned quantity does not change. A finished job cannot be changed here.
+7. **History** lists what happened in plain words, including who, the workstation, a downtime reason, a suspension reason, and the quantity that was entered. It cannot be edited.
 8. If the network drops, the action stays on the device. A banner says how many actions are waiting. **Try again** sends the same action again. It is not sent as a new action. After a signed-out session, the waiting action is sent only if the same person signs in. Someone else signing in drops it, and the screen says so.
 
 The screen shows progress against the plan and recorded time: session elapsed, recorded interruption and net productive time. Net productive time leaves out the recorded interruption and does not grow while the job is suspended. A supervisor or administrator opens **Dashboard** to see the total recorded interruption, the number of interruptions, duration by reason, how many have no reason, and how many are still open. Filters are workstation, job number, reason and a date range. These figures are recorded interruptions. They are not confirmed availability losses, and choosing a planned reason does not remove the time. The same Dashboard has a Quality tab. It shows only the figures returned by `/api/v1/quality/summary/`: processed, first-pass accepted, scrap, rework required, rework accepted, final accepted, unresolved, the four rates, and quantity by reason. Its filters are workstation, job number, product, operation, reason and a date range. The operator screen records those dispositions on the job's Quality tab after units are processed. The screen does not show an ETA, a learned target, sensors, shifts, more than one person on a job, or parallel jobs. It does not calculate OEE.
@@ -368,7 +368,7 @@ Jobs are never closed automatically at the end of a shift.
 
 ### 8.1 Downtime reason codes — Implemented (records only)
 
-In the Django admin: **Reason codes**, kind "Downtime". These rows are not interruptions. A manual interruption is a pause (§8.2). Sensor recording is not built (§8.3).
+In the Django admin: **Reason codes**, kind "Downtime". These rows are not interruptions. A manual interruption is a pause (§8.2). Sensor recording is not built (§8.4).
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
@@ -399,7 +399,23 @@ The four classifications, and how they are intended to affect OEE once that is b
 | Temporary pause | Short personal break | Reduces Availability |
 | Unknown interruption | No reason given | Reduces Availability and is flagged |
 
-### 8.3 Sensor-detected downtime — Planned (Phase 4, optional)
+### 8.3 Suspend reason codes — Implemented
+
+In the Django admin: **Reason codes**, kind "Suspend". These are not pause reasons and they are not downtime reasons. **Report downtime** uses kind "Pause". **Suspend job** uses kind "Suspend". A pause reason cannot be chosen to suspend a job, and a suspend reason does not open a pause.
+
+A suspend reason has no pause classification and it is not a planned stop. The operator screen stores the chosen reason on the existing suspension event. It does not write a second downtime event, and it does not set a classification. `classification_status` stays unset on that event. The time is not scheduled non-production, and it is not removed from future Availability. Availability is not calculated from it.
+
+Operators see only the rows marked operator-selectable. Supervisors and administrators may use any active suspend reason. A missing, inactive, or wrong-kind reason is refused. The same submission, including the same reason and the same time, is accepted once. A retry does not suspend the job again.
+
+The example site loads five generic reasons: Awaiting components (`S-CMP`), Workstation unavailable (`S-WST`), Shift handover (`S-HND`), Work reassigned (`S-RSN`), and Other (`S-OTH`). Add site reasons in the admin. Do not replace these codes with a customer's names in the example file. "Shift handover" is only a reason. It does not start a shift.
+
+| Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Code, name | The reason operators see | – | When a new reason for leaving a job open should be offered | Stored on the suspension. It does not change Availability | Using a pause reason here would mix an interruption with leaving the job | `S-CMP` "Awaiting components" |
+| Operator-selectable | Whether operators are offered this reason | Off | After the wording is agreed | None for Availability | Leaving every reason off means operators cannot suspend | On for "Other" |
+| Is planned stop | Not used for this kind | Off | Do not turn it on | A suspend reason cannot be a planned stop | Marking it planned would claim the time was scheduled non-production | Leave off |
+
+### 8.4 Sensor-detected downtime — Planned (Phase 4, optional)
 
 Automatic stop detection from Digital Shoestring sensing modules, over MQTT, is not built. Manual pause and resume remain the interruption. When a sensor message is added, it must open or close that same pause. A second interval for a stop the operator has already paused would count the stop twice. Kind "Downtime" reason codes stay records until then.
 
@@ -409,7 +425,7 @@ Automatic stop detection from Digital Shoestring sensing modules, over MQTT, is 
 
 In the Django admin: **Reason codes**, kinds "Scrap" and "Rework". There is no separate configuration screen. An operator, supervisor or administrator records a disposition at `/api/v1/quality/` and on the operator screen's Quality tab. Scrap and rework scrap ask for a reason and a confirmation before they are saved. First-pass accepted and rework accepted do not require a reason. The example catalogue has no first-pass reason, so the screen does not ask for one. There is no correction workflow: a saved quality record cannot be edited or deleted.
 
-A scrap or rework reason has a code, name, description, category, an active flag, an operator-selectable flag, and the dispositions it applies to (`applies_to`). Pause and downtime reasons leave that list empty. An optional parent can be set for a later hierarchy; recording does not use it. Operators only see reasons marked operator-selectable. Supervisors and administrators may use any active reason of the right kind.
+A scrap or rework reason has a code, name, description, category, an active flag, an operator-selectable flag, and the dispositions it applies to (`applies_to`). Pause, downtime and suspend reasons leave that list empty. An optional parent can be set for a later hierarchy; recording does not use it. Operators only see reasons marked operator-selectable. Supervisors and administrators may use any active reason of the right kind.
 
 The example site uses generic names, not a customer's codes: Damaged component, Assembly defect, Incorrect component, Failed inspection, Material defect, and Other. Categories in that example are Material, Assembly, Inspection and Other. Scrap reasons apply to first-pass scrap and rework scrap. Rework reasons apply to rework required.
 

@@ -31,6 +31,7 @@ from apps.jobs.serializers import (
     StartSerializer,
     StationDetailSerializer,
     StationSerializer,
+    SuspendSerializer,
 )
 from apps.jobs.services import (
     complete_job,
@@ -596,11 +597,12 @@ class ResumeView(_CommandView):
 
 
 class SuspendView(_CommandView):
-    @extend_schema(summary="Suspend the current session", request=SessionSerializer, **_COMMAND)
+    @extend_schema(summary="Suspend the current session", request=SuspendSerializer, **_COMMAND)
     def post(self, request):
-        fields = _validated(SessionSerializer, _object(request, SessionSerializer().fields))
+        fields = _validated(SuspendSerializer, _object(request, SuspendSerializer().fields))
         result = suspend_job(actor=_actor(request), idempotency_key=_key(request),
-                             session_id=fields["session"], occurred_at=fields.get("occurred_at"))
+                             session_id=fields["session"], reason_id=fields["reason"],
+                             occurred_at=fields.get("occurred_at"))
         return _command_response(result)
 
 

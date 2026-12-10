@@ -69,6 +69,12 @@ def test_example_site_has_pause_reasons_and_assigned_workstations(db):
     rework = md.ReasonCode.objects.filter(site=site, kind="REWORK")
     assert set(rework.values_list("name", flat=True)) == {
         "Assembly defect", "Failed inspection", "Incorrect component", "Other"}
+    suspended = md.ReasonCode.objects.filter(site=site, kind="SUSPEND")
+    assert set(suspended.values_list("name", flat=True)) == {
+        "Awaiting components", "Workstation unavailable", "Shift handover",
+        "Work reassigned", "Other"}
+    assert all(row.operator_selectable and not row.is_planned_stop and row.classification == ""
+               and row.applies_to == [] for row in suspended)
 
 
 def test_loader_never_changes_a_started_jobs_plan(db, tmp_path):

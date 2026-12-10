@@ -117,6 +117,8 @@ describe('operator screen', () => {
       reasons: [
         { id: 'reason-1', code: 'MAT', name: 'Waiting for material', kind: 'PAUSE', classification: 'UNPLANNED_DOWNTIME', operator_selectable: true, site: 'site-1' },
         { id: 'reason-2', code: 'MEET', name: 'Team briefing', kind: 'PAUSE', classification: 'PLANNED_NON_PRODUCTION', operator_selectable: false, site: 'site-1' },
+        { id: 'suspend-1', code: 'S-CMP', name: 'Awaiting components', kind: 'SUSPEND', operator_selectable: true, site: 'site-1' },
+        { id: 'suspend-2', code: 'S-HID', name: 'Hidden handover', kind: 'SUSPEND', operator_selectable: false, site: 'site-1' },
       ],
       lastInterruption: null,
       events: [{
@@ -162,6 +164,9 @@ describe('operator screen', () => {
       }
       if (pathname === '/api/v1/jobs/lookup/') {
         const code = parsed.searchParams.get('code')
+        const release = world.holdLookup?.[code]
+        if (release) await new Promise((resolve) => { release.push(resolve) })
+        world.lookupFinished?.push(code)
         const found = Object.values(world.jobs).find((row) => row.job_number === code)
         return found
           ? json(200, found)
@@ -214,7 +219,11 @@ describe('operator screen', () => {
           ? json(200, world.jobs[id])
           : json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
       }
-      if (path.startsWith('/api/v1/reason-codes/')) return json(200, page(world.reasons))
+      if (pathname === '/api/v1/reason-codes/') {
+        const kind = parsed.searchParams.get('kind')
+        const rows = world.reasons.filter((reason) => !kind || reason.kind === kind)
+        return json(200, page(rows))
+      }
       if (options.method === 'POST' && path.startsWith('/api/v1/production/')) {
         const body = JSON.parse(options.body)
         const recorded = {
@@ -392,6 +401,30 @@ describe('operator screen', () => {
     expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
   })
 
+  it('shows the latest scan when an earlier lookup returns later', async () => {
+    world.holdLookup = { 'J-100': [], MISSING: [] }
+    world.lookupFinished = []
+    renderScreen()
+    const user = userEvent.setup()
+    const box = await screen.findByLabelText('Job number or scan')
+    await user.type(box, 'J-100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    await waitFor(() => expect(world.holdLookup['J-100']).toHaveLength(1))
+    await user.clear(box)
+    await user.type(box, 'MISSING')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    await waitFor(() => expect(world.holdLookup.MISSING).toHaveLength(1))
+    world.holdLookup.MISSING[0]()
+    expect(await screen.findByText('Unknown job.')).toBeInTheDocument()
+    world.holdLookup['J-100'][0]()
+    await waitFor(() => {
+      expect(world.lookupFinished).toContain('J-100')
+      expect(screen.getByText('Unknown job.')).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'J-100' })).not.toBeInTheDocument()
+    })
+    expect(posts).toHaveLength(0)
+  })
+
   it('starts a job with one stored key and time', async () => {
     renderScreen()
     const user = await openJob()
@@ -482,17 +515,51 @@ describe('operator screen', () => {
     expect(posts[0].body.job).toBe('job-2')
   })
 
-  it('suspends the current job without asking for a reason', async () => {
-    running()
+  it('asks for a suspend reason and does not send the job without one', async () => {
+    running({ processed_total: 7 })
     renderScreen()
     const user = await openJob()
     await user.click(await screen.findByRole('button', { name: 'Suspend job' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await screen.findByRole('option', { name: 'Awaiting components' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Suspend job' })).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('J-100')
+    expect(screen.getByTestId('suspend-processed')).toHaveTextContent('7')
+    expect(dialog).toHaveTextContent('This job can be resumed later.')
+    expect(screen.queryByRole('option', { name: 'Waiting for material' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Hidden handover' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Confirm suspend' }))
+    expect(screen.getByText('Choose a reason.')).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    await user.selectOptions(screen.getByLabelText('Reason'), 'Awaiting components')
+    await user.click(screen.getByRole('button', { name: 'Confirm suspend' }))
     await waitFor(() => expect(posts).toHaveLength(1))
     expect(posts[0].url).toMatch(/\/suspend\/$/)
     expect(posts[0].body).toEqual({
-      session: 'sess-1', occurred_at: '2026-12-09T10:15:00.000Z',
+      session: 'sess-1', reason: 'suspend-1', occurred_at: '2026-12-09T10:15:00.000Z',
     })
     expect(posts[0].key).toBe('key-1')
+  })
+
+  it('keeps the same suspend command when the network fails', async () => {
+    running({ processed_total: 7 })
+    failNext = 'network'
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Suspend job' }))
+    expect(await screen.findByRole('option', { name: 'Awaiting components' })).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Reason'), 'Awaiting components')
+    await user.click(screen.getByRole('button', { name: 'Confirm suspend' }))
+    expect(await screen.findByText(/Waiting to send 1 action/)).toBeInTheDocument()
+    const stored = JSON.parse(localStorage.getItem(QUEUE_KEY))
+    expect(stored).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts[1].key).toBe(posts[0].key)
+    expect(posts[1].body).toEqual(posts[0].body)
+    expect(posts[1].body).toEqual(stored[0].body)
+    expect(posts[0].body.reason).toBe('suspend-1')
+    expect(posts[0].body.occurred_at).toBe('2026-12-09T10:15:00.000Z')
   })
 
   it('offers no production actions on a finished job', async () => {

@@ -95,6 +95,13 @@ describe('quantity and history words', () => {
       operator_name: 'Sam Lee',
       station_name: 'Bench 1',
     })).toMatch(/Suspended by Sam Lee at Bench 1/)
+    expect(describeEvent({
+      event_type: 'SESSION_SUSPENDED',
+      occurred_at: '2026-12-09T10:25:00.000Z',
+      operator_name: 'Sam Lee',
+      station_name: 'Bench 1',
+      reason_name: 'Awaiting components',
+    })).toMatch(/Suspended: Awaiting components by Sam Lee at Bench 1/)
   })
 
   it('asks for a short-close reason below plan and a warning above plan', () => {
