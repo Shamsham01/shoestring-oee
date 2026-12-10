@@ -32,8 +32,9 @@ def test_codes_unique_per_site_not_globally(db):
 
 def test_planned_stop_only_for_downtime_reasons(site):
     with pytest.raises(IntegrityError), transaction.atomic():
-        md.ReasonCode.objects.create(site=site, kind="SCRAP", code="S", name="S",
-                                     is_planned_stop=True)
+        md.ReasonCode.objects.create(
+            site=site, kind="SCRAP", code="S", name="S", is_planned_stop=True,
+            applies_to=["FIRST_PASS_SCRAP"])
 
 
 def test_single_unit_job_defaults_to_one_but_is_not_limited_to_one(job):
@@ -60,6 +61,14 @@ def test_example_site_has_pause_reasons_and_assigned_workstations(db):
         assert reason.classification
         assert reason.operator_selectable == (reason.classification != "PLANNED_NON_PRODUCTION")
     assert not ProductionJob.objects.filter(site=site, station__isnull=True).exists()
+    scrap = md.ReasonCode.objects.filter(site=site, kind="SCRAP")
+    assert set(scrap.values_list("code", flat=True)) == {"DMG", "ASM", "CMP", "INS", "MAT", "OTH"}
+    assert scrap.get(code="DMG").name == "Damaged component"
+    assert all(row.operator_selectable and row.applies_to == ["FIRST_PASS_SCRAP", "REWORK_SCRAP"]
+               for row in scrap)
+    rework = md.ReasonCode.objects.filter(site=site, kind="REWORK")
+    assert set(rework.values_list("name", flat=True)) == {
+        "Assembly defect", "Failed inspection", "Incorrect component", "Other"}
 
 
 def test_loader_never_changes_a_started_jobs_plan(db, tmp_path):

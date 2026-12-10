@@ -1,0 +1,186 @@
+"""Quality commands.
+
+Same transaction as a production command: lock the workstation, then the job,
+then the job state. The event has no production session and no job or station
+sequence, so it is not a second production quantity. An identical retry returns
+the stored event. A different body for the same key conflicts. A quantity that
+does not fit the units already processed is rejected and nothing is stored.
+
+Rework is not a timed interval. The production clock is unchanged. A later
+event can mark a rework interval without adding processed quantity. This
+command does not invent that duration.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from apps.core.errors import ApiError
+from apps.events.services import record_event
+from apps.jobs.actor import SESSION_LOGIN
+from apps.jobs.limits import production_limits
+from apps.jobs.models import JobState
+from apps.jobs.projector import ProjectionInconsistent
+from apps.jobs.services import (
+    CommandResult,
+    _check_key,
+    _client_time,
+    _committed_replay,
+    _invalid,
+    _prepare,
+    _Replay,
+    _request_fingerprint,
+    _require_actor,
+    _require_production,
+    _resolve_time,
+    _result,
+    _run,
+    _same_site,
+    _uuid,
+)
+from apps.masterdata.models import ReasonCode, Station
+from apps.quality.models import JobQuality
+from apps.quality.projector import counts_of
+from engines.quality import Counts, allocate
+
+# command name, event type, quantity category, reason required
+COMMANDS = {
+    "first_pass_accepted": ("FIRST_PASS_ACCEPTED", "FIRST_PASS_GOOD", False),
+    "scrap": ("SCRAP_RECORDED", "FIRST_PASS_SCRAP", True),
+    "rework_required": ("REWORK_RECORDED", "REWORK_REQUIRED", True),
+    "rework_accepted": ("REWORK_RECORDED", "REWORK_ACCEPTED", False),
+    "rework_scrap": ("SCRAP_RECORDED", "REWORK_SCRAP", True),
+}
+_REASON_KIND = {
+    "FIRST_PASS_SCRAP": ReasonCode.Kind.SCRAP,
+    "REWORK_SCRAP": ReasonCode.Kind.SCRAP,
+    "REWORK_REQUIRED": ReasonCode.Kind.REWORK,
+    "REWORK_ACCEPTED": ReasonCode.Kind.REWORK,
+    "FIRST_PASS_GOOD": ReasonCode.Kind.REWORK,
+}
+_NOTES_LIMIT = 500
+
+
+def record_disposition(*, command: str, actor, idempotency_key: str, job_id, station_id,
+                       quantity, reason_id=None, notes: str = "", occurred_at=None,
+                       now=None) -> CommandResult:
+    if command not in COMMANDS:
+        raise _invalid("Unknown quality command.", field="command")
+    event_type, category, reason_required = COMMANDS[command]
+    _require_actor(actor)
+    _require_production(actor)
+    key = _check_key(idempotency_key)
+    job_id = _uuid(job_id, "job")
+    station_id = _uuid(station_id, "workstation")
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+        raise _invalid("Quantity must be a positive whole number.", field="quantity")
+    if quantity > production_limits().max_per_entry:
+        raise _invalid("Quantity is above the maximum for one entry.", field="quantity")
+    if not isinstance(notes, str):
+        raise _invalid("Notes must be text.", field="notes")
+    if len(notes) > _NOTES_LIMIT:
+        raise _invalid("Notes are too long.", field="notes")
+    reason = _reason(category, reason_id, reason_required, actor)
+    fingerprint = _request_fingerprint(command, actor, {
+        "job_id": str(job_id),
+        "station_id": str(station_id),
+        "quantity": quantity,
+        "reason_id": None if reason is None else str(reason.pk),
+        "notes": notes,
+        "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    at, late = _resolve_time(occurred_at, now)
+    client_occurred_at = _client_time(occurred_at)
+
+    def body(station_ids, job_ids):
+        _station_rows, job_rows = _prepare(
+            station_ids, job_ids, active={station_id}, key=key, fingerprint=fingerprint)
+        state = next(row for row in job_rows if row.job_id == job_id)
+        station = Station.objects.get(pk=station_id)
+        _same_site(state.job, station)
+        if reason is not None and reason.site_id != state.job.site_id:
+            raise ApiError("The reason is not at this job's site.", code="site_mismatch",
+                           status_code=409, details={"field": "reason"})
+        _check_available(state, category, quantity)
+        event = _store(
+            key=key, fingerprint=fingerprint, event_type=event_type, category=category,
+            job=state.job, station_id=station_id, actor=actor, quantity=quantity,
+            reason=reason, notes=notes, at=at, late=late,
+            client_occurred_at=client_occurred_at)
+        return _result((event,), created=True)
+
+    return _run(body, {station_id}, {job_id})
+
+
+def _reason(category, reason_id, required, actor):
+    if reason_id in (None, ""):
+        if required:
+            raise _invalid("A reason is required.", field="reason")
+        return None
+    reason = ReasonCode.objects.filter(pk=_uuid(reason_id, "reason"), is_active=True).first()
+    if reason is None:
+        raise ApiError("Unknown reason.", code="not_found", status_code=404,
+                       details={"field": "reason"})
+    kind = _REASON_KIND[category]
+    if reason.kind != kind or category not in (reason.applies_to or []):
+        raise ApiError("That reason does not apply to this disposition.",
+                       code="reason_not_permitted", status_code=403, details={"field": "reason"})
+    operator_only = (actor.has_role("operator")
+                     and not actor.has_role("supervisor", "administrator"))
+    if operator_only and not reason.operator_selectable:
+        raise ApiError("That reason is not available to operators.",
+                       code="reason_not_permitted", status_code=403, details={"field": "reason"})
+    return reason
+
+
+def _check_available(state: JobState, category: str, quantity: int) -> None:
+    row = JobQuality.objects.filter(job_id=state.job_id).first()
+    if row is None:
+        counts = Counts(processed=state.processed_total)
+    else:
+        if row.processed_total != state.processed_total:
+            raise ProjectionInconsistent(
+                "Quality processed total does not match the job.",
+                job=str(state.job_id), expected=state.processed_total,
+                found=row.processed_total)
+        counts = counts_of(row)
+    allocate(counts, category, quantity)
+
+
+def _store(*, key, fingerprint, event_type, category, job, station_id, actor, quantity,
+           reason, notes, at, late, client_occurred_at):
+    payload = {
+        "disposition": category,
+        "notes": notes,
+        "actor_method": SESSION_LOGIN,
+        "command_fingerprint": fingerprint,
+        "client_occurred_at": client_occurred_at,
+    }
+    if late:
+        payload["late_submission"] = True
+    result = record_event(
+        idempotency_key=key,
+        id=uuid.uuid4(),
+        event_type=event_type,
+        occurred_at=at,
+        source="OPERATOR_UI",
+        site_id=job.site_id,
+        station_id=station_id,
+        recorded_by=actor.user,
+        job=job,
+        product_id=job.product_id,
+        operation_id=job.operation_id,
+        cell_id=job.cell_id,
+        reason_id=None if reason is None else reason.pk,
+        quantity=quantity,
+        quantity_category=category,
+        payload=payload,
+        command_id=uuid.uuid4(),
+        command_index=1,
+    )
+    if not result.created:
+        raise _Replay(result.event, fingerprint)
+    return result.event

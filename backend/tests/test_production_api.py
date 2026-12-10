@@ -389,7 +389,12 @@ def test_schema_lists_the_production_api(api_client, operator):
                  "/api/v1/production/resume/", "/api/v1/production/suspend/",
                  "/api/v1/production/quantity/", "/api/v1/production/complete/",
                  "/api/v1/interruptions/", "/api/v1/interruptions/summary/",
-                 "/api/v1/jobs/{job_id}/time/", "/api/v1/stations/{station_id}/time/"):
+                 "/api/v1/jobs/{job_id}/time/", "/api/v1/stations/{station_id}/time/",
+                 "/api/v1/quality/scrap/", "/api/v1/quality/rework-required/",
+                 "/api/v1/quality/rework-accepted/", "/api/v1/quality/rework-scrap/",
+                 "/api/v1/quality/first-pass-accepted/", "/api/v1/quality/reasons/",
+                 "/api/v1/quality/summary/", "/api/v1/jobs/{job_id}/quality/",
+                 "/api/v1/jobs/{job_id}/quality/events/"):
         assert path in schema["paths"], path
 
 

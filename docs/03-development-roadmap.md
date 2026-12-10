@@ -12,7 +12,8 @@ Sections 1–4 are the original Phase 1 roadmap, kept for reference. Changes app
 | 2 Architecture and foundation | Done (PR #2): Compose stack, PostgreSQL, Django apps, event store, watermark, quantity model, auth, React shell, CI (see 06) |
 | 2.1 Security hardening and requirements baseline | Done (PR #4): least-privilege database roles, secret scanning, optional HTTPS, verified backups (10); 16 approved manufacturing rules (07); admin guide (08); Phase 3 design (09) |
 | 3a | Done (PRs #5–#14). Production commands, pause projection, operator screen, pilot checks. Specified by [09](09-phase-3-design.md) and [11](11-phase-3a-implementation-plan.md) |
-| 3b | In progress. PR A (merged, #15) is the downtime read model. PR B is the operator pause screen (reason, current duration, resume, recorded time) and the supervisor summary of recorded interruptions. Official Availability and OEE are not part of it. Scrap and rework are not started |
+| 3b | Done (PRs #15 and #16). Downtime read model, operator pause screen and supervisor summary of recorded interruptions. Official Availability and OEE are not part of it |
+| 3c | In progress. PR A is the quality data, commands and API: scrap, rework required, rework accepted and rework scrap, against units already processed. First-pass yield is the labelled quality definition. The operator quality screen, a correction command, rework duration and OEE are not part of it |
 
 M1 decisions (§4) as answered in the Phase 2 brief:
 

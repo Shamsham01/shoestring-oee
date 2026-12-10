@@ -8,6 +8,7 @@ so identifiers stay stable across export, restore and future multi-device setups
 import uuid
 import zoneinfo
 
+from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.db import models
 
@@ -130,14 +131,24 @@ class ReasonCode(SiteScopedModel):
     )
     operator_selectable = models.BooleanField(
         default=False,
-        help_text="Pause reasons only: offered to operators. Off until an administrator "
-                  "approves the reason (Decision 3).",
+        help_text="Offered to operators when true. Pause reasons stay off until an "
+                  "administrator approves them (Decision 3). Scrap and rework reasons "
+                  "use the same flag.",
+    )
+    applies_to = ArrayField(
+        models.CharField(max_length=24), default=list, blank=True,
+        help_text="Quality only: disposition categories this reason may record. "
+                  "Empty for pause and downtime reasons.",
+    )
+    parent = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="children",
+        help_text="Optional parent for a later reason hierarchy. Not used by recording.",
     )
 
     class Meta(SiteScopedModel.Meta):
         constraints = [
             models.UniqueConstraint(fields=["site", "kind", "code"],
-                                    name="uniq_reason_site_kind_code"),
+                                   name="uniq_reason_site_kind_code"),
             models.CheckConstraint(
                 condition=models.Q(is_planned_stop=False) | models.Q(kind="DOWNTIME"),
                 name="reason_planned_stop_only_for_downtime",
@@ -148,11 +159,40 @@ class ReasonCode(SiteScopedModel):
                 name="reason_pause_has_valid_classification",
             ),
             models.CheckConstraint(
-                condition=models.Q(operator_selectable=False) | models.Q(kind="PAUSE"),
-                name="reason_operator_selectable_only_for_pause",
+                condition=(models.Q(operator_selectable=False)
+                           | models.Q(kind__in=["PAUSE", "SCRAP", "REWORK"])),
+                name="reason_operator_selectable_for_known_kinds",
             ),
             models.CheckConstraint(
                 condition=models.Q(kind__in=["DOWNTIME", "SCRAP", "REWORK", "PAUSE"]),
                 name="reason_kind_valid",
             ),
+            models.CheckConstraint(
+                condition=(models.Q(kind__in=["SCRAP", "REWORK"]) & ~models.Q(applies_to=[]))
+                | ~models.Q(kind__in=["SCRAP", "REWORK"]),
+                name="reason_quality_declares_dispositions",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=["SCRAP", "REWORK"]) | models.Q(applies_to=[]),
+                name="reason_dispositions_only_for_quality",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(applies_to__contained_by=[
+                    "FIRST_PASS_GOOD", "REWORK_REQUIRED", "FIRST_PASS_SCRAP",
+                    "REWORK_ACCEPTED", "REWORK_SCRAP"]),
+                name="reason_applies_to_known_dispositions",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(parent__isnull=True) | ~models.Q(parent=models.F("id")),
+                name="reason_parent_is_not_self",
+            ),
         ]
+
+    def clean(self):
+        super().clean()
+        if self.parent_id is None:
+            return
+        if self.parent_id == self.id:
+            raise ValidationError({"parent": "A reason cannot be its own parent."})
+        if self.parent.site_id != self.site_id:
+            raise ValidationError({"parent": "The parent reason is at another site."})

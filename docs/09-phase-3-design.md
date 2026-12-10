@@ -187,7 +187,7 @@ Timestamps are not an ordering key. The events of one command share `occurred_at
 
 ### 3.5 Not in Phase 3
 
-Calendars and shifts (Phase 4), shift attribution (Phase 4), sensor and MQTT downtime (Phase 4; a manual interruption is the pause projection, §6), quality dispositions (Phase 4; the event categories already exist), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7). Official Availability is not calculated.
+Calendars and shifts (Phase 4), shift attribution (Phase 4), sensor and MQTT downtime (Phase 4; a manual interruption is the pause projection, §6), observations (Phase 5), standards (Phase 6), OEE and ETA (Phase 7). Official Availability is not calculated. Quality dispositions are recorded by the Phase 3c API (§7.4). The operator screen does not record them. A correction command for a quality event, a separate rework duration and serial numbers are not built.
 
 ## 4. State machines
 
@@ -337,6 +337,26 @@ Phase 3a does not assign users to sites. The database is one site. If more than 
 
 Station settings and reason codes stay in the Django admin in Phase 3 (administrator).
 
+### 7.4 Quality (operator records, supervisor reads the summary)
+
+| Method and path | Who | Body or filters |
+|---|---|---|
+| `POST /quality/first-pass-accepted/` | operator and above | `{workstation, job, quantity, reason?, notes?, occurred_at?}` |
+| `POST /quality/scrap/` | operator and above | `{workstation, job, quantity, reason, notes?, occurred_at?}` |
+| `POST /quality/rework-required/` | operator and above | `{workstation, job, quantity, reason, notes?, occurred_at?}` |
+| `POST /quality/rework-accepted/` | operator and above | `{workstation, job, quantity, reason?, notes?, occurred_at?}` |
+| `POST /quality/rework-scrap/` | operator and above | `{workstation, job, quantity, reason, notes?, occurred_at?}` |
+| `GET /jobs/{id}/quality/` | operator and above | The job's processed, dispositions, unresolved, rates and `quality_definition` |
+| `GET /jobs/{id}/quality/events/` | operator and above | Quality events, newest first |
+| `GET /quality/reasons/?disposition=` | operator and above | Scrap and rework reasons the caller may choose |
+| `GET /quality/summary/` | supervisor and administrator | `workstation`, `job`, `product`, `operation`, `reason`, `from`, `to` |
+
+First-pass accepted is recorded explicitly. Processed units are not assumed good. The command response is the same shape as a production command, plus `quality`. A session is not required: the units must already have been processed, at a workstation on the same site. The lock order is the production order (workstation state, job, job state). The event has no session and no job or station sequence. An identical retry returns the stored event and does not add the quantity again. A quantity past the units still available is `disposition_exceeds_available` (409). A rework outcome past rework still required is `rework_exceeds_required` (409). Reporting-only is refused. Anonymous is 401.
+
+The summary counts processed from production quantity events in the same workstation, job, product, operation and time window, and does not apply the reason filter to that denominator. Disposition counts do use the reason filter. A window that does not balance sets a flag and returns null rates instead of failing the read. Rates are `{numerator, denominator}`. `quality_definition` is `FPY_V1`. No OEE number is returned.
+
+Rework is not a timed interval. Production elapsed, recorded interruption and net productive time are unchanged. A later event can mark a rework interval without adding processed quantity. There is no command yet to correct or void a quality event. Operators cannot edit or delete one.
+
 ## 8. Validation rules
 
 | Rule | Error code (HTTP) |
@@ -394,7 +414,7 @@ The partial unique indexes (§3.2) are a backstop only. They reject a second cur
 
 ## 11. Quantity handling
 
-- Phase 3 records **processed** quantities only. First-pass good, rework and scrap recording arrives in Phase 4, using the existing categories and engine.
+- Phase 3a records **processed** quantities. Phase 3c records first-pass good, rework and scrap against those units (§7.4), using the existing categories. The quality commands do not add processed quantity. The operator screen does not record dispositions yet.
 - `ADDITIONAL n`: increment = n.
 - `CUMULATIVE t`: increment = t − current total; t must be greater than the current total (equal is a no-op, rejected as `validation_error` to avoid empty events). At completion, a final cumulative quantity equal to the recorded total confirms it: the job completes and no quantity event is recorded.
 - Limits: one entry adds at most `max_per_entry`, and a job's total (and any cumulative value) is at most `max_total`, both configurable (§3.3). The per-entry limit never stops a cumulative entry on a large job.

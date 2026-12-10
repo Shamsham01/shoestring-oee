@@ -109,9 +109,13 @@ def classify_event(event) -> str:
 
 
 def service_events_for(job_ids, station_ids):
+    # A session is what makes an event part of the production fold. Quality
+    # events carry the same actor method and no session, so they must not make
+    # a workstation look like it has production history that was never folded.
     return ProductionEvent.objects.filter(
         Q(job_id__in=job_ids) | Q(station_id__in=station_ids),
         payload__actor_method=SERVICE_ACTOR,
+        session_id__isnull=False,
     )
 
 
