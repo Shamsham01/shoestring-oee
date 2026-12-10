@@ -1,0 +1,49 @@
+# Desk-test override for a Raspberry Pi 5 with 2 GB of RAM that already runs
+# another Compose project. It does not replace docker-compose.yml.
+#
+#   COMPOSE_PROJECT_NAME=shoestring-oee-pi \
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.pi.yml \
+#   docker compose up -d --build --wait
+#
+# The project name keeps this stack's containers, network and pgdata volume
+# apart from the default project (shoestring-oee) and from any other project.
+# PostgreSQL and Django stay on the internal network. Only nginx is published,
+# and only on the HTTP_BIND and HTTP_PORT in .env (127.0.0.1 for the first test).
+# HTTPS stays the optional overlay in docker-compose.tls.yml. Do not add it for
+# the first localhost test.
+#
+# See docs/12-raspberry-pi-pilot.md. This file was not validated on the Pi.
+name: shoestring-oee-pi
+
+services:
+  db:
+    # Cap this stack so the machine's other containers keep room in 2 GB.
+    mem_limit: 384m
+    shm_size: 64mb
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - max_connections=20
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - effective_cache_size=128MB
+
+  db-init:
+    mem_limit: 64m
+
+  migrate:
+    mem_limit: 256m
+
+  backend:
+    mem_limit: 320m
+    environment:
+      GUNICORN_WORKERS: "1"
+      GUNICORN_THREADS: "2"
+
+  frontend:
+    mem_limit: 64m

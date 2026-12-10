@@ -5,6 +5,8 @@
 # Start-up order: db -> db-init (roles) -> migrate (schema, grants) -> backend -> frontend.
 # db-init and migrate are one-shot containers that exit once their work is done.
 # For HTTPS add the overlay: docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+# A 2 GB Pi that already runs another project uses docker-compose.pi.yml as well
+# (docs/12-raspberry-pi-pilot.md). That file is not part of the default install.
 name: shoestring-oee
 
 x-hardening: &hardening

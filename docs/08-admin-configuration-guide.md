@@ -206,7 +206,9 @@ This is the intended machine for a site. The steps below are the same Compose st
 6. Put backups on a USB drive or a network share, not on the Pi's SD card (§15).
 7. The workstation remembered on a tablet is stored in that browser, not on the server. A supervisor or administrator resets it on the device with **Change workstation**. Clearing the browser's saved data for the site does the same (the saved name is `shoestring.workstation`). An operator cannot change it. There is no list of devices on the server to edit.
 
-`GUNICORN_WORKERS=2` is the right starting point on a Pi 5. Raise it only if the screens are slow and the Pi has memory to spare (§2.3).
+`GUNICORN_WORKERS=2` is the right starting point on a Pi 5 with memory to spare. Raise it only if the screens are slow (§2.3).
+
+A 2 GB Pi that already runs Digital Shoestring ScrapMonitoring is a different install. Use [12-raspberry-pi-pilot.md](12-raspberry-pi-pilot.md): its own Compose project, one Gunicorn worker, localhost only, and no extra services. Do not follow the `HTTP_BIND=0.0.0.0` step above for that first desk test. That guide was not run on the Pi.
 
 ## 3. First-Time Site Setup
 
