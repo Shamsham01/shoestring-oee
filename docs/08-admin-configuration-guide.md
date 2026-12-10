@@ -162,6 +162,17 @@ See §2.4.
 | Risks if set wrongly | `DEBUG` left on fills logs and the SD card faster. |
 | Example | `DJANGO_LOG_LEVEL=WARNING` on a very quiet installation |
 
+#### Sign-in limit: `DJANGO_LOGIN_THROTTLE` — Implemented
+
+| | |
+|---|---|
+| What it does | How many sign-in attempts one address may make per minute. |
+| Recommended default | `10/min`. Leave it unset. |
+| When to change it | Almost never. The automated browser check raises it so that check can sign in for each case. |
+| Effect on production metrics | None. |
+| Risks if set wrongly | A very high limit makes password guessing easier. A very low limit locks people out after a few mistakes. |
+| Example | `DJANGO_LOGIN_THROTTLE=10/min` |
+
 ### 2.4 Setting up HTTPS (optional) — Implemented
 
 Use HTTPS whenever operator tablets connect over Wi-Fi or a shared network. You need a certificate for the machine's name: ask your IT department, or follow the options in [docs/10 §3.3](10-phase-2-1-security.md#33-certificate-options).
@@ -179,6 +190,23 @@ Use HTTPS whenever operator tablets connect over Wi-Fi or a shared network. You 
 | `TLS_CERT_DIR` | Folder holding `tls.crt` and `tls.key` | `./certs` | If certificates are kept elsewhere | None | Wrong folder: the web server does not start | `TLS_CERT_DIR=/etc/oee-certs` |
 
 Renew the certificate before it expires (put a reminder in a calendar): replace the two files and run `docker compose restart frontend`.
+
+### 2.5 Raspberry Pi 5 on the site network — Implemented
+
+This is the intended machine for a site. The steps below are the same Compose stack as §2.1. They were checked on an amd64 machine. The arm64 images are built in CI under emulation. A physical Raspberry Pi was not used for this check, so do not treat that as a measured Pi install.
+
+1. Use a Raspberry Pi 5 with **64-bit Raspberry Pi OS Lite** (the desktop image is not required). Connect it to the site network with Ethernet. Do not set the Pi up as a Wi-Fi hotspot. Tablets use the site's own network.
+2. Install Docker Engine and the Docker Compose plugin from Docker's own instructions for Debian. The `docker compose` command (with a space) is the one this guide uses.
+3. Copy this project onto the Pi, run `scripts/generate-env.sh`, then edit `.env`:
+   - `HTTP_BIND=0.0.0.0` so tablets can open the page.
+   - `DJANGO_ALLOWED_HOSTS` includes the Pi's name and address, for example `oee-pi.local,192.168.10.20`.
+   - Turn on HTTPS (§2.4) before tablets use a shared network. Keep it on.
+4. Run `docker compose up -d --build --wait`. Open `https://<the Pi's name>` from a tablet.
+5. Only the web server (nginx, the `frontend` service) publishes a port. PostgreSQL is not published. The database and the API are on an internal network with no route out; browsers reach them only through nginx.
+6. Put backups on a USB drive or a network share, not on the Pi's SD card (§15).
+7. The workstation remembered on a tablet is stored in that browser, not on the server. A supervisor or administrator resets it on the device with **Change workstation**. Clearing the browser's saved data for the site does the same (the saved name is `shoestring.workstation`). An operator cannot change it. There is no list of devices on the server to edit.
+
+`GUNICORN_WORKERS=2` is the right starting point on a Pi 5. Raise it only if the screens are slow and the Pi has memory to spare (§2.3).
 
 ## 3. First-Time Site Setup
 
@@ -314,7 +342,9 @@ People sign in at `/operator` with their own account. The signed-in name stays o
 
 The screen shows progress against the plan and, while a job is running or paused, the time since that session started. That time is informational. It is not productive time, and the screen does not show OEE, an ETA, a learned target, sensors, scrap, rework, shifts, more than one person on a job, or parallel jobs.
 
-Jobs are still created in the Django admin or by a supervisor or administrator through `/api/v1/jobs/`. The operator screen has no control for creating a job.
+Jobs are still created in the Django admin or by a supervisor or administrator through `/api/v1/jobs/`. The operator screen has no control for creating a job. Day-to-day use is written out in [13-operator-guide.md](13-operator-guide.md).
+
+To give a tablet a different workstation, a supervisor or administrator signs in on that tablet and presses **Change workstation**. An operator does not see that button. Clearing the browser's saved data for the site also clears it (§2.5). There is nothing to reset in the database.
 
 ## 7. Shift Calendar Configuration
 

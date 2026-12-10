@@ -4,6 +4,7 @@ const EVENT_WORDS = {
   PAUSE_REASON_SET: 'Pause reason set',
   JOB_RESUMED: 'Resumed',
   JOB_SUSPENDED: 'Suspended',
+  SESSION_SUSPENDED: 'Suspended',
   QUANTITY_RECORDED: 'Quantity recorded',
   JOB_COMPLETED: 'Completed',
 }

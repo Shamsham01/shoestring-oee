@@ -90,13 +90,32 @@ jobs:
       - run: npm run build
 
   compose:
-    name: Docker Compose (smoke, roles, persistence, backup/restore, HTTPS)
+    name: Docker Compose (walkthrough, smoke, backup/restore, HTTPS)
     runs-on: ubuntu-24.04
     needs: [backend, frontend]
+    env:
+      # The browser suite signs in once per case. A site leaves this unset (10/min).
+      DJANGO_LOGIN_THROTTLE: 1000/min
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/generate-env.sh
       - run: docker compose up -d --build --wait --wait-timeout 300
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Browser walkthrough through nginx
+        working-directory: e2e
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8080
+          CI: "true"
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          E2E_PASSWORD="E2e-$(head -c 24 /dev/urandom | base64 | tr -d '/+=')!"
+          export E2E_PASSWORD
+          npx playwright test
       - run: scripts/smoke-test.sh --persistence
       - name: Backup, verify, retention and restore round trip
         run: |

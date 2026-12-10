@@ -87,6 +87,12 @@ describe('quantity and history words', () => {
       quantity_entered: 12,
       quantity: 7,
     })).toMatch(/total so far 12/)
+    expect(describeEvent({
+      event_type: 'SESSION_SUSPENDED',
+      occurred_at: '2026-12-09T10:25:00.000Z',
+      operator_name: 'Sam Lee',
+      station_name: 'Bench 1',
+    })).toMatch(/Suspended by Sam Lee at Bench 1/)
   })
 
   it('asks for a short-close reason below plan and a warning above plan', () => {
