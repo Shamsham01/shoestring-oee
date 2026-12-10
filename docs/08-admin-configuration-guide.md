@@ -364,7 +364,7 @@ Jobs are never closed automatically at the end of a shift.
 
 ### 8.1 Downtime reason codes — Implemented (records only)
 
-In the Django admin: **Reason codes**, kind "Downtime". Recording downtime arrives in Phase 4.
+In the Django admin: **Reason codes**, kind "Downtime". These rows are not interruptions. A manual interruption is a pause (§8.2). Sensor recording is not built (§8.3).
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
@@ -372,16 +372,21 @@ In the Django admin: **Reason codes**, kind "Downtime". Recording downtime arriv
 | Category | Groups reasons in reports | empty | – | Pareto charts by category (Phase 9) | – | `Material` |
 | Is planned stop | Marks a reason as a planned stop | Off | For agreed, scheduled stops only | Planned stops will be excluded from Planned Production Time (Phase 7) instead of reducing Availability | Marking real breakdowns as planned hides losses and inflates OEE | `PM` "Planned maintenance" = on |
 
-### 8.2 Pause reason codes — Implemented (records only)
+### 8.2 Pause reason codes — Implemented
 
-In the Django admin: **Reason codes**, kind "Pause". You can store the reasons now. On the operator screen, Pause lists the reasons you have marked operator-selectable. The operator can skip and choose once later. The chosen reason is then fixed. Each reason belongs to one of four fixed classifications; the system, not the operator, decides how each affects OEE. OEE itself is not calculated.
+In the Django admin: **Reason codes**, kind "Pause". On the operator screen, Pause lists the reasons you have marked operator-selectable. The operator can skip and choose once later. The chosen reason is then fixed. The same rows are what `GET /api/v1/interruptions/` groups by. Each reason belongs to one of four fixed classifications. The classification is stored with the pause and stays `UNVERIFIED` until a calendar exists. Choosing a planned reason does not remove the time from the interruption total, and it does not change Availability, because Availability is not calculated.
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
-| Classification | Which of the four classes this pause belongs to. Required for a pause reason, and not available for other kinds | – | When the reason is created | Decides, later, whether the time reduces Availability | A breakdown classified as planned non-production hides a loss | `UNPLANNED_DOWNTIME` |
-| Operator-selectable | Whether operators will be offered this reason | **Off** | When you have checked the reason and want operators to use it ([07 Decision 3](07-manufacturing-requirements.md#decision-3--operator-pause-reasons-was-c3-r12-r5)) | The chosen reason is stored on the pause. OEE is not calculated in this release | Leaving it off means operators cannot pick it. Turning it on for a planned reason lets an operator record planned time that nobody has confirmed | On for "Waiting for material"; off for "Planned team briefing" |
+| Code, name | The reason operators see, and the code reports use | – | Rarely. Keep existing codes; do not recycle one for a different meaning | The interruption summary groups by this reason | Renaming a code that is already on pauses makes old and new rows look like different reasons | `P-MAT` "Waiting for material" |
+| Description | A sentence saying when to pick it | empty | When the name is not enough | None. It is shown with the reason | A description that disagrees with the classification confuses the choice | "The equipment has stopped or cannot be used." |
+| Category | An optional parent group for several reasons. It is not itself a reason | empty | When you want a Pareto heading later | None until reports use it | Using it as a second classification | `Material` |
+| Classification | Which of the four classes this pause belongs to. Required for a pause reason, and not available for other kinds | – | When the reason is created | Stored on the pause. It does not exclude time in this release | A breakdown classified as planned non-production will be reviewed under the planned label, but the time is still counted | `UNPLANNED_DOWNTIME` |
+| Operator-selectable | Whether operators will be offered this reason | **Off** | When you have checked the reason and want operators to use it ([07 Decision 3](07-manufacturing-requirements.md#decision-3--operator-pause-reasons-was-c3-r12-r5)) | The chosen reason is stored on the pause. OEE is not calculated | Leaving it off means operators cannot pick it. Turning it on for a planned reason lets an operator attach that label. The time is still counted | On for "Waiting for material"; off for "Planned team briefing" |
 
-The four classifications, and how they are intended to affect OEE once that is built. Nothing here changes a metric in this release. Recommend approving unplanned-downtime and temporary-pause reasons for operators, and leaving planned non-production for supervisors: an operator choosing "planned" could hide a bad shift, and even then a planned pause is only confirmed once a calendar exists.
+Generic examples already loaded with the example site, keeping the original four codes: Waiting for material (`P-MAT`), Equipment fault (`P-FLT`), Short personal break (`P-BRK`), Planned team briefing (`P-MTG`, not operator-selectable), Tooling issue (`P-TOOL`), Quality investigation (`P-QLT`), Waiting for instructions (`P-INS`), Other / Unknown (`P-UNK`). `P-UNK` stays in the unverified review label even after it is chosen. Add site reasons in the admin. Do not replace these codes with a site's own names in the example file.
+
+The four classifications, and how they are intended to affect OEE once that is built. Nothing here changes a metric in this release. Recommend approving unplanned-downtime and temporary-pause reasons for operators, and leaving planned non-production off the operator list. An operator who can choose a planned reason only attaches that review label. This release still counts the time. Exclusion from availability waits for a calendar or a supervisor confirmation, and that exclusion is not built.
 
 | Classification | Typical reasons | Intended treatment during scheduled production |
 |---|---|---|
@@ -392,7 +397,7 @@ The four classifications, and how they are intended to affect OEE once that is b
 
 ### 8.3 Sensor-detected downtime — Planned (Phase 4, optional)
 
-Automatic stop detection from Digital Shoestring sensing modules. Off by default; manual recording always works. Overlapping manual and sensor records count once.
+Automatic stop detection from Digital Shoestring sensing modules, over MQTT, is not built. Manual pause and resume remain the interruption. When a sensor message is added, it must open or close that same pause. A second interval for a stop the operator has already paused would count the stop twice. Kind "Downtime" reason codes stay records until then.
 
 ## 9. Scrap and Rework Configuration
 

@@ -26,3 +26,4 @@ class ReasonCodeAdmin(SiteScopedAdmin):
                     "is_planned_stop", "site", "is_active")
     list_filter = ("site", "kind", "classification", "operator_selectable", "is_planned_stop",
                    "is_active")
+    search_fields = ("code", "name", "description", "category")

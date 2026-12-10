@@ -37,10 +37,14 @@
     {"kind": "SCRAP", "code": "DIM", "name": "Out of tolerance", "category": "Process"},
     {"kind": "REWORK", "code": "FIT", "name": "Incorrect fit", "category": "Process"},
     {"kind": "REWORK", "code": "COS", "name": "Cosmetic defect", "category": "Finish"},
-    {"kind": "PAUSE", "code": "P-MAT", "name": "Waiting for material", "category": "Material", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
-    {"kind": "PAUSE", "code": "P-FLT", "name": "Equipment fault", "category": "Equipment", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
-    {"kind": "PAUSE", "code": "P-BRK", "name": "Short personal break", "category": "People", "classification": "TEMPORARY_PAUSE", "operator_selectable": true},
-    {"kind": "PAUSE", "code": "P-MTG", "name": "Planned team briefing", "category": "Planned", "classification": "PLANNED_NON_PRODUCTION"}
+    {"kind": "PAUSE", "code": "P-MAT", "name": "Waiting for material", "description": "Material is not at the workstation.", "category": "Material", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-FLT", "name": "Equipment fault", "description": "The equipment has stopped or cannot be used.", "category": "Equipment", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-BRK", "name": "Short personal break", "description": "A short break taken by the operator.", "category": "People", "classification": "TEMPORARY_PAUSE", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-MTG", "name": "Planned team briefing", "description": "A briefing that was arranged ahead of time.", "category": "Planned", "classification": "PLANNED_NON_PRODUCTION"},
+    {"kind": "PAUSE", "code": "P-TOOL", "name": "Tooling issue", "description": "The tool or fixture is not ready.", "category": "Tooling", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-QLT", "name": "Quality investigation", "description": "Work stopped while the part is checked.", "category": "Quality", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-INS", "name": "Waiting for instructions", "description": "The operator is waiting to be told how to continue.", "category": "Instructions", "classification": "UNPLANNED_DOWNTIME", "operator_selectable": true},
+    {"kind": "PAUSE", "code": "P-UNK", "name": "Other / Unknown", "description": "The interruption does not match a listed reason.", "category": "Unknown", "classification": "UNKNOWN_INTERRUPTION", "operator_selectable": true}
   ],
   "jobs": [
     {"job_number": "JOB-0001", "product": "WIDGET-A100", "operation": "OP20", "cell": "CELL-01", "station": "ST-01", "quantity_mode": "BATCH", "planned_quantity": 50},

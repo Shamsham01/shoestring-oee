@@ -1,4 +1,6 @@
-"""Downtime interval projection and reasons.
+"""Reserved app label. Manual downtime is the pause projection in ``apps.jobs``.
 
-Phase 2: structure only. Phase 4 ports the DowntimeMonitoring interval engine
-(docs/01 section 4.2)."""
+Do not add an interval table or an event type here. A future sensor or MQTT
+message must become, or be matched to, the same pause. A second interval
+would count the stop twice.
+"""

@@ -17,7 +17,9 @@ Sections 1–6 are the **original Phase 1 proposal**, kept unchanged except for 
 | Observation trigger | Every segment end creates an observation | Observations need confirmed quantity; a segment end alone does not create one | §10 |
 | Reporting consumers | Grafana and Power BI | Power BI and versioned APIs; Grafana optional and not deployed | 02 §0 |
 
-Implemented in Phase 2: master data, production jobs, the event store with idempotency, immutability trigger and projection registry, the watermark mechanism and the pure-Python quantity model. Not implemented yet: event ingest API, projections (job state, downtime intervals, quality totals), calendar, standards, observations, OEE, reporting views and export API.
+Implemented in Phase 2: master data, production jobs, the event store with idempotency, immutability trigger and projection registry, the watermark mechanism and the pure-Python quantity model. Not implemented in Phase 2: the event ingest API, projections, a calendar, standards, observations, OEE, reporting views and the export API.
+
+Phase 3a added the production command API and the job, session and pause projections. A manual interruption is that pause (`jobs_pauseinterval`): one row per `JOB_PAUSED`, closed by resume, by suspending the session, or by completing it. The row is rebuilt from the events. It is not a second event and not a second table. The read API separates production elapsed time, recorded interruption time and net productive time. Scheduled non-production is 0 until a calendar can confirm a planned reason. Choosing a planned reason does not remove the time. Official Availability and OEE are not calculated. Still not implemented: calendars, sensor or MQTT downtime, scrap and rework recording, standards, observations, OEE, reporting views and the export API.
 
 ## 1. Data ownership and authoritative sources
 

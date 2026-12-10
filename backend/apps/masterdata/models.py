@@ -118,6 +118,7 @@ class ReasonCode(SiteScopedModel):
         PAUSE = "PAUSE", "Pause"
 
     kind = models.CharField(max_length=16, choices=Kind.choices)
+    description = models.TextField(blank=True, default="")
     category = models.CharField(max_length=64, blank=True)
     is_planned_stop = models.BooleanField(
         default=False,
