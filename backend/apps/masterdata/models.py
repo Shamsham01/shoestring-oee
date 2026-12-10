@@ -89,7 +89,15 @@ class ProductFamily(SiteScopedModel):
 
 
 class Product(SiteScopedModel):
-    family = models.ForeignKey(ProductFamily, on_delete=models.PROTECT, null=True, blank=True)
+    family = models.ForeignKey(
+        ProductFamily, on_delete=models.PROTECT, null=True, blank=True,
+        help_text="Optional commercial grouping. It is not a Target Learning group, and a "
+                  "product without a family can still have its own standard later.")
+    description = models.TextField(
+        blank=True, default="",
+        help_text="Catalogue description. The short name is the first 160 characters. "
+                  "Import updates this text, the family and the active flag. It does not "
+                  "change the code.")
 
     class Meta(SiteScopedModel.Meta):
         constraints = [models.UniqueConstraint(fields=["site", "code"],

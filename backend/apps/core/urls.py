@@ -10,6 +10,7 @@ urlpatterns = [
     path("auth/", include("apps.accounts.urls")),
     path("", include("apps.jobs.urls")),
     path("", include("apps.quality.urls")),
+    path("", include("apps.catalogue.urls")),
     path("system/status/", SystemStatusView.as_view(), name="system-status"),
     path("schema/", SpectacularJSONAPIView.as_view(), name="schema"),
     path("docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="api-docs"),

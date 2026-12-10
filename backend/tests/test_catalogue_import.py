@@ -1,0 +1,403 @@
+"""Product catalogue CSV import. PostgreSQL is required for the locks and constraints."""
+
+import threading
+import time
+import tracemalloc
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.db.models.query import QuerySet
+from rest_framework.test import APIClient
+
+from apps.catalogue.lookup import unfinished_jobs
+from apps.catalogue.models import CatalogueImport
+from apps.catalogue.rules import suggested_family
+from apps.catalogue.services import commit_catalogue
+from apps.events.models import ProductionEvent
+from apps.events.services import record_event
+from apps.jobs.models import JobState, JobStatus, ProductionJob
+from apps.masterdata.models import Product, ProductFamily
+from tests.conftest import TEST_PASSWORD
+
+pytestmark = pytest.mark.django_db
+
+
+def login(client, user):
+    assert client.login(username=user.username, password=TEST_PASSWORD)
+
+
+def csv_file(text, name="catalogue.csv"):
+    return SimpleUploadedFile(name, text.encode("utf-8"), content_type="text/csv")
+
+
+def preview(client, text, name="catalogue.csv"):
+    return client.post(
+        "/api/v1/catalogue/import/preview/",
+        {"file": csv_file(text, name)},
+        format="multipart",
+    )
+
+
+def commit(client, text, key=None, name="catalogue.csv"):
+    return client.post(
+        "/api/v1/catalogue/import/commit/",
+        {"file": csv_file(text, name)},
+        format="multipart",
+        HTTP_IDEMPOTENCY_KEY=key or str(uuid.uuid4()),
+    )
+
+
+def test_suggested_family_does_not_classify(site):
+    assert suggested_family(site_id=site.id, item_number="WIDGET-A100") is None
+
+
+def test_anonymous_and_non_administrators_cannot_import(make_user):
+    anonymous = APIClient()
+    assert anonymous.post("/api/v1/catalogue/import/preview/").status_code == 401
+    assert anonymous.get("/api/v1/catalogue/template/").status_code == 401
+    operator = APIClient()
+    login(operator, make_user("op", "operator"))
+    assert preview(operator, "item_number,description\nSYN-1,One\n").status_code == 403
+    supervisor = APIClient()
+    login(supervisor, make_user("sup", "supervisor"))
+    assert commit(supervisor, "item_number,description\nSYN-1,One\n").status_code == 403
+    assert supervisor.get("/api/v1/catalogue/imports/").status_code == 403
+
+
+def test_two_column_file_creates_an_unassigned_product_and_preview_does_not_write(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = "item_number,description\nSYN-100,Synthetic widget 100\n"
+    before = Product.objects.count()
+    shown = preview(client, text)
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["committable"] is True
+    assert body["created"] == 1
+    assert body["families_created"] == 0
+    assert body["samples"]["new"][0]["family"] is None
+    assert Product.objects.count() == before
+    stored = commit(client, text, key="catalogue-create-1")
+    assert stored.status_code == 201, stored.content
+    product = Product.objects.get(code="SYN-100")
+    assert product.name == "Synthetic widget 100"
+    assert product.description == "Synthetic widget 100"
+    assert product.family_id is None
+    assert product.is_active is True
+    assert CatalogueImport.objects.get().created_count == 1
+
+
+def test_missing_columns_bad_item_numbers_and_duplicate_rows_commit_nothing(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    missing = preview(client, "code,name\nSYN-1,One\n")
+    assert missing.status_code == 200
+    assert missing.json()["committable"] is False
+    assert "description" in missing.json()["samples"]["errors"][0]["message"]
+    bad_text = "item_number,description\n,Missing\nBAD ITEM,Spaces\n" + ("A" * 65) + ",Long\n"
+    bad = preview(client, bad_text)
+    assert bad.json()["errors"] == 3
+    assert bad.json()["committable"] is False
+    duplicated = "item_number,description\nSYN-DUP,First\nSYN-DUP,Second\n"
+    refused = commit(client, duplicated, key="catalogue-dup")
+    assert refused.status_code == 400
+    assert Product.objects.filter(code="SYN-DUP").count() == 0
+    assert CatalogueImport.objects.get(idempotency_key="catalogue-dup").status == "rejected"
+    again = commit(client, duplicated, key="catalogue-dup")
+    assert again.status_code == 400
+    assert CatalogueImport.objects.count() == 1
+
+
+def test_update_keeps_the_uuid_history_and_leaves_other_products(make_user, job, event_fields):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    other = Product.objects.create(site=job.site, code="KEEP", name="Leave me", family=None)
+    event = record_event(idempotency_key=str(uuid.uuid4()), **event_fields())
+    original = job.product_id
+    text = "item_number,description\nP1,Renamed product\n"
+    shown = preview(client, text)
+    assert shown.json()["updated"] == 1
+    assert "description" in shown.json()["samples"]["updates"][0]["changes"]
+    stored = commit(client, text, key="catalogue-rename")
+    assert stored.status_code == 201, stored.content
+    product = Product.objects.get(pk=original)
+    assert product.code == "P1"
+    assert product.description == "Renamed product"
+    assert product.name == "Renamed product"
+    job.refresh_from_db()
+    event.event.refresh_from_db()
+    assert job.product_id == original
+    assert job.job_number == "J1"
+    assert event.event.product_id == original
+    assert ProductionEvent.objects.count() == 1
+    assert Product.objects.get(pk=other.pk).name == "Leave me"
+
+
+def test_family_is_created_only_when_named_and_a_later_file_can_assign_it(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    Product.objects.create(site=site, code="SYN-200", name="Old", description="Old")
+    created = commit(
+        client,
+        "item_number,description,product_family,product_family_description\n"
+        "SYN-201,Synthetic 201,SYN-FAM,Synthetic family\n"
+        "SYN-200,Old\n",
+        key="catalogue-family",
+    )
+    assert created.status_code == 201, created.content
+    family = ProductFamily.objects.get(code="SYN-FAM")
+    assert family.name == "Synthetic family"
+    assert Product.objects.get(code="SYN-201").family_id == family.id
+    assert Product.objects.get(code="SYN-200").family_id is None
+    assigned = commit(
+        client,
+        "item_number,description,product_family\nSYN-200,Old,SYN-FAM\n",
+        key="catalogue-assign",
+    )
+    assert assigned.status_code == 201, assigned.content
+    assert Product.objects.get(code="SYN-200").family_id == family.id
+    assert ProductFamily.objects.filter(code="SYN-FAM").count() == 1
+
+
+def test_omitted_or_blank_family_does_not_change_an_existing_one(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    family = ProductFamily.objects.create(site=site, code="FAM-A", name="Widget family A")
+    product = Product.objects.create(
+        site=site, code="WIDGET-A100", name="Widget A100", description="Widget A100", family=family)
+    omitted = commit(
+        client, "item_number,description\nWIDGET-A100,Widget A100\n", key="catalogue-omit-family")
+    assert omitted.status_code == 201, omitted.content
+    product.refresh_from_db()
+    assert product.family_id == family.id
+    blank = commit(
+        client,
+        "item_number,description,product_family\nWIDGET-A100,Widget A100,\n",
+        key="catalogue-blank-family",
+    )
+    assert blank.status_code == 201, blank.content
+    product.refresh_from_db()
+    family.refresh_from_db()
+    assert product.family_id == family.id
+    assert family.name == "Widget family A"
+    assert omitted.json()["unchanged"] == 1 or blank.json()["unchanged"] == 1
+
+
+def test_active_flag_and_unchanged_reimport(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = "item_number,description,active\nSYN-OFF,Synthetic off,false\n"
+    first = commit(client, text, key="catalogue-off")
+    assert first.status_code == 201, first.content
+    product = Product.objects.get(code="SYN-OFF")
+    assert product.is_active is False
+    original_id = product.id
+    second = commit(client, text, key="catalogue-off-again")
+    assert second.status_code == 201
+    body = second.json()
+    assert body["created"] == 0
+    assert body["updated"] == 0
+    assert body["unchanged"] == 1
+    assert Product.objects.get(pk=original_id).is_active is False
+    turned_on = commit(
+        client, "item_number,description,active\nSYN-OFF,Synthetic off,yes\n", key="catalogue-on")
+    assert turned_on.json()["updated"] == 1
+    assert Product.objects.get(pk=original_id).is_active is True
+
+
+def test_same_key_replays_and_a_different_file_conflicts(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = "item_number,description\nSYN-KEY,Synthetic key\n"
+    first = commit(client, text, key="catalogue-same-key")
+    replay = commit(client, text, key="catalogue-same-key")
+    assert first.status_code == 201
+    assert replay.status_code == 200
+    assert replay["Idempotent-Replayed"] == "true"
+    assert replay.json()["replayed"] is True
+    assert Product.objects.filter(code="SYN-KEY").count() == 1
+    other = commit(client, "item_number,description\nSYN-OTHER,Other\n", key="catalogue-same-key")
+    assert other.status_code == 409
+    assert Product.objects.filter(code="SYN-OTHER").count() == 0
+
+
+def test_utf8_description_and_template(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = "item_number,description\nSYN-UTF,Boîtier 10 mm\n"
+    stored = commit(client, text, key="catalogue-utf", name="synthétique.csv")
+    assert stored.status_code == 201, stored.content
+    assert Product.objects.get(code="SYN-UTF").description == "Boîtier 10 mm"
+    template = client.get("/api/v1/catalogue/template/")
+    assert template.status_code == 200
+    assert template["Content-Type"].startswith("text/csv")
+    assert template.content.decode("utf-8").startswith("item_number,description,")
+    assert b"SYN-WIDGET-100" in template.content
+
+
+def test_item_lookup_lists_unfinished_jobs_and_changes_nothing(make_user, site, job):
+    client = APIClient()
+    operator = make_user("op-look", "operator")
+    login(client, operator)
+    done = ProductionJob.objects.create(
+        site=site, job_number="J-DONE", product=job.product, operation=job.operation,
+        quantity_mode="BATCH", planned_quantity=1)
+    event_time = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    event = record_event(
+        idempotency_key=str(uuid.uuid4()),
+        event_type="QUANTITY_RECORDED",
+        occurred_at=event_time,
+        source="OPERATOR_UI",
+        site=site,
+        job=done,
+        product=job.product,
+        operation=job.operation,
+        quantity=1,
+        quantity_category="PROCESSED",
+    ).event
+    state, _created = JobState.objects.get_or_create(
+        job=done, defaults={"current_planned_quantity": 1})
+    state.status = JobStatus.COMPLETED
+    state.current_planned_quantity = 1
+    state.processed_total = 1
+    state.completed_at = event_time
+    state.last_event = event
+    state.last_event_at = event_time
+    state.last_job_sequence = 1
+    state.save()
+    before = list(
+        ProductionJob.objects.order_by("job_number").values_list("job_number", "product_id"))
+    found = client.get("/api/v1/products/item/", {"code": "P1"})
+    assert found.status_code == 200, found.content
+    body = found.json()
+    assert body["product"]["code"] == "P1"
+    numbers = [row["job_number"] for row in body["unfinished_jobs"]["results"]]
+    assert numbers == ["J1"]
+    assert "J-DONE" not in numbers
+    assert list(ProductionJob.objects.order_by("job_number").values_list(
+        "job_number", "product_id")) == before
+    assert unfinished_jobs(job.product).count() == 1
+    assert client.post("/api/v1/catalogue/import/commit/").status_code == 403
+
+
+def test_failed_apply_rolls_back_the_catalogue(make_user, site, monkeypatch):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    real = QuerySet.bulk_create
+
+    def boom(self, objs, *args, **kwargs):
+        if objs and isinstance(objs[0], Product):
+            raise RuntimeError("stop the import")
+        return real(self, objs, *args, **kwargs)
+
+    monkeypatch.setattr(QuerySet, "bulk_create", boom)
+    stored = commit(client, "item_number,description\nSYN-ROLL,Synthetic\n", key="catalogue-roll")
+    assert stored.status_code == 500
+    assert Product.objects.filter(code="SYN-ROLL").count() == 0
+    assert CatalogueImport.objects.count() == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_imports_do_not_duplicate(make_user, site):
+    admin = make_user("admin-race", "administrator")
+    barrier = threading.Barrier(2)
+    results, errors = [], []
+
+    def worker(key, text):
+        try:
+            barrier.wait(timeout=10)
+            results.append(commit_catalogue(
+                user=admin, uploaded=csv_file(text), idempotency_key=key))
+        except Exception as exc:  # noqa: BLE001 — the test asserts the bucket is empty
+            errors.append(exc)
+        finally:
+            connection.close()
+
+    text = "item_number,description\nSYN-RACE,Synthetic race\n"
+    threads = [
+        threading.Thread(target=worker, args=("race-key-a", text)),
+        threading.Thread(target=worker, args=("race-key-b", text)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert errors == []
+    assert Product.objects.filter(site=site, code="SYN-RACE").count() == 1
+    same = threading.Barrier(2)
+    results.clear()
+
+    def same_key():
+        try:
+            same.wait(timeout=10)
+            results.append(commit_catalogue(
+                user=admin, uploaded=csv_file(text), idempotency_key="race-same"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=same_key) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert errors == []
+    assert CatalogueImport.objects.filter(idempotency_key="race-same").count() == 1
+    assert Product.objects.filter(code="SYN-RACE").count() == 1
+
+
+def _relation_bytes():
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(pg_total_relation_size(oid)), 0)
+            FROM pg_catalog.pg_class
+            WHERE relname IN (
+                'masterdata_product', 'masterdata_productfamily', 'catalogue_catalogueimport')
+            """
+        )
+        return cursor.fetchone()[0]
+
+
+def _rss_bytes():
+    with open("/proc/self/status", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) * 1024
+    return 0
+
+
+def test_catalogue_sizes(make_user, site):
+    """Measure 100, 1,000, 10,000 and 70,000 synthetic rows in one transaction each."""
+    admin = make_user("admin-size", "administrator")
+    sizes = (100, 1_000, 10_000, 70_000)
+    tracemalloc.start()
+    for size in sizes:
+        header = "item_number,description\n"
+        body = "".join(f"SYN-{size}-{index:06d},Synthetic item {index}\n" for index in range(size))
+        uploaded = csv_file(header + body, name=f"synthetic-{size}.csv")
+        tracemalloc.reset_peak()
+        rss_before = _rss_bytes()
+        db_before = _relation_bytes()
+        started = time.perf_counter()
+        payload, status = commit_catalogue(
+            user=admin, uploaded=uploaded, idempotency_key=f"size-{size}")
+        duration = time.perf_counter() - started
+        _current, peak = tracemalloc.get_traced_memory()
+        print(
+            "CATALOGUE_MEASURE "
+            f"rows={size} status={status} duration_s={duration:.3f} "
+            f"peak_python_bytes={peak} rss_before_bytes={rss_before} "
+            f"rss_after_bytes={_rss_bytes()} db_before_bytes={db_before} "
+            f"db_after_bytes={_relation_bytes()} created={payload['created']}",
+            flush=True,
+        )
+        assert status == "completed"
+        assert payload["created"] == size
+        assert duration < 30, f"{size} rows took {duration:.1f}s, past the 30s server timeout"
+    tracemalloc.stop()
+    assert Product.objects.filter(code__startswith="SYN-").count() == sum(sizes)

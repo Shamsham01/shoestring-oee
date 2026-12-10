@@ -357,6 +357,23 @@ The summary counts processed from production quantity events in the same worksta
 
 Rework is not a timed interval. Production elapsed, recorded interruption and net productive time are unchanged. A later event can mark a rework interval without adding processed quantity. There is no command yet to correct or void a quality event. Operators cannot edit or delete one.
 
+### 7.5 Catalogue import (administrator)
+
+The live description is the generated OpenAPI document at `/api/v1/schema/` and `/api/v1/docs/`. These paths are the ones that document adds.
+
+| Method and path | Who | What it does |
+|---|---|---|
+| `GET /catalogue/template/` | administrator | The CSV template, `text/csv` |
+| `POST /catalogue/import/preview/` | administrator | Multipart field `file`. Writes nothing. Returns counts, `committable`, and at most 20 samples of each kind |
+| `POST /catalogue/import/commit/` | administrator | The same file, plus `Idempotency-Key`. `201` on the first successful commit, `200` with `Idempotent-Replayed: true` when that key is retried with the same bytes. A rejected file is `400` `validation_error` and the details are the same preview body. A different file with the same key is `409` `idempotency_conflict` |
+| `GET /catalogue/imports/` | administrator | History, one page at a time. The file bytes are not included |
+| `GET /catalogue/imports/{id}/` | administrator | One history row, including the stored samples |
+| `GET /products/item/?code=` | operator, supervisor, administrator | The product for that item number at this site, plus a page of unfinished jobs. Does not start, merge, or cancel a job. `GET /products/lookup/?code=` is unchanged and is not this lookup |
+
+Preview and commit use the session and CSRF, like every other write. There is no anonymous upload. More than one site returns `409` `multiple_sites`, and no site returns `404`. The commit takes one transaction and a transaction-scoped advisory lock for that site, so two imports cannot create the same product twice. A crash before the transaction commits leaves no history row, and the same key can be sent again.
+
+An item number is `Product.code`. A job number is `ProductionJob.job_number`. The commit does not write jobs or events.
+
 ## 8. Validation rules
 
 | Rule | Error code (HTTP) |

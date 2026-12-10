@@ -9,7 +9,12 @@ export default function globalSetup() {
   const password = process.env.E2E_PASSWORD
   if (!password) throw new Error('E2E_PASSWORD is not set')
   manage(['load_example_site'])
-  for (const [username, role] of [['e2e-sup', 'supervisor'], ['e2e-op', 'operator'], ['e2e-op2', 'operator']]) {
+  for (const [username, role] of [
+    ['e2e-sup', 'supervisor'],
+    ['e2e-op', 'operator'],
+    ['e2e-op2', 'operator'],
+    ['e2e-admin', 'administrator'],
+  ]) {
     manage(['create_user', username, '--role', role, '--password-env', 'E2E_PASSWORD'], {
       E2E_PASSWORD: password,
     })

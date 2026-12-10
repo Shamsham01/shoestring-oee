@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     "apps.core",
     "apps.accounts",
     "apps.masterdata",
+    "apps.catalogue",
     "apps.calendar",
     "apps.jobs",
     "apps.events",
@@ -185,6 +186,10 @@ SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
 if env_bool("DJANGO_BEHIND_TLS_PROXY", False):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Catalogue CSV is streamed, then rejected above this size by the import itself.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 32 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 32 * 1024 * 1024
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
