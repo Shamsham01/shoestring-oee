@@ -1,5 +1,6 @@
 """Supervisor reconciliation of uncertain participation intervals."""
 
+import uuid
 from datetime import UTC, date, datetime, time
 
 import pytest
