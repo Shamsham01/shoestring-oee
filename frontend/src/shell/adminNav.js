@@ -1,8 +1,11 @@
+import { AREA_ROLES } from '../auth/roles'
+
 /** Screens the app already has. React routes use `to`. Django admin uses `href`. */
 export const ADMIN_NAV = [
   {
     id: 'master-data',
     label: 'Master data',
+    roles: AREA_ROLES.admin,
     items: [
       { label: 'Site organisation', to: '/admin/setup', icon: 'building' },
       { label: 'Assembly areas', href: '/django-admin/masterdata/assemblycell/', icon: 'grid' },
@@ -18,6 +21,7 @@ export const ADMIN_NAV = [
   {
     id: 'catalogue',
     label: 'Product catalogue',
+    roles: AREA_ROLES.admin,
     items: [
       { label: 'Catalogue imports', to: '/admin', icon: 'upload' },
     ],
@@ -26,14 +30,16 @@ export const ADMIN_NAV = [
     id: 'production',
     label: 'Production',
     items: [
-      { label: 'Production events', href: '/django-admin/events/productionevent/', icon: 'activity' },
-      { label: 'Production jobs', href: '/django-admin/jobs/productionjob/', icon: 'jobs' },
-      { label: 'Quality policies', href: '/django-admin/quality/qualitypolicy/', icon: 'shield' },
+      { label: 'Production orders', to: '/admin/orders', icon: 'orders', roles: AREA_ROLES.production },
+      { label: 'Production events', href: '/django-admin/events/productionevent/', icon: 'activity', roles: AREA_ROLES.admin },
+      { label: 'Production jobs', href: '/django-admin/jobs/productionjob/', icon: 'jobs', roles: AREA_ROLES.admin },
+      { label: 'Quality policies', href: '/django-admin/quality/qualitypolicy/', icon: 'shield', roles: AREA_ROLES.admin },
     ],
   },
   {
     id: 'access',
     label: 'Access',
+    roles: AREA_ROLES.admin,
     items: [
       { label: 'Users', href: '/django-admin/auth/user/', icon: 'users' },
       { label: 'Groups', href: '/django-admin/auth/group/', icon: 'groups' },
@@ -41,11 +47,18 @@ export const ADMIN_NAV = [
   },
 ]
 
-export const ADMIN_CRUMBS = [
-  { label: 'Administration' },
-  { label: 'Product catalogue' },
-  { label: 'Catalogue imports' },
-]
+const CRUMB_BY_PATH = {
+  '/admin': [
+    { label: 'Administration' },
+    { label: 'Product catalogue' },
+    { label: 'Catalogue imports' },
+  ],
+  '/admin/orders': [
+    { label: 'Administration' },
+    { label: 'Production' },
+    { label: 'Production orders' },
+  ],
+}
 
 export const SETUP_CRUMBS = [
   { label: 'Administration' },
@@ -54,13 +67,26 @@ export const SETUP_CRUMBS = [
 
 export function adminCrumbs(pathname) {
   if (pathname.startsWith('/admin/setup')) return SETUP_CRUMBS
-  return ADMIN_CRUMBS
+  if (CRUMB_BY_PATH[pathname]) return CRUMB_BY_PATH[pathname]
+  if (pathname.startsWith('/admin/orders')) return CRUMB_BY_PATH['/admin/orders']
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return [{ label: 'Administration' }]
+  }
+  return []
 }
 
-export function filterAdminNav(query) {
+export function filterAdminNav(query, { roles = [] } = {}) {
+  const seeAll = roles.length === 0
+  const allowed = (item) => seeAll || !item.roles || item.roles.some((role) => roles.includes(role))
   const needle = query.trim().toLowerCase()
-  if (!needle) return ADMIN_NAV
-  return ADMIN_NAV.map((group) => {
+  const scoped = ADMIN_NAV.map((group) => {
+    if (!seeAll && group.roles && !group.roles.some((role) => roles.includes(role))) {
+      return { ...group, items: [] }
+    }
+    return { ...group, items: group.items.filter(allowed) }
+  }).filter((group) => group.items.length > 0)
+  if (!needle) return scoped
+  return scoped.map((group) => {
     const groupMatch = group.label.toLowerCase().includes(needle)
     return {
       ...group,

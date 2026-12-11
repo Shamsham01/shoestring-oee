@@ -15,8 +15,10 @@ export default function Layout() {
   const wide = useMatchMedia('(min-width: 1100px)')
   const [sectionsOpen, setSectionsOpen] = useState(true)
   const [navQuery, setNavQuery] = useState('')
-  const adminArea = (pathname === '/admin' || pathname.startsWith('/admin/'))
-    && hasAnyRole(user, AREA_ROLES.admin)
+  const onAdminPath = pathname === '/admin' || pathname.startsWith('/admin/')
+  const adminArea = onAdminPath && (
+    hasAnyRole(user, AREA_ROLES.admin) || hasAnyRole(user, AREA_ROLES.production)
+  )
 
   useEffect(() => {
     setSectionsOpen(wide)

@@ -6,6 +6,7 @@ import time
 import tracemalloc
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -450,7 +451,132 @@ def test_utf8_description_and_template(make_user, site):
     assert template.status_code == 200
     assert template["Content-Type"].startswith("text/csv")
     assert template.content.decode("utf-8").startswith("item_number,description,")
+    assert b"unit_cost,selling_price" in template.content
     assert b"SYN-WIDGET-100" in template.content
+
+
+def test_catalogue_cost_columns_csv_create_update_and_blank(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = (
+        "item_number,description,unit_cost,selling_price\n"
+        "SYN-COST,Widget with costs,2.5,4.75\n"
+        "SYN-BLANK,Widget without costs,,\n"
+    )
+    shown = preview(client, text)
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["committable"] is True
+    sample = body["samples"]["new"][0]
+    assert sample["unit_cost"] == "2.5000"
+    assert sample["selling_price"] == "4.7500"
+    stored = commit(client, text, key="catalogue-costs-create")
+    assert stored.status_code == 201, stored.content
+    with_cost = Product.objects.get(code="SYN-COST")
+    assert with_cost.unit_cost == Decimal("2.5000")
+    assert with_cost.selling_price == Decimal("4.7500")
+    blank = Product.objects.get(code="SYN-BLANK")
+    assert blank.unit_cost is None
+    assert blank.selling_price is None
+
+    update_text = (
+        "item_number,description,unit_cost,selling_price\n"
+        "SYN-COST,Updated label,3.00,\n"
+    )
+    shown = preview(client, update_text)
+    changes = shown.json()["samples"]["updates"][0]["changes"]
+    assert "description" in changes
+    assert "unit_cost" in changes
+    assert "selling_price" not in changes
+    commit(client, update_text, key="catalogue-costs-update")
+    with_cost.refresh_from_db()
+    assert with_cost.description == "Updated label"
+    assert with_cost.unit_cost == Decimal("3.0000")
+    assert with_cost.selling_price == Decimal("4.7500")
+
+
+def test_catalogue_cost_columns_reject_invalid_and_negative(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = (
+        "item_number,description,unit_cost,selling_price\n"
+        "SYN-BAD,Bad costs,abc,4\n"
+        "SYN-ZERO,Zero cost,0,1\n"
+        "SYN-NEG,Negative,2,-3\n"
+    )
+    shown = preview(client, text)
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["committable"] is False
+    assert body["errors"] == 3
+    messages = [err["message"] for err in body["samples"]["errors"]]
+    assert any("Unit cost must be a number" in message for message in messages)
+    assert any("greater than 0" in message for message in messages)
+    assert any("Selling price" in message for message in messages)
+    for err in body["samples"]["errors"]:
+        assert err["row"] is not None
+        assert "description" in err
+        assert "unit_cost" in err
+        assert "selling_price" in err
+
+
+def test_catalogue_cost_columns_blank_does_not_clobber_stored_cost(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    create = (
+        "item_number,description,unit_cost,selling_price\n"
+        "KEEP-COST,Stored costs,1.25,2.50\n"
+    )
+    commit(client, create, key="catalogue-cost-keep")
+    product = Product.objects.get(code="KEEP-COST")
+    assert product.unit_cost == Decimal("1.2500")
+
+    blank = "item_number,description,unit_cost,selling_price\nKEEP-COST,Stored costs,,\n"
+    shown = preview(client, blank)
+    assert shown.json()["unchanged"] == 1
+    commit(client, blank, key="catalogue-cost-blank")
+    product.refresh_from_db()
+    assert product.unit_cost == Decimal("1.2500")
+    assert product.selling_price == Decimal("2.5000")
+
+
+def test_catalogue_without_cost_columns_stays_compatible(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    Product.objects.create(
+        site=site,
+        code="LEGACY-COST",
+        name="Legacy",
+        description="Legacy item",
+        unit_cost=Decimal("9.9900"),
+        selling_price=Decimal("12.5000"),
+    )
+    text = "item_number,description\nLEGACY-COST,Legacy item\nSYN-NO-COST,No cost columns\n"
+    stored = commit(client, text, key="catalogue-no-cost-columns")
+    assert stored.status_code == 201, stored.content
+    legacy = Product.objects.get(code="LEGACY-COST")
+    assert legacy.unit_cost == Decimal("9.9900")
+    assert legacy.selling_price == Decimal("12.5000")
+    assert Product.objects.get(code="SYN-NO-COST").unit_cost is None
+
+
+def test_catalogue_cost_columns_xlsx(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    rows = [
+        ["item_number", "description", "unit_cost", "selling_price"],
+        ["SYN-XLS-COST", "Excel costs", 2.5, 4.0],
+        ["SYN-XLS-BLANK", "Excel blank", "", None],
+    ]
+    shown = preview_upload(client, xlsx_file(rows))
+    assert shown.status_code == 200, shown.content
+    assert shown.json()["committable"] is True
+    stored = commit_upload(client, xlsx_file(rows), key="catalogue-xlsx-costs")
+    assert stored.status_code == 201, stored.content
+    paid = Product.objects.get(code="SYN-XLS-COST")
+    assert paid.unit_cost == Decimal("2.5000")
+    assert paid.selling_price == Decimal("4.0000")
+    assert Product.objects.get(code="SYN-XLS-BLANK").unit_cost is None
 
 
 def test_item_lookup_lists_unfinished_jobs_and_changes_nothing(make_user, site, job):

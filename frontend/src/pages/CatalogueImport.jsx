@@ -48,6 +48,11 @@ function formatSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+function formatMoney(value) {
+  if (value == null || value === '') return ''
+  return String(value)
+}
+
 function formatWhen(value) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value ?? ''
@@ -94,6 +99,10 @@ function previewRows(preview, categories = [...SAMPLE_CATEGORIES, 'errors', 'war
         description: '',
         familyKnown: false,
         family: null,
+        unitCostKnown: false,
+        unitCost: null,
+        sellingPriceKnown: false,
+        sellingPrice: null,
         results: [],
         legacy: [],
       }
@@ -108,6 +117,14 @@ function previewRows(preview, categories = [...SAMPLE_CATEGORIES, 'errors', 'war
       item.description = sample.description ?? ''
       item.familyKnown = true
       item.family = sample.family ?? null
+      if ('unit_cost' in sample) {
+        item.unitCostKnown = true
+        item.unitCost = sample.unit_cost ?? null
+      }
+      if ('selling_price' in sample) {
+        item.sellingPriceKnown = true
+        item.sellingPrice = sample.selling_price ?? null
+      }
       item.results.push({ tone: 'good', label: 'New product' })
       if (sample.active === false) item.results.push({ tone: 'idle', label: 'Inactive' })
       item.legacy.push(legacyLine(sample, sample.description ?? ''))
@@ -133,6 +150,14 @@ function previewRows(preview, categories = [...SAMPLE_CATEGORIES, 'errors', 'war
       if ('family' in sample) {
         item.familyKnown = true
         item.family = sample.family ?? null
+      }
+      if ('unit_cost' in sample) {
+        item.unitCostKnown = true
+        item.unitCost = sample.unit_cost ?? null
+      }
+      if ('selling_price' in sample) {
+        item.sellingPriceKnown = true
+        item.sellingPrice = sample.selling_price ?? null
       }
       item.results.push({ tone: 'error', label: sample.message })
       item.legacy.push(legacyLine(sample, sample.message))
@@ -228,6 +253,8 @@ function PreviewTable({ rows, id, caption, emphasizeErrors = false }) {
             <th scope="col">Item number</th>
             <th scope="col">Description</th>
             <th scope="col">Family</th>
+            <th scope="col">Unit cost</th>
+            <th scope="col">Selling price</th>
             <th scope="col">Result</th>
           </tr>
         </thead>
@@ -243,6 +270,16 @@ function PreviewTable({ rows, id, caption, emphasizeErrors = false }) {
                 {!item.familyKnown && <Missing />}
                 {item.familyKnown && !item.family && 'Unassigned'}
                 {item.familyKnown && item.family && <span className="ss-mono">{item.family}</span>}
+              </td>
+              <td className="ss-mono" data-label="Unit cost">
+                {!item.unitCostKnown && <Missing />}
+                {item.unitCostKnown && !item.unitCost && '—'}
+                {item.unitCostKnown && item.unitCost && formatMoney(item.unitCost)}
+              </td>
+              <td className="ss-mono" data-label="Selling price">
+                {!item.sellingPriceKnown && <Missing />}
+                {item.sellingPriceKnown && !item.sellingPrice && '—'}
+                {item.sellingPriceKnown && item.sellingPrice && formatMoney(item.sellingPrice)}
               </td>
               <td data-label="Result">
                 <div className="adm-results">
@@ -559,7 +596,10 @@ export default function CatalogueImport() {
           This screen does not start, merge, or cancel jobs.
           A file with only <code>item_number</code> and <code>description</code> is valid.
           Family columns are optional. A blank family does not change a family that is already stored,
-          and a new product with no family stays unassigned. The import does not invent a family from
+          and a new product with no family stays unassigned. Optional <code>unit_cost</code> and{' '}
+          <code>selling_price</code> columns use positive numbers with up to four decimal places.
+          Leave a cost blank when it is not known; blank does not overwrite a stored cost.
+          The import does not invent a family from
           the description or from the item number. A commercial family is not a Target Learning group.
           Rows with a warning are flagged in the preview. A file with an error is not imported.
           CSV files may be UTF-8 or Windows-encoded; Excel <code>.xlsx</code> workbooks are also accepted.

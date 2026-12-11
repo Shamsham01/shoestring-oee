@@ -1,10 +1,12 @@
 import { NavLink } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext'
 import { filterAdminNav } from '../shell/adminNav'
 import EmptyState from './EmptyState'
 import { SIDE_ICONS } from './icons'
 
 export default function AdminSidebar({ query, open, onNavigate }) {
-  const groups = filterAdminNav(query)
+  const { user } = useAuth()
+  const groups = filterAdminNav(query, { roles: user?.roles ?? [] })
   const count = groups.reduce((total, group) => total + group.items.length, 0)
   return (
     <nav id="admin-sidebar" className="ss-sidebar" aria-label="Administration" hidden={!open}>
