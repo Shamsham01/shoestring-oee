@@ -81,16 +81,21 @@ def other_operator(make_user):
     return Actor(make_user("operator-2", "operator"))
 
 
-def test_job_creation_roles_reject_an_operator():
-    with pytest.raises(ImproperlyConfigured):
-        job_creation_roles("operator,supervisor")
+def test_job_creation_roles_allow_an_operator_and_reject_other_roles():
+    # Decision 11 (11 Dec 2026): operators may create jobs. The permitted set
+    # is still a code change; reporting cannot be added through the environment.
+    assert job_creation_roles("operator,supervisor") == ("operator", "supervisor")
+    assert job_creation_roles("operator,supervisor,administrator") == (
+        "operator", "supervisor", "administrator")
     with pytest.raises(ImproperlyConfigured):
         job_creation_roles("reporting")
+    with pytest.raises(ImproperlyConfigured):
+        job_creation_roles("operator,reporting")
     assert job_creation_roles("administrator") == ("administrator",)
 
 
 @pytest.mark.django_db
-def test_supervisor_creates_a_job_and_an_operator_cannot(site, station, supervisor, operator):
+def test_supervisor_and_operator_can_create_a_job(site, station, supervisor, operator):
     product, operation = station and _product(site)
     created = create_job(
         actor=supervisor, idempotency_key=key(), site_id=site.pk, job_number="J-NEW",
@@ -110,12 +115,12 @@ def test_supervisor_creates_a_job_and_an_operator_cannot(site, station, supervis
             actor=supervisor, idempotency_key=created.job.creation_key, site_id=site.pk,
             job_number="J-OTHER", product_id=product.pk, operation_id=operation.pk,
             station_id=station.pk, quantity_mode="SINGLE_UNIT")
-    with pytest.raises(ApiError) as denied:
-        create_job(
-            actor=operator, idempotency_key=key(), site_id=site.pk, job_number="J-OP",
-            product_id=product.pk, operation_id=operation.pk, station_id=station.pk,
-            quantity_mode="SINGLE_UNIT")
-    assert denied.value.get_codes() == "permission_denied"
+    operator_job = create_job(
+        actor=operator, idempotency_key=key(), site_id=site.pk, job_number="J-OP",
+        product_id=product.pk, operation_id=operation.pk, station_id=station.pk,
+        quantity_mode="SINGLE_UNIT")
+    assert operator_job.created is True
+    assert operator_job.job.planned_quantity == 1
     with pytest.raises(ApiError) as batch:
         create_job(
             actor=supervisor, idempotency_key=key(), site_id=site.pk, job_number="J-BATCH",

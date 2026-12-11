@@ -16,8 +16,14 @@ class SiteAdmin(admin.ModelAdmin):
 
 
 for model in (models.Department, models.AssemblyCell, models.Station, models.ProductFamily,
-              models.Product, models.Operation):
+              models.Operation):
     admin.site.register(model, SiteScopedAdmin)
+
+
+@admin.register(models.Product)
+class ProductAdmin(SiteScopedAdmin):
+    list_display = ("code", "name", "quantity_mode", "barcode", "site", "is_active")
+    search_fields = ("code", "name", "barcode", "description")
 
 
 @admin.register(models.ReasonCode)

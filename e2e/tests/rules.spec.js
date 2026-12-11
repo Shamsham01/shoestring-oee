@@ -15,7 +15,7 @@ async function post(page, path, body, key) {
   })
 }
 
-test('job creation follows the role and quantity rules', async ({ page }) => {
+test('job creation follows the quantity rules and operators may create jobs', async ({ page }) => {
   await signIn(page, 'e2e-sup')
   const output = manage(['shell', '-c', `
 import json
@@ -48,15 +48,18 @@ print(json.dumps({
 
   await page.getByRole('button', { name: 'Log out' }).click()
   await signIn(page, 'e2e-op')
-  const denied = await post(page, '/api/v1/jobs/', {
+  // Owner decision, 11 Dec 2026: operators create jobs from a scan. The old
+  // assertion was that this request returned 403 and the screen had no create control.
+  const createdByOperator = await post(page, '/api/v1/jobs/', {
     job_number: 'E2E-OP-CREATE',
     product: ids.product,
     operation: ids.operation,
     station: ids.station,
     quantity_mode: 'SINGLE_UNIT',
   }, 'e2e-create-by-operator')
-  expect(denied.status()).toBe(403)
-  await expect(page.locator('main').getByRole('button', { name: /create job/i })).toHaveCount(0)
+  expect(createdByOperator.status()).toBe(201)
+  expect((await createdByOperator.json()).job.planned_quantity).toBe(1)
+  await expect(page.locator('#scan-job')).toBeVisible()
   await expect(page.getByText(ST01).or(page.getByText('Ask a supervisor'))).toBeVisible()
 })
 

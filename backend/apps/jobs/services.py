@@ -100,7 +100,7 @@ class CommandResult:
 def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
                product_id, operation_id, quantity_mode, planned_quantity=None,
                station_id=None, cell_id=None, external_reference: str = "",
-               order_id=None) -> CommandResult:
+               order_id=None, scan_identity: str = "") -> CommandResult:
     """Create one job. This is master data, not an event.
 
     The original plan is not edited here. An authorised revision is a separate
@@ -143,6 +143,10 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
     }
     if order_id is not None:
         fingerprint_fields["order_id"] = str(order_id)
+    if scan_identity:
+        if not isinstance(scan_identity, str) or len(scan_identity) > 160:
+            raise _invalid("The scan identity is not valid.", field="code")
+        fingerprint_fields["scan_identity"] = scan_identity
     fingerprint = _fingerprint(fingerprint_fields)
     existing = ProductionJob.objects.filter(creation_key=key).first()
     if existing is not None:
@@ -176,6 +180,7 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
                 quantity_mode=mode.value,
                 planned_quantity=planned, external_reference=external_reference,
                 creation_key=key, creation_fingerprint=fingerprint,
+                scan_identity=scan_identity,
                 quality_policy=policy_for_new_job())
     except engine.Rejected as exc:
         raise _from_engine(exc) from exc

@@ -328,7 +328,7 @@ Phase 3a does not assign users to sites. The database is one site. If more than 
 
 | Method and path | Role | Milestone |
 |---|---|---|
-| `POST /jobs/` | roles in `JOB_CREATION_ROLES` (default supervisor and administrator; operator not allowed in 3a, 3a-D5). Optional `order` links the new job to a production order of the same product and site. The plan counts toward that order's allocated quantity. | 3a |
+| `POST /jobs/` | roles in `JOB_CREATION_ROLES` (default `operator,supervisor,administrator` after decision 11 on 11 Dec 2026; 3a-D5 had refused operators). Optional `order` links the new job to a production order of the same product and site. The plan counts toward that order's allocated quantity. `GET /jobs/scan/` and `POST /jobs/from-scan/` resolve a scan and create and start one job. | 3a |
 | `POST /jobs/{id}/planned-quantity/` `{quantity, reason}` | supervisor or administrator. Idempotency-Key. Stores one `PLAN_REVISED` event. The original column stays. Operators receive 403. | M3a |
 | `POST /orders/` | supervisor or administrator. Body: `order_number`, `product`, `planned_quantity`, optional `source` (`MANUAL` or `SYSTEM`), `external_reference`, `due_date`, `priority`. Idempotency-Key. | M3a |
 | `GET /orders/` | operator and above. Search by order number or external reference. Page size 50. | M3a |
@@ -564,4 +564,4 @@ Decided with the Phase 3a authorisation ([07 §4.7](07-manufacturing-requirement
 | 3a-D2 (P3) | Planned pauses before a calendar exists | Recorded with reason, times, operator and `classification_status` `UNVERIFIED`; never treated as planned or unplanned; official Availability and OEE unavailable where classification is missing |
 | 3a-D3 (P6) | Wrong pause reasons before corrections exist | Corrections in 3b; original events preserved |
 | 3a-D4 (U15) | Short close and over-production | Short close needs a reason; over-production needs explicit confirmation; both flagged; planned quantity never changed |
-| 3a-D5 | Who creates jobs in 3a | Supervisors and administrators; operators cannot; configurable through `JOB_CREATION_ROLES` |
+| 3a-D5 | Who creates jobs in 3a | Supervisors and administrators; operators cannot; configurable through `JOB_CREATION_ROLES`. Superseded for operators on 11 Dec 2026 ([15 decision 11](15-remaining-development-roadmap.md#9-decisions)) |

@@ -17,6 +17,7 @@ from apps.core.errors import ApiError
 from apps.events.models import ProductionEvent
 from apps.jobs.actor import Actor
 from apps.jobs.models import JobStatus, ProductionJob, ProductionSession, WorkstationState
+from apps.jobs.scan import create_and_start_from_scan, resolve_scan
 from apps.jobs.serializers import (
     CatalogueSerializer,
     CommandResponseSerializer,
@@ -28,6 +29,7 @@ from apps.jobs.serializers import (
     QuantityCommandSerializer,
     ReasonCodeSerializer,
     RevisePlanSerializer,
+    ScanCreateSerializer,
     SessionSerializer,
     StartSerializer,
     StationDetailSerializer,
@@ -443,6 +445,90 @@ class JobLookupView(_Production):
         return Response(_job_data(matches[0]))
 
 
+class JobScanView(_Production):
+
+    @extend_schema(summary="Resolve a scan to a job, an item, or an order", parameters=[
+        OpenApiParameter(name="code", required=True, type=str),
+        OpenApiParameter(name="station", required=True, type=str),
+    ])
+    def get(self, request):
+        resolved = resolve_scan(
+            code=request.query_params.get("code", ""),
+            station_id=request.query_params.get("station", ""))
+        return Response(_resolved_body(resolved))
+
+
+class JobFromScanView(_Production):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "commands"
+
+    @extend_schema(summary="Create and start a job from a scan", request=ScanCreateSerializer,
+                   responses={201: CommandResponseSerializer, 200: CommandResponseSerializer})
+    def post(self, request):
+        # The server derives the idempotency key from the scan and the resolved
+        # item or order. The operator's click count is not the key.
+        data = _object(request, ScanCreateSerializer().fields)
+        _json_int(data, "planned_quantity", allow_none=True)
+        fields = _validated(ScanCreateSerializer, data)
+        result = create_and_start_from_scan(
+            actor=_actor(request), code=fields["code"], station_id=fields["station"],
+            target=fields["target"], product_id=fields.get("product"),
+            order_id=fields.get("order"), planned_quantity=fields.get("planned_quantity"),
+            operation_id=fields.get("operation"))
+        body = _command_body(result)
+        body["outcome"] = result.outcome
+        body["message"] = result.message
+        body["created"] = result.created
+        body["started"] = result.started
+        response = Response(body, status=201 if result.created else 200)
+        if not result.created:
+            response["Idempotent-Replayed"] = "true"
+        return response
+
+
+def _resolved_body(resolved):
+    return {
+        "code": resolved.code,
+        "outcome": resolved.outcome,
+        "message": resolved.message,
+        "job": None if resolved.job is None else _job_data(resolved.job),
+        "product": None if resolved.product is None else _product_brief(resolved.product),
+        "order": None if resolved.order is None else _order_brief(resolved.order),
+        "choices": resolved.choices,
+        "operation": None if resolved.operation is None else _operation_brief(resolved.operation),
+        "operations": [_operation_brief(row) for row in resolved.operations],
+        "quantity_mode": resolved.quantity_mode,
+        "suggested_quantity": resolved.suggested_quantity,
+        "can_create": resolved.can_create,
+    }
+
+
+def _product_brief(product):
+    return {
+        "id": product.id, "code": product.code, "name": product.name,
+        "barcode": product.barcode, "quantity_mode": product.quantity_mode,
+    }
+
+
+def _order_brief(order):
+    from apps.orders.quantities import allocated_and_processed
+    allocated, _processed = allocated_and_processed(order.pk)
+    return {
+        "id": order.id,
+        "order_number": order.order_number,
+        "product": order.product_id,
+        "product_code": order.product.code,
+        "product_name": order.product.name,
+        "quantity_mode": order.product.quantity_mode,
+        "current_planned_quantity": order.current_planned_quantity,
+        "outstanding_plan": order.current_planned_quantity - allocated,
+    }
+
+
+def _operation_brief(operation):
+    return {"id": operation.id, "code": operation.code, "name": operation.name}
+
+
 class JobDetailView(_Production):
 
     @extend_schema(summary="Job, state, current session and open pause",
@@ -527,7 +613,11 @@ class ReasonCodeListView(_Page):
 
 
 def _catalogue_row(row):
-    return {"id": row.id, "code": row.code, "name": row.name, "site": row.site_id}
+    body = {"id": row.id, "code": row.code, "name": row.name, "site": row.site_id}
+    if isinstance(row, Product):
+        body["quantity_mode"] = row.quantity_mode
+        body["barcode"] = row.barcode
+    return body
 
 
 def _catalogue(view, request, model):

@@ -11,6 +11,8 @@ urlpatterns = [
     path("stations/<uuid:station_id>/", views.StationDetailView.as_view(), name="station-detail"),
     path("jobs/", views.JobListCreateView.as_view(), name="jobs"),
     path("jobs/lookup/", views.JobLookupView.as_view(), name="job-lookup"),
+    path("jobs/scan/", views.JobScanView.as_view(), name="job-scan"),
+    path("jobs/from-scan/", views.JobFromScanView.as_view(), name="job-from-scan"),
     path("jobs/<uuid:job_id>/", views.JobDetailView.as_view(), name="job-detail"),
     path("jobs/<uuid:job_id>/planned-quantity/", views.JobPlanRevisionView.as_view(),
          name="job-planned-quantity"),
