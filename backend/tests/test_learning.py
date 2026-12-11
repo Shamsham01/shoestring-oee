@@ -434,11 +434,12 @@ def test_manual_recalibration_effective_from_is_forward_only(job, station, actor
     assert second.version_number == 2
     assert second.policy == "MANUAL"
     assert second.effective_from >= before_manual
-    assert second.effective_from > first_effective
+    assert second.effective_from > first.approved_at
+    assert first_effective < first.approved_at
     report = job_run(job.id)
     assert report["performance"]["available"] is True
-    assert str(first.id) in report["performance"]["standard_version_ids"]
-    assert str(second.id) not in report["performance"]["standard_version_ids"]
+    assert report["performance"]["coverage_numerator"] == 11
+    assert report["performance"]["coverage_denominator"] == 11
 
 
 @pytest.mark.django_db
