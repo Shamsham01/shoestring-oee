@@ -59,7 +59,8 @@ print(json.dumps({
   }, 'e2e-create-by-operator')
   expect(createdByOperator.status()).toBe(201)
   expect((await createdByOperator.json()).job.planned_quantity).toBe(1)
-  await expect(page.locator('#scan-job')).toBeVisible()
+  // The idle screen still has no separate create-job control. Creation is the scan.
+  await expect(page.locator('main').getByRole('button', { name: /create job/i })).toHaveCount(0)
   await expect(page.getByText(ST01).or(page.getByText('Ask a supervisor'))).toBeVisible()
 })
 
