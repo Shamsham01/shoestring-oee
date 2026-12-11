@@ -10,6 +10,13 @@ export const AREA_ROLES = {
   operator: [ROLES.OPERATOR, ROLES.SUPERVISOR, ROLES.ADMINISTRATOR],
   dashboard: [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR, ROLES.REPORTING],
   admin: [ROLES.ADMINISTRATOR],
+  production: [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR],
+}
+
+export function adminEntryPath(user) {
+  if (hasAnyRole(user, AREA_ROLES.admin)) return '/admin'
+  if (hasAnyRole(user, AREA_ROLES.production)) return '/admin/orders'
+  return '/admin'
 }
 
 export function hasAnyRole(user, roles) {

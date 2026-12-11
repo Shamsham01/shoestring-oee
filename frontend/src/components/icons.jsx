@@ -66,6 +66,9 @@ export const IconActivity = () => (
 export const IconJobs = () => (
   <Icon><rect x="6" y="4" width="12" height="16" rx="2" /><path d="M9 4.5h6v2H9zM9 11h6M9 15h4" /></Icon>
 )
+export const IconOrders = () => (
+  <Icon><rect x="5" y="4" width="14" height="16" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></Icon>
+)
 export const IconBarcode = () => (
   <Icon><path d="M4 6v12M7.5 6v12M11 6v12M14 6v9M17 6v12M20 6v12" /></Icon>
 )
@@ -109,6 +112,7 @@ export const SIDE_ICONS = {
   upload: IconUpload,
   activity: IconActivity,
   jobs: IconJobs,
+  orders: IconOrders,
   shield: IconShield,
   users: IconUsers,
   groups: IconGroups,

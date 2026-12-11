@@ -186,6 +186,15 @@ export const api = {
     { method: 'POST', body: {}, headers: { 'Idempotency-Key': idempotencyKey } },
   ),
   selectQualityPolicy: (code) => request('/quality/policy/', { method: 'POST', body: { code } }),
+  orders: (params, signal) => request(query('/orders/', params), { signal }),
+  order: (id, signal) => request(`/orders/${id}/`, { signal }),
+  orderJobs: (id, signal) => request(`/orders/${id}/jobs/`, { signal }),
+  createOrder: (body, idempotencyKey) => request('/orders/', {
+    method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey },
+  }),
+  reviseOrderPlan: (id, body, idempotencyKey) => request(`/orders/${id}/planned-quantity/`, {
+    method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey },
+  }),
   /** Send one stored command. The key and body, including occurred_at, are the caller's. */
   command: (command, signal) => request(command.path, {
     method: 'POST',

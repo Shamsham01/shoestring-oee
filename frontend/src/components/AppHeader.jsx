@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { AREA_ROLES, hasAnyRole } from '../auth/roles'
+import { AREA_ROLES, adminEntryPath, hasAnyRole } from '../auth/roles'
 import { initials, primaryRole, roleLabels } from '../shell/user'
 import { IconAdmin, IconDashboard, IconMenu, IconOperator, IconSearch } from './icons'
 import ThemeToggle from './ThemeToggle'
@@ -10,8 +10,15 @@ import Wordmark from './Wordmark'
 const AREAS = [
   { to: '/operator', label: 'Operator', roles: AREA_ROLES.operator, icon: IconOperator },
   { to: '/dashboard', label: 'Dashboard', roles: AREA_ROLES.dashboard, icon: IconDashboard },
-  { to: '/admin', label: 'Administration', roles: AREA_ROLES.admin, icon: IconAdmin },
+  {
+    to: '/admin', label: 'Administration',
+    roles: [...AREA_ROLES.admin, ...AREA_ROLES.production], icon: IconAdmin,
+  },
 ]
+
+function adminTarget(user) {
+  return adminEntryPath(user)
+}
 
 export default function AppHeader({
   showSearch = false, search = '', onSearch, onToggleSections, sectionsOpen = false,
@@ -57,8 +64,9 @@ export default function AppHeader({
       <nav className="ss-nav" aria-label="Primary">
         {AREAS.filter((area) => hasAnyRole(user, area.roles)).map((area) => {
           const Glyph = area.icon
+          const to = area.to === '/admin' ? adminTarget(user) : area.to
           return (
-            <NavLink key={area.to} to={area.to} className="ss-nav-link">
+            <NavLink key={area.to} to={to} className="ss-nav-link" end={area.to === '/admin'}>
               <Glyph />
               {area.label}
             </NavLink>
