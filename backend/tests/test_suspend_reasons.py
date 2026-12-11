@@ -35,7 +35,8 @@ def test_suspend_accepts_free_text(api_client, make_user, job):
     login(api_client, make_user("free-text-op", "operator"))
     created = ProductionJob.objects.create(
         site=job.site, product=job.product, operation=job.operation,
-        station=station, job_number="FREE-SUSP", planned_quantity=5)
+        station=station, job_number="FREE-SUSP", planned_quantity=5,
+        quantity_mode=job.quantity_mode)
     started = post(api_client, "/api/v1/production/start/", {
         "station": str(station.pk), "job": str(created.pk),
         "occurred_at": "2026-12-09T10:00:00Z",
