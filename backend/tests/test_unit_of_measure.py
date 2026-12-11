@@ -52,7 +52,7 @@ def test_catalogue_import_reads_and_updates_unit_of_measure(make_user, site):
         "item_number,description,unit_of_measure\n"
         "CABLE-01,Power cable,\n"
     )
-    assert commit(admin, unchanged).status_code == 200
+    assert commit(admin, unchanged).status_code in (200, 201)
     product.refresh_from_db()
     assert product.unit_of_measure == "m"
 

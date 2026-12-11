@@ -175,6 +175,7 @@ class Product(SiteScopedModel):
     unit_of_measure = models.CharField(
         max_length=MAX_UNIT_OF_MEASURE_LENGTH,
         default=DEFAULT_UNIT_OF_MEASURE,
+        db_default=DEFAULT_UNIT_OF_MEASURE,
         help_text="Unit for planned and recorded quantities on the floor (e.g. pcs, kg, m).",
     )
     unit_cost = models.DecimalField(

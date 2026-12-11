@@ -13,5 +13,6 @@ def test_masterdata_0011_adds_unit_of_measure_with_default():
     assert "AddField" in source
     assert "unit_of_measure" in source
     assert 'default="pcs"' in source
+    assert 'db_default="pcs"' in source
     assert "RemoveField" not in source
     assert "RunSQL" not in source
