@@ -6,6 +6,9 @@ import { useAuth } from '../auth/AuthContext'
 import { hasAnyRole, ROLES } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
+import { LossChart, TrendChart } from '../home/Charts'
+import { LivePanel } from '../home/PerformanceHome'
+import '../home/home.css'
 import { dispositionLabel, durationLabel, formatWhen, goodByDefault, ratioLabel } from '../operator/words'
 
 const REVIEWERS = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
@@ -116,8 +119,18 @@ export default function Dashboard() {
         >
           Target Learning
         </Button>
+        <Button
+          type="button"
+          role="tab"
+          className="ss-touch"
+          aria-selected={view === 'trends'}
+          variant={view === 'trends' ? 'primary' : 'outline-primary'}
+          onClick={() => setView('trends')}
+        >
+          Trends and losses
+        </Button>
       </div>
-      {view === 'learning' ? <LearningBoard /> : view === 'quality' ? <QualityBoard /> : (
+      {view === 'trends' ? <TrendsBoard /> : view === 'learning' ? <LearningBoard /> : view === 'quality' ? <QualityBoard /> : (
     <>
       <h1>Recorded interruptions</h1>
       <p>
@@ -230,6 +243,58 @@ export default function Dashboard() {
   )
 }
 
+function TrendsBoard() {
+  const [period, setPeriod] = useState('today')
+  const [station, setStation] = useState('')
+  const stations = useQuery({
+    queryKey: ['stations', 'trends'],
+    queryFn: ({ signal }) => api.stations({ page_size: 100 }, signal),
+  })
+  const chart = useQuery({
+    queryKey: ['dashboard-charts', 'tab', period, station],
+    queryFn: ({ signal }) => api.dashboardCharts({ period, workstation: station }, signal),
+  })
+  const recorded = useQuery({
+    queryKey: ['dashboard-live', 'tab'],
+    queryFn: ({ signal }) => api.dashboardLive(signal),
+  })
+  return (
+    <>
+      <h1>Trends and losses</h1>
+      <p>OEE for each slice comes from the engine. Recorded downtime and scrap are counts, not an Availability figure.</p>
+      <fieldset className="home-controls">
+        <legend>Period</legend>
+        <div className="home-switch">
+          {[['today', 'Today'], ['current_shift', 'Current shift'], ['last_7_days', 'Last 7 days']].map(([key, label]) => (
+            <label key={key}>
+              <input type="radio" name="dash-period" value={key} checked={period === key} onChange={() => setPeriod(key)} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <label className="home-focus">
+        Workstation
+        <select value={station} onChange={(event) => setStation(event.target.value)}>
+          <option value="">Whole site</option>
+          {pageRows(stations.data).map((row) => (
+            <option key={row.id} value={row.id}>{row.name}</option>
+          ))}
+        </select>
+      </label>
+      {chart.isPending && <Loading label="Loading trends" />}
+      {chart.error && <ErrorAlert error={chart.error} onRetry={() => chart.refetch()} />}
+      {chart.data && (
+        <>
+          <TrendChart points={chart.data.trend || []} />
+          <LossChart losses={chart.data.losses} />
+        </>
+      )}
+      <LivePanel live={recorded} />
+    </>
+  )
+}
+
 const INFO_FLAGS = new Set([
   'no_calendar_exclusion', 'uncertain_shift_attribution', 'crosses_shift',
   'unclosed_rework', 'staffing_split',
@@ -273,6 +338,21 @@ function LearningBoard() {
         {body.min_observations} valid observations can propose a cycle time. They do not approve it.
         The numbers below are cycle times for that article.
       </p>
+      <ul className="learn-bars" aria-label="Articles in learning">
+        {(body.standards || []).map((row) => (
+          <li key={`${row.product_code}-${row.operation_name}-${row.assembly_area}-${row.staffing_arrangement}-bar`}>
+            <span className="ss-mono">{row.product_code}</span>
+            <span>{row.operation_name}</span>
+            <progress
+              value={Math.min(row.valid_observations, row.min_observations)}
+              max={row.min_observations || 1}
+              aria-label={`${row.product_code} ${row.valid_observations} valid of ${row.min_observations} required`}
+            />
+            <span>{row.valid_observations} valid, {row.min_observations} required</span>
+            <span>{row.approved_cycle_seconds ? 'Approved' : row.proposal_id ? 'Proposed' : 'In learning'}</span>
+          </li>
+        ))}
+      </ul>
       {approve.error && <ErrorAlert error={approve.error} />}
       {reviewFlag.error && <ErrorAlert error={reviewFlag.error} />}
       <Table responsive bordered>

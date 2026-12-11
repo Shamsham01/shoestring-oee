@@ -28,17 +28,45 @@ class MasterDataModel(models.Model):
         abstract = True
 
 
+def reject_non_positive_money(instance, fields):
+    """Blank is unknown. Zero is not a cost."""
+
+    errors = {}
+    for name in fields:
+        value = getattr(instance, name)
+        if value is not None and value <= 0:
+            errors[name] = "Leave this blank when the cost is not known. Do not enter 0."
+    if errors:
+        raise ValidationError(errors)
+
+
 class Site(MasterDataModel):
     code = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=120)
     time_zone = models.CharField(max_length=64, default="UTC", validators=[validate_time_zone],
                                  help_text="IANA time zone used for shifts and local dates.")
+    labour_cost_per_hour = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True,
+        help_text="Optional labour cost per hour for the whole site. Leave blank when it "
+                  "is not known. Do not enter 0. A workstation cost, when set, is used "
+                  "instead of this one.")
 
     class Meta:
         ordering = ["code"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(labour_cost_per_hour__isnull=True)
+                | models.Q(labour_cost_per_hour__gt=0),
+                name="site_labour_cost_positive_or_blank",
+            ),
+        ]
 
     def __str__(self):
         return self.name
+
+    def clean(self):
+        super().clean()
+        reject_non_positive_money(self, ("labour_cost_per_hour",))
 
 
 class SiteScopedModel(MasterDataModel):
@@ -74,11 +102,26 @@ class Station(SiteScopedModel):
 
     cell = models.ForeignKey(AssemblyCell, on_delete=models.PROTECT, null=True, blank=True,
                              help_text="Default cell for this station, if fixed.")
+    labour_cost_per_hour = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True,
+        help_text="Optional labour cost per hour at this workstation. Leave blank to use "
+                  "the site cost, or leave both blank when the cost is not known. "
+                  "Do not enter 0.")
 
     class Meta(SiteScopedModel.Meta):
         verbose_name = "workstation"
-        constraints = [models.UniqueConstraint(fields=["site", "code"],
-                                               name="uniq_station_site_code")]
+        constraints = [
+            models.UniqueConstraint(fields=["site", "code"], name="uniq_station_site_code"),
+            models.CheckConstraint(
+                condition=models.Q(labour_cost_per_hour__isnull=True)
+                | models.Q(labour_cost_per_hour__gt=0),
+                name="station_labour_cost_positive_or_blank",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        reject_non_positive_money(self, ("labour_cost_per_hour",))
 
 
 class ProductFamily(SiteScopedModel):
@@ -109,6 +152,14 @@ class Product(SiteScopedModel):
         default="SINGLE_UNIT",
         help_text="How an operator job for this item is planned. Single-unit jobs start at "
                   "quantity 1. Batch jobs ask for a quantity.")
+    unit_cost = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True,
+        help_text="Optional cost of one unit. Leave blank when it is not known. "
+                  "Do not enter 0. Blank is shown as \"No cost set\".")
+    selling_price = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True,
+        help_text="Optional selling price of one unit. Leave blank when it is not known. "
+                  "Do not enter 0. Blank is shown as \"No cost set\".")
 
     class Meta(SiteScopedModel.Meta):
         constraints = [
@@ -122,7 +173,19 @@ class Product(SiteScopedModel):
                 condition=models.Q(quantity_mode__in=["SINGLE_UNIT", "BATCH"]),
                 name="product_quantity_mode_valid",
             ),
+            models.CheckConstraint(
+                condition=models.Q(unit_cost__isnull=True) | models.Q(unit_cost__gt=0),
+                name="product_unit_cost_positive_or_blank",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(selling_price__isnull=True) | models.Q(selling_price__gt=0),
+                name="product_selling_price_positive_or_blank",
+            ),
         ]
+
+    def clean(self):
+        super().clean()
+        reject_non_positive_money(self, ("unit_cost", "selling_price"))
 
 
 class Operation(SiteScopedModel):

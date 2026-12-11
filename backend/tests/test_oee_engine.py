@@ -14,6 +14,7 @@ from engines.oee import (
     NO_PROCESSED_QUANTITY,
     QUALITY_INVALID,
     Estimate,
+    Factor,
     Output,
     Pause,
     Progress,
@@ -29,6 +30,7 @@ from engines.oee import (
     official_oee,
     performance,
     quality_factor,
+    rollup,
     to_public_dict,
 )
 from engines.quality import Counts
@@ -330,6 +332,61 @@ def test_evaluate_keeps_the_etas_out_of_the_oee_figure():
     # The rolling value was on the scope. Performance still cites the approved version.
     assert public["performance"]["standard_version_ids"] == ["v1"]
     assert result.performance.standard_version_ids == ("v1",)
+
+
+def test_rollup_sums_inputs_and_does_not_average_percentages():
+    first_availability = Factor(
+        True, Fraction(1, 2), None, planned_seconds=200, operating_seconds=100)
+    second_availability = Factor(
+        True, Fraction(1, 1), None, planned_seconds=50, operating_seconds=50)
+    first_performance = Factor(
+        True, Fraction(1, 1), None, operating_seconds=100, ideal_milliseconds=100_000,
+        coverage_numerator=1, coverage_denominator=1, standard_version_ids=("v1",))
+    second_performance = Factor(
+        True, Fraction(1, 5), None, operating_seconds=50, ideal_milliseconds=10_000,
+        coverage_numerator=1, coverage_denominator=1, standard_version_ids=("v2",))
+    first_quality = quality_factor(Counts(processed=10, first_pass_good=8))
+    second_quality = quality_factor(Counts(processed=2, first_pass_good=1))
+    combined = rollup((
+        _shell(first_availability, first_performance, first_quality, 8),
+        _shell(second_availability, second_performance, second_quality, 1),
+    ), (
+        Counts(processed=10, first_pass_good=8),
+        Counts(processed=2, first_pass_good=1),
+    ))
+    assert combined.availability.value == Fraction(150, 250)
+    assert combined.availability.value != (Fraction(1, 2) + Fraction(1, 1)) / 2
+    assert combined.performance.value == Fraction(110_000, 150_000)
+    assert combined.quality.value == Fraction(9, 12)
+    assert combined.oee.value == Fraction(150, 250) * Fraction(110_000, 150_000) * Fraction(9, 12)
+
+    poisoned = Factor(False, None, NO_PLANNED_PRODUCTION_TIME)
+    blocked = rollup((
+        _shell(first_availability, first_performance, first_quality, 8),
+        _shell(poisoned, second_performance, second_quality, 1),
+    ), (
+        Counts(processed=10, first_pass_good=8),
+        Counts(processed=2, first_pass_good=1),
+    ))
+    assert blocked.availability.available is False
+    assert blocked.availability.reason == NO_PLANNED_PRODUCTION_TIME
+    assert blocked.availability.value is None
+    assert blocked.oee.available is False
+    assert blocked.oee.value is None
+
+
+def _shell(availability_factor, performance_factor, quality, done):
+    return Result(
+        calendar_status="ok" if availability_factor.available else "missing",
+        availability=availability_factor,
+        performance=performance_factor,
+        quality=quality,
+        oee=official_oee(availability_factor, performance_factor, quality),
+        unverified_downtime_seconds=0,
+        eta_at_standard=Estimate("eta_at_standard", False, None, None, None, False),
+        eta_at_current_pace=Estimate("eta_at_current_pace", False, None, None, None, True),
+        progress=Progress(done, 1),
+    )
 
 
 def test_engine_has_no_django_dependency():

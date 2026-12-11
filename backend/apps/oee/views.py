@@ -7,10 +7,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import IsProduction
+from apps.accounts.permissions import IsProduction, IsSupervisor
 from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.oee.assemble import job_run, workstation_period
+from apps.oee.dashboard import PERIODS, charts, home, live
 
 _MAX_INTERVAL = timedelta(days=366)
 
@@ -40,6 +41,59 @@ class WorkstationPeriodView(_Read):
 class JobRunView(_Read):
     def get(self, request, job_id):
         return Response(job_run(job_id))
+
+
+class _SupervisorRead(APIView):
+    """Home and dashboards. Operators do not receive costs or these reads."""
+
+    permission_classes = [IsAuthenticated, IsSupervisor]
+    http_method_names = ["get", "head", "options"]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        _require_single_site()
+
+
+class HomeView(_SupervisorRead):
+    def get(self, request):
+        _known(request, {"period", "department", "area"})
+        period = request.query_params.get("period") or "today"
+        if period not in PERIODS:
+            raise ApiError("Unknown period.", code="validation_error", status_code=400,
+                           details={"field": "period"})
+        return Response(home(
+            period=period,
+            department=request.query_params.get("department") or None,
+            area=request.query_params.get("area") or None,
+        ))
+
+
+class ChartsView(_SupervisorRead):
+    def get(self, request):
+        _known(request, {"period", "department", "area", "workstation"})
+        period = request.query_params.get("period") or "today"
+        if period not in PERIODS:
+            raise ApiError("Unknown period.", code="validation_error", status_code=400,
+                           details={"field": "period"})
+        return Response(charts(
+            period=period,
+            department=request.query_params.get("department") or None,
+            area=request.query_params.get("area") or None,
+            workstation=request.query_params.get("workstation") or None,
+        ))
+
+
+class LiveView(_SupervisorRead):
+    def get(self, request):
+        _known(request, set())
+        return Response(live())
+
+
+def _known(request, allowed):
+    unknown = set(request.query_params) - allowed
+    if unknown:
+        raise ApiError("Unknown filter.", code="validation_error", status_code=400,
+                       details={"fields": sorted(unknown)})
 
 
 def _time(value, field):

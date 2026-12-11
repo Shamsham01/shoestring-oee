@@ -9,21 +9,49 @@ class SiteScopedAdmin(admin.ModelAdmin):
     search_fields = ("code", "name")
 
 
+_COST_HELP = (
+    "Optional. Leave a box blank when the cost is not known. Do not enter 0. "
+    "A blank cost is shown as \"No cost set\" and is never treated as zero."
+)
+
+
 @admin.register(models.Site)
 class SiteAdmin(admin.ModelAdmin):
     list_display = ("code", "name", "time_zone", "is_active")
     search_fields = ("code", "name")
+    fieldsets = (
+        (None, {"fields": ("code", "name", "time_zone", "is_active")}),
+        ("Labour cost", {"description": _COST_HELP, "fields": ("labour_cost_per_hour",)}),
+    )
 
 
-for model in (models.Department, models.AssemblyCell, models.Station, models.ProductFamily,
-              models.Operation):
+for model in (models.Department, models.AssemblyCell, models.ProductFamily, models.Operation):
     admin.site.register(model, SiteScopedAdmin)
+
+
+@admin.register(models.Station)
+class StationAdmin(SiteScopedAdmin):
+    fieldsets = (
+        (None, {"fields": ("site", "code", "name", "cell", "is_active")}),
+        ("Labour cost", {
+            "description": _COST_HELP + " When this is blank, the site labour cost is used "
+            "if one is set.",
+            "fields": ("labour_cost_per_hour",),
+        }),
+    )
 
 
 @admin.register(models.Product)
 class ProductAdmin(SiteScopedAdmin):
     list_display = ("code", "name", "quantity_mode", "barcode", "site", "is_active")
     search_fields = ("code", "name", "barcode", "description")
+    fieldsets = (
+        (None, {"fields": (
+            "site", "code", "name", "family", "description", "barcode",
+            "quantity_mode", "is_active",
+        )}),
+        ("Costs", {"description": _COST_HELP, "fields": ("unit_cost", "selling_price")}),
+    )
 
 
 @admin.register(models.ReasonCode)

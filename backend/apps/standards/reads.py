@@ -42,21 +42,58 @@ def job_status(job: ProductionJob) -> dict:
     }
 
 
-def review_board() -> dict:
+def review_board(*, workstation_id=None, area_id=None) -> dict:
+    observations_qs = CycleTimeObservation.objects.select_related(
+        "job", "product", "operation", "cell")
+    standards_qs_cells = None
+    empty_reason = None
+    if workstation_id:
+        from apps.masterdata.models import Station
+        station = _existing(Station, workstation_id)
+        if station is None:
+            return _empty_board("unknown_workstation")
+        observations_qs = observations_qs.filter(station_id=station.id)
+        standards_qs_cells = station.cell_id
+    if area_id:
+        if area_id == "none":
+            observations_qs = observations_qs.filter(cell__isnull=True)
+            standards_qs_cells = None
+            filter_null_cell = True
+        else:
+            from apps.masterdata.models import AssemblyCell
+            cell = _existing(AssemblyCell, area_id)
+            if cell is None:
+                return _empty_board("unknown_area")
+            observations_qs = observations_qs.filter(cell_id=cell.id)
+            standards_qs_cells = cell.id
+            filter_null_cell = False
+    else:
+        filter_null_cell = False
+    filtered = bool(workstation_id or area_id)
     keys = {}
-    for row in CycleTimeObservation.objects.all().iterator():
+    source = observations_qs.iterator() if filtered else (
+        CycleTimeObservation.objects.all().iterator())
+    for row in source:
         keys[_key(row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)] = (
             row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)
-    for row in ProposedStandard.objects.all():
+    proposals = ProposedStandard.objects.all()
+    versions = StandardVersion.objects.all()
+    if filtered:
+        if area_id == "none" or filter_null_cell:
+            proposals = proposals.filter(cell__isnull=True)
+            versions = versions.filter(cell__isnull=True)
+        elif standards_qs_cells is not None or workstation_id:
+            proposals = proposals.filter(cell_id=standards_qs_cells)
+            versions = versions.filter(cell_id=standards_qs_cells)
+    for row in proposals:
         keys[_key(row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)] = (
             row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)
-    for row in StandardVersion.objects.all():
+    for row in versions:
         keys[_key(row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)] = (
             row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)
     standards = [_standard_row(*value) for value in keys.values()]
     observations = []
-    rows = (CycleTimeObservation.objects.select_related("job", "product", "operation", "cell")
-            .order_by("-occurred_at", "-slice_index")[:50])
+    rows = observations_qs.order_by("-occurred_at", "-slice_index")[:50]
     for row in rows:
         observations.append({
             "id": str(row.id),
@@ -74,11 +111,32 @@ def review_board() -> dict:
             "flags": list(row.flags or []),
             "valid": observation_is_valid(row),
         })
-    return {
+    body = {
         "min_observations": settings.LEARNING_MIN_OBSERVATIONS,
         "standards": standards,
         "observations": observations,
     }
+    if filtered:
+        body["empty_reason"] = empty_reason
+    return body
+
+
+def _empty_board(reason) -> dict:
+    return {
+        "min_observations": settings.LEARNING_MIN_OBSERVATIONS,
+        "standards": [],
+        "observations": [],
+        "empty_reason": reason,
+    }
+
+
+def _existing(model, value):
+    import uuid
+    try:
+        pk = uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return model.objects.filter(pk=pk).first()
 
 
 def _standard_row(product_id, operation_id, cell_id, staffing) -> dict:
