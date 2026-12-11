@@ -149,6 +149,7 @@ export default function Operator() {
   })
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
+  const searchPending = search.trim() !== debounced
   const listsReady = Boolean(station?.id) && !showPicker && (Boolean(debounced) || Boolean(stationQuery.data))
   const activeQuery = useQuery({
     queryKey: ['jobs', 'active', debounced, listCell, listStation, listPage.active],
@@ -364,6 +365,7 @@ export default function Operator() {
                 search={search}
                 onSearch={setSearch}
                 searching={Boolean(debounced)}
+                pending={searchPending}
                 lists={jobLists}
                 onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
                 onSelect={selectJob}
@@ -698,7 +700,7 @@ function OperatorHome({
   )
 }
 
-function JobSearch({ search, onSearch, searching, lists, onPage, onSelect, onClose }) {
+function JobSearch({ search, onSearch, searching, pending, lists, onPage, onSelect, onClose }) {
   return (
     <section className="op-screen">
       <div className="op-panel op-search-panel">
@@ -717,12 +719,12 @@ function JobSearch({ search, onSearch, searching, lists, onPage, onSelect, onClo
           />
         </Form.Group>
       </div>
-      <JobBoard lists={lists} searching={searching} onPage={onPage} onSelect={onSelect} />
+      <JobBoard lists={lists} searching={searching} pending={pending} onPage={onPage} onSelect={onSelect} />
     </section>
   )
 }
 
-function JobBoard({ lists, searching, onPage, onSelect }) {
+function JobBoard({ lists, searching, pending = false, onPage, onSelect }) {
   return (
     <div className="op-board">
       {lists.map((list) => (
@@ -733,6 +735,7 @@ function JobBoard({ lists, searching, onPage, onSelect }) {
           query={list.query}
           page={list.page}
           searching={searching}
+          pending={pending}
           onPage={(page) => onPage(list.key, page)}
           onSelect={onSelect}
         />
@@ -741,9 +744,10 @@ function JobBoard({ lists, searching, onPage, onSelect }) {
   )
 }
 
-function JobGroup({ title, statusKey, query, page, searching, onPage, onSelect }) {
+function JobGroup({ title, statusKey, query, page, searching, pending = false, onPage, onSelect }) {
   const jobs = pageRows(query.data)
   const count = query.data?.count
+  const waiting = query.isPending || pending
   return (
     <section className={`op-column op-column-${statusKey}`} aria-labelledby={`jobs-${statusKey}`}>
       <div className="op-column-head">
@@ -751,16 +755,18 @@ function JobGroup({ title, statusKey, query, page, searching, onPage, onSelect }
           <span className={`op-column-mark op-column-mark-${statusKey}`} aria-hidden="true" />
           {title}
         </h2>
-        {Number.isInteger(count) && (
+        {Number.isInteger(count) && !pending && (
           <span className="op-count" data-testid={`count-${statusKey}`}>{count}</span>
         )}
       </div>
-      {query.isPending && <Loading label={`Loading ${title.toLowerCase()} jobs`} />}
-      {query.error && <ErrorAlert error={query.error} onRetry={() => query.refetch()} />}
-      {!query.isPending && !query.error && (
+      {waiting && !query.error && <Loading label={`Loading ${title.toLowerCase()} jobs`} />}
+      {query.error && !pending && <ErrorAlert error={query.error} onRetry={() => query.refetch()} />}
+      {!waiting && !query.error && (
         <JobButtons jobs={jobs} onSelect={onSelect} statusKey={statusKey} searching={searching} />
       )}
-      <JobPager label={title.toLowerCase()} data={query.data} page={page} onPage={onPage} />
+      {!pending && (
+        <JobPager label={title.toLowerCase()} data={query.data} page={page} onPage={onPage} />
+      )}
     </section>
   )
 }
