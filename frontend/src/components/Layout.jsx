@@ -1,53 +1,80 @@
-import { Button, Container, Nav, Navbar } from 'react-bootstrap'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { AREA_ROLES, hasAnyRole } from '../auth/roles'
-
-const AREAS = [
-  { to: '/operator', label: 'Operator', roles: AREA_ROLES.operator },
-  { to: '/dashboard', label: 'Dashboard', roles: AREA_ROLES.dashboard },
-  { to: '/admin', label: 'Administration', roles: AREA_ROLES.admin },
-]
+import { ADMIN_CRUMBS } from '../shell/adminNav'
+import { useMatchMedia } from '../shell/media'
+import AdminSidebar from './AdminSidebar'
+import AppHeader from './AppHeader'
+import Breadcrumbs from './Breadcrumbs'
+import Wordmark from './Wordmark'
 
 export default function Layout() {
-  const { user, logout } = useAuth()
-  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const { user } = useAuth()
+  const wide = useMatchMedia('(min-width: 1100px)')
+  const [sectionsOpen, setSectionsOpen] = useState(true)
+  const [navQuery, setNavQuery] = useState('')
+  const adminArea = (pathname === '/admin' || pathname.startsWith('/admin/'))
+    && hasAnyRole(user, AREA_ROLES.admin)
 
-  async function handleLogout() {
-    await logout.mutateAsync().catch(() => {})
-    navigate('/login')
+  useEffect(() => {
+    setSectionsOpen(wide)
+  }, [wide])
+
+  useEffect(() => {
+    if (!navQuery) return undefined
+    setSectionsOpen(true)
+    return undefined
+  }, [navQuery])
+
+  useEffect(() => {
+    if (wide || !sectionsOpen) return undefined
+    function onKey(event) {
+      if (event.key === 'Escape') setSectionsOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [wide, sectionsOpen])
+
+  if (pathname === '/login') {
+    return (
+      <div className="ss-login-shell">
+        <a className="ss-skip" href="#main">Skip to content</a>
+        <Wordmark />
+        <main id="main" className="ss-login-main">
+          <Outlet />
+        </main>
+      </div>
+    )
+  }
+
+  function closeIfNarrow() {
+    if (!wide) setSectionsOpen(false)
   }
 
   return (
-    <>
-      <Navbar bg="dark" data-bs-theme="dark" expand="md" className="mb-4">
-        <Container>
-          <Navbar.Brand as={NavLink} to="/">Shoestring OEE</Navbar.Brand>
-          <Navbar.Toggle aria-controls="main-nav" />
-          <Navbar.Collapse id="main-nav">
-            <Nav className="me-auto">
-              {AREAS.filter((area) => hasAnyRole(user, area.roles)).map((area) => (
-                <Nav.Link key={area.to} as={NavLink} to={area.to}>{area.label}</Nav.Link>
-              ))}
-            </Nav>
-            {user ? (
-              <div className="d-flex align-items-center gap-3">
-                <span className="text-light small" data-testid="current-user">
-                  {user.display_name} · {user.roles.join(', ') || 'no role'}
-                </span>
-                <Button variant="outline-light" size="sm" onClick={handleLogout} disabled={logout.isPending}>
-                  Log out
-                </Button>
-              </div>
-            ) : (
-              <Nav><Nav.Link as={NavLink} to="/login">Log in</Nav.Link></Nav>
-            )}
-          </Navbar.Collapse>
-        </Container>
-      </Navbar>
-      <Container as="main" className="pb-5">
-        <Outlet />
-      </Container>
-    </>
+    <div className="ss-app">
+      <a className="ss-skip" href="#main">Skip to content</a>
+      <AppHeader
+        showSearch={adminArea}
+        search={navQuery}
+        onSearch={setNavQuery}
+        onToggleSections={adminArea ? () => setSectionsOpen((open) => !open) : null}
+        sectionsOpen={sectionsOpen}
+      />
+      <div className="ss-body">
+        {adminArea && !wide && sectionsOpen && (
+          <button type="button" className="ss-backdrop" aria-label="Hide sections" onClick={() => setSectionsOpen(false)} />
+        )}
+        {adminArea && (
+          <AdminSidebar query={navQuery} open={sectionsOpen} onNavigate={closeIfNarrow} />
+        )}
+        <main id="main" className="ss-main">
+          {adminArea && <Breadcrumbs items={ADMIN_CRUMBS} />}
+          <Outlet />
+        </main>
+      </div>
+    </div>
   )
 }

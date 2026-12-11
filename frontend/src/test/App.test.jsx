@@ -81,6 +81,8 @@ describe('App shell', () => {
     await user.click(screen.getByRole('button', { name: 'Log in' }))
     expect(await screen.findByRole('heading', { name: 'Operator' })).toBeInTheDocument()
     expect(screen.getByTestId('current-user')).toHaveTextContent('Op One')
+    expect(screen.getByTestId('current-user')).toHaveTextContent('Shift operator')
+    expect(screen.getByRole('link', { name: 'Operator' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('logging out returns to the login page and ends the session', async () => {
@@ -110,5 +112,33 @@ describe('App shell', () => {
     mockBackend({ user: ADMIN })
     renderAt('/dashboard')
     expect(await screen.findByRole('heading', { name: 'Recorded interruptions' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId('current-user')).toHaveTextContent('Administrator')
+  })
+
+  it('shows the administration shell, breadcrumbs, and section search', async () => {
+    mockBackend({ user: ADMIN })
+    renderAt('/admin')
+    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Catalogue imports')
+    expect(screen.getByRole('link', { name: 'Catalogue imports' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Workstations' })).toHaveAttribute('href', '/django-admin/masterdata/station/')
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search admin'), 'sites')
+    expect(screen.getByRole('link', { name: 'Sites' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Catalogue imports' })).not.toBeInTheDocument()
+    await user.clear(screen.getByLabelText('Search admin'))
+    await user.type(screen.getByLabelText('Search admin'), 'zzzz')
+    expect(screen.getByText('No matching screens.')).toBeInTheDocument()
+  })
+
+  it('switches to the dark theme and back', async () => {
+    mockBackend({ user: OPERATOR })
+    renderAt('/operator')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Dark theme' }))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    expect(screen.getByRole('button', { name: 'Light theme' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Light theme' }))
+    expect(document.documentElement).not.toHaveAttribute('data-theme')
   })
 })

@@ -15,6 +15,9 @@ if (!HTMLDialogElement.prototype.showModal) {
 afterEach(() => {
   cleanup()
   localStorage.clear()
+  delete document.documentElement.dataset.theme
+  const scheme = document.querySelector('meta[name="color-scheme"]')
+  if (scheme) scheme.content = 'light'
   document.cookie.split('; ').forEach((part) => {
     const name = part.split('=')[0]
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`

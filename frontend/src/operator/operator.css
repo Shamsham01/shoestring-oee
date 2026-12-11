@@ -17,16 +17,19 @@
 }
 
 .operator :where(button, input, select, a):focus-visible {
-  outline: 3px solid #0b57d0;
+  outline: 3px solid var(--ss-focus, #0d9488);
   outline-offset: 2px;
 }
 
 .operator dialog {
-  border: 0;
-  border-radius: 0.75rem;
+  border: 1px solid var(--ss-border, #e2e8f0);
+  border-radius: var(--ss-radius-card, 12px);
+  background: var(--ss-card, #fff);
+  color: var(--ss-text, #0f172a);
   padding: 1.25rem;
   max-inline-size: 36rem;
   width: min(36rem, calc(100% - 2rem));
+  box-shadow: var(--ss-shadow, none);
 }
 
 .operator dialog::backdrop {
@@ -64,30 +67,31 @@
 .op-secondary {
   margin-top: 1.25rem;
   padding-top: 1rem;
-  border-top: 1px solid #d0d5dd;
+  border-top: 1px solid var(--ss-border, #e2e8f0);
 }
 
 .op-secondary button {
   min-block-size: 3.25rem;
   font-size: 1.05rem;
-  background: #f7f8fa;
+  background: var(--ss-canvas, #f6f8fa);
 }
 
 .op-downtime {
-  background: #fff4e5;
-  border: 2px solid #b86e00;
-  border-radius: 0.75rem;
+  background: var(--ss-warning-bg, #fef3c7);
+  border: 2px solid var(--ss-warning, #f59e0b);
+  color: var(--ss-warning-text, #78350f);
+  border-radius: var(--ss-radius-card, 12px);
   padding: 0.75rem 1rem;
   margin-bottom: 1rem;
 }
 
 .op-downtime h3 {
-  color: #6b3a00;
+  color: var(--ss-warning-text, #78350f);
   margin-bottom: 0.35rem;
 }
 
 .op-status-running {
-  color: #0d6b2c;
+  color: var(--ss-good, #16a34a);
   font-weight: 700;
 }
 
@@ -99,8 +103,9 @@
 }
 
 .op-figures div {
-  background: #f4f6f8;
-  border-radius: 0.5rem;
+  background: var(--ss-card, #fff);
+  border: 1px solid var(--ss-border, #e2e8f0);
+  border-radius: var(--ss-radius-control, 10px);
   padding: 0.4rem 0.7rem;
 }
 
@@ -137,8 +142,9 @@
 }
 
 .op-quality div {
-  background: #f4f6f8;
-  border-radius: 0.5rem;
+  background: var(--ss-card, #fff);
+  border: 1px solid var(--ss-border, #e2e8f0);
+  border-radius: var(--ss-radius-control, 10px);
   padding: 0.5rem 0.75rem;
 }
 
