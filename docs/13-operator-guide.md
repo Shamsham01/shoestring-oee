@@ -132,7 +132,7 @@ A supervisor or administrator opens **Dashboard**, then **Quality**, for the tot
 
 The operator screen does not show OEE, an ETA, a learned target, or a split of time. The name in the top bar is the product name. It is not a calculated figure.
 
-Shift work is not on this screen. A later release is planned to let you confirm the shift, press **Start my shift**, hand the job to the next person, and press **End my shift**. None of that is implemented. Signing in does not start a shift. Signing out does not end one, and it does not record downtime.
+Shift work is not on this screen. The server can record a confirmed shift, joining and leaving a job, and ending the shift. A later release will put **Start my shift**, handover, and **End my shift** on this screen. Signing in does not start a shift. Signing out does not end one, does not finish the job, and does not record downtime.
 
 Also not on this screen: creating a job, changing the planned quantity, sensors, more than one person on a job, two jobs running at once, or a way to correct a quality record. Scan does not start a job. Those are later work, or they are done by a supervisor elsewhere.
 
