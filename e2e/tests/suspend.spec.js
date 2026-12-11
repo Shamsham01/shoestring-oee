@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
 import {
-  asOperator, expectProgress, findJob, openJobHistory, plannedQuantityLabel, saveQuantity, startJob,
+  asOperator, expectProgress, findJob, openJobHistory, openWorkTab, plannedQuantityLabel,
+  resumeProduction, saveQuantity, startJob,
 } from '../lib/operator.js'
 
 test('suspend keeps quantity, downtime and quality, then the same job resumes', async ({ page }) => {
@@ -14,7 +15,7 @@ test('suspend keeps quantity, downtime and quality, then the same job resumes', 
   await page.getByRole('button', { name: 'Report downtime' }).click()
   await page.locator('dialog').getByRole('button', { name: 'Waiting for material' }).click()
   await expect(page.getByRole('heading', { name: 'Downtime in progress' })).toBeVisible()
-  await page.getByRole('button', { name: 'Resume production' }).click()
+  await resumeProduction(page)
   await expect(page.getByTestId('last-interruption')).toContainText('Waiting for material')
 
   await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
@@ -57,7 +58,7 @@ test('suspend keeps quantity, downtime and quality, then the same job resumes', 
   await openJobHistory(page)
   await expect(page.getByText(/Suspended: Shift handover/)).toBeVisible()
   await expect(page.getByText(/Downtime reason set to Waiting for material/)).toBeVisible()
-  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  await openWorkTab(page)
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
   await expectProgress(page, 3, 12)

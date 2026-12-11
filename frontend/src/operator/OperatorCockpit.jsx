@@ -8,7 +8,7 @@ import { computeRaceMetrics } from './runPerformanceRace'
 import { groupParetoRows, barScale } from './operatorPareto'
 import TargetLearningPopover from './TargetLearningPopover'
 import ShiftCommandPill from './ShiftCommandPill'
-import { QualitySummary } from './QualityPanel'
+import { QualityHistory, QualitySummary } from './QualityPanel'
 import {
   QUALITY_ACTIONS,
   describeEvent,
@@ -313,8 +313,19 @@ export default function OperatorCockpit({
               )) : <li>Nothing has been recorded for this job yet.</li>}
             </ol>
           )}
-          {qualityEventsError && <ErrorAlert error={qualityEventsError} onRetry={onRefresh} />}
-          {qualityEventsLoading && <Loading label="Loading quality history" />}
+          {job.processed_total > 0 && (
+            <>
+              <h3 className="h5 mt-4">Quality history</h3>
+              {qualityEventsError && <ErrorAlert error={qualityEventsError} onRetry={onRefresh} />}
+              {qualityEventsLoading && <Loading label="Loading quality history" />}
+              {!qualityEventsLoading && (
+                <QualityHistory
+                  events={qualityEvents}
+                  goodByDefaultPolicy={quality ? goodByDefault(quality) : false}
+                />
+              )}
+            </>
+          )}
         </motion>
       </motion>
     )

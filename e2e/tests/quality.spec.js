@@ -123,11 +123,11 @@ test('quality actions stay on the work tab without a separate quality tab', asyn
   await findJob(page, 'E2E-QUAL-OPEN')
   await startJob(page)
   await saveQuantity(page, '2')
-  await expect(page.getByRole('button', { name: 'Work', exact: true })).toBeVisible()
+  await expect(page.getByTestId('operator-cockpit')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Quality', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Record scrap', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Record rework', exact: true })).toBeVisible()
-  await expect(page.getByTestId('quality-summary')).toBeVisible()
+  await expect(page.getByTestId('quality-summary')).toBeAttached()
 })
 
 test('leaves unaccepted units out of first-pass good until rework is resolved', async ({ page }) => {

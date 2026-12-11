@@ -81,9 +81,36 @@ export async function findJob(page, number) {
   await expect(page.getByRole('heading', { level: 2, name: number })).toBeVisible()
 }
 
-/** Job panel event history tab (not the schedule History page link). */
+/** Job panel event history (cockpit command bar or legacy tabs). */
 export async function openJobHistory(page) {
+  const cockpit = page.getByTestId('cockpit-command-bar')
+  if (await cockpit.isVisible().catch(() => false)) {
+    await cockpit.getByRole('button', { name: /^History/ }).click()
+    return
+  }
   await page.locator('.op-tablist').getByRole('button', { name: 'History', exact: true }).click()
+}
+
+/** Leave cockpit history back to the work surface. */
+export async function openWorkTab(page) {
+  const back = page.getByRole('button', { name: 'Back to work' })
+  if (await back.isVisible().catch(() => false)) {
+    await back.click()
+    return
+  }
+  await page.getByRole('button', { name: 'Work', exact: true }).click()
+}
+
+/** End an open downtime stop (cockpit or legacy job panel). */
+export async function resumeProduction(page) {
+  const end = page.getByRole('button', { name: /End downtime/ })
+  const legacy = page.getByRole('button', { name: 'Resume production' })
+  if (await end.isVisible().catch(() => false)) await end.click()
+  else await legacy.click()
+}
+
+export function commandBar(page) {
+  return page.getByTestId('cockpit-command-bar')
 }
 
 export async function startJob(page) {
