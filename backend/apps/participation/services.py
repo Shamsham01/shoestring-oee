@@ -200,21 +200,12 @@ def reconcile_interval(*, interval_id, ended_at=None, actor=None):
             raise ParticipationError(
                 "Unknown participation interval.", code="not_found", status_code=404,
                 details={"field": "interval_id"})
-        end = None if ended_at is None else _moment(ended_at)
-        if end is not None and end <= row.started_at:
+        end = _moment(ended_at) if ended_at is not None else _default_reconcile_end(row, moment)
+        if end <= row.started_at:
             raise ParticipationError(
                 "The participation end is not after the start.",
                 code="end_before_start", status_code=400)
-        if row.ended_at is None:
-            if end is None:
-                end = _default_reconcile_end(row, moment)
-            if end <= row.started_at:
-                raise ParticipationError(
-                    "The participation end is not after the start.",
-                    code="end_before_start", status_code=400)
-            row.ended_at = end
-        elif end is not None:
-            row.ended_at = end
+        row.ended_at = end
         row.data_quality = DataQuality.CONFIRMED
         row.save(update_fields=["ended_at", "data_quality"])
     return present(row)

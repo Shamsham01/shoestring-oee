@@ -48,7 +48,7 @@ def _running(site, job, user, station):
 
 
 def _uncertain_interval(site, job, make_user, *, tag=""):
-    station = _station(site)
+    station = _station(site, code=f"ST-{tag or 'reconcile'}")
     shift = _days(site, station)
     operator = make_user(f"op-reconcile{tag}", "operator")
     start = datetime(2026, 1, 13, 13, tzinfo=UTC)
