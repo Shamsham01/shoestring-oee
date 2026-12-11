@@ -183,20 +183,20 @@ export function QualityDialog({ action, available, reasons, onClose, onSave }) {
   }
 
   const waitingNote = action.note
-    ? `${available} ${available === 1 ? 'unit is' : 'units are'} still recorded as good. ${action.note}`
-    : `${available} ${available === 1 ? 'unit is' : 'units are'} waiting.`
+    ? `${available} still good. ${action.note}`
+    : `${available} ${available === 1 ? 'unit' : 'units'} waiting.`
+  const policyNote = action.note
+    ? ''
+    : action.confirm
+      ? ' Scrap cannot be undone.'
+      : ' This record cannot be changed later.'
 
   return (
-    <dialog ref={ref} aria-labelledby="quality-title" onClose={onClose}>
+    <dialog ref={ref} className="op-dialog op-dialog-compact" aria-labelledby="quality-title" onClose={onClose}>
       <h1 id="quality-title" className="h4">{action.title}</h1>
-      <p>
-        {waitingNote}
-        {action.note ? '' : action.confirm
-          ? ' Confirming records scrap. It cannot be edited or deleted, and this screen has no correction.'
-          : ' This record cannot be edited or deleted, and this screen has no correction.'}
-      </p>
-      <p className="op-qty" data-testid="quality-quantity">{digits || '0'}</p>
-      <div className="op-pad" aria-label="Quantity">
+      <p className="op-dialog-hint">{waitingNote}{policyNote}</p>
+      <p className="op-qty op-qty-compact" data-testid="quality-quantity">{digits || '0'}</p>
+      <div className="op-pad op-pad-compact" aria-label="Quantity">
         {KEYS.map((key) => (
           <Button key={key} type="button" variant="outline-dark" onClick={() => press(key)}>
             {key === 'clear' ? 'Clear' : key === 'back' ? 'Delete' : key}
@@ -207,7 +207,7 @@ export function QualityDialog({ action, available, reasons, onClose, onSave }) {
         {problem || 'Quantity check'}
       </p>
       {action.needsReason ? (
-        <Form.Group className="mb-3">
+        <Form.Group className="mb-2 op-dialog-reason">
           <Form.Label htmlFor="quality-reason">Reason</Form.Label>
           <Form.Select
             id="quality-reason"
@@ -225,7 +225,7 @@ export function QualityDialog({ action, available, reasons, onClose, onSave }) {
           ) : null}
         </Form.Group>
       ) : null}
-      <div className="d-flex gap-2 justify-content-end">
+      <div className="op-dialog-actions">
         <Button
           type="button"
           variant="outline-secondary"

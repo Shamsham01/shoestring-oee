@@ -1,8 +1,10 @@
 .operator.operator-cockpit-mode {
-  --op-canvas: #f6f8fa;
+  --op-canvas: #e2e8f0;
   --op-card: #ffffff;
-  --op-subtle: #f1f5f9;
-  --op-border: #e2e8f0;
+  --op-subtle: #eef2f7;
+  --op-border: #cbd5e1;
+  --op-chip-border: #94a3b8;
+  --op-card-shadow: 0 1px 3px rgb(15 23 42 / 0.08);
   --op-text: #0f172a;
   --op-text-secondary: #475569;
   --op-primary: #0f766e;
@@ -12,8 +14,12 @@
   --op-good-bg: #dcfce7;
   --op-warn: #d97706;
   --op-warn-bg: #fef3c7;
+  --op-warn-text: #78350f;
   --op-scrap: #dc2626;
   --op-scrap-bg: #fee2e2;
+  --op-scrap-text: #7f1d1d;
+  --op-rework-bg: #f1f5f9;
+  --op-rework-border: #64748b;
   background: var(--op-canvas);
   flex: 1;
   min-height: 0;
@@ -27,6 +33,12 @@
   --op-card: #111827;
   --op-subtle: #1e293b;
   --op-border: #334155;
+  --op-chip-border: #475569;
+  --op-card-shadow: none;
+  --op-warn-text: var(--op-warn);
+  --op-scrap-text: var(--op-scrap);
+  --op-rework-bg: var(--op-subtle);
+  --op-rework-border: var(--op-border);
   --op-text: #f8fafc;
   --op-text-secondary: #cbd5e1;
   --op-primary-hover: #0d9488;
@@ -81,7 +93,7 @@
   gap: 4px;
   padding: 4px 10px;
   border-radius: 6px;
-  border: 1px solid var(--op-border);
+  border: 1px solid var(--op-chip-border, var(--op-border));
   background: var(--op-subtle);
   color: var(--op-text);
   font-size: 0.8125rem;
@@ -197,6 +209,7 @@
   border-radius: 12px;
   background: var(--op-card);
   padding: 10px 12px;
+  box-shadow: var(--op-card-shadow);
 }
 
 .op-cockpit-card-title {
@@ -298,6 +311,7 @@
   padding: 6px;
   border-radius: 8px;
   background: var(--op-subtle);
+  border: 1px solid var(--op-border);
   min-width: 0;
 }
 
@@ -332,6 +346,7 @@
   background: var(--op-card);
   padding: 8px 10px 6px;
   min-height: 0;
+  box-shadow: var(--op-card-shadow);
 }
 
 .op-cockpit-eta-head {
@@ -389,7 +404,7 @@
   height: 32px;
   border-radius: 8px;
   background: var(--op-subtle);
-  border: 1px solid var(--op-border);
+  border: 1px solid var(--op-chip-border, var(--op-border));
   overflow: hidden;
 }
 
@@ -472,6 +487,7 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  box-shadow: var(--op-card-shadow);
 }
 
 .op-cockpit-pareto-head {
@@ -561,6 +577,7 @@
   border-radius: 12px;
   background: var(--op-card);
   padding: 12px;
+  box-shadow: var(--op-card-shadow);
 }
 
 .op-cockpit-actions {
@@ -593,8 +610,8 @@
 .op-cockpit-btn-downtime,
 .op-cockpit-btn-downtime-live {
   background: var(--op-warn-bg);
-  color: var(--op-warn);
-  border: 1px solid color-mix(in srgb, var(--op-warn) 40%, transparent);
+  color: var(--op-warn-text, var(--op-warn));
+  border: 1.5px solid var(--op-warn);
 }
 
 .op-cockpit-btn-downtime-live {
@@ -610,13 +627,14 @@
 
 .op-cockpit-btn-scrap {
   background: var(--op-scrap-bg);
-  color: var(--op-scrap);
+  color: var(--op-scrap-text, var(--op-scrap));
+  border: 1.5px solid var(--op-scrap);
 }
 
 .op-cockpit-btn-rework {
-  background: var(--op-subtle);
+  background: var(--op-rework-bg, var(--op-subtle));
   color: var(--op-text);
-  border: 1px solid var(--op-border);
+  border: 1.5px solid var(--op-rework-border, var(--op-border));
 }
 
 .op-cockpit-events {
@@ -681,6 +699,8 @@
 .op-cockpit-footer-actions .btn {
   min-block-size: 48px;
   border-radius: 12px;
+  border-width: 1.5px;
+  font-weight: 600;
 }
 
 .op-cockpit-audit {
