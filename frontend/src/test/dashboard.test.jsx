@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider } from '../auth/AuthContext'
-import Dashboard from '../pages/Dashboard'
+import DashboardRecords from '../pages/DashboardRecords'
 
 const SUPERVISOR = { username: 'sup', display_name: 'Sup Visor', roles: ['supervisor'] }
 const REPORTING = { username: 'rep', display_name: 'Report', roles: ['reporting'] }
@@ -146,7 +146,7 @@ describe('recorded interruptions', () => {
     return render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <AuthProvider><Dashboard /></AuthProvider>
+          <AuthProvider><DashboardRecords /></AuthProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     )

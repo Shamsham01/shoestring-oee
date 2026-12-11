@@ -659,7 +659,7 @@ def _withheld_reason(facts) -> str:
     return NO_PLANNED_PRODUCTION_TIME
 
 
-def _trend(facts, period, zone, shared):
+def _trend(facts, period, zone, shared, *, with_output=False, daily_limit=8, hourly_limit=48):
     windows = [fact.window for fact in facts if fact.window is not None]
     if period == "current_shift":
         if not windows:
@@ -668,7 +668,10 @@ def _trend(facts, period, zone, shared):
         end = max(window[1] for window in windows)
     else:
         start, end = shared
-    buckets = _daily(start, end, zone) if period == "last_7_days" else _hourly(start, end, zone)
+    if period == "last_7_days":
+        buckets = _daily(start, end, zone, limit=daily_limit)
+    else:
+        buckets = _hourly(start, end, zone, limit=hourly_limit)
     points = []
     for bucket_start, bucket_end, text in buckets:
         included = []
@@ -690,19 +693,38 @@ def _trend(facts, period, zone, shared):
                 tuple(part["quality"] for part in included),
             ))
             oee = _with_label(public["oee"])
-        points.append({
+        point = {
             "label": text,
             "start": bucket_start.isoformat(),
             "end": bucket_end.isoformat(),
             "oee": oee,
-        })
+        }
+        if with_output:
+            point["output"] = _bucket_output(included)
+        points.append(point)
     return points
 
 
-def _hourly(start, end, zone):
+def _bucket_output(parts) -> dict:
+    totals: dict[str, int] = {}
+    for part in parts:
+        for output in part["outputs"]:
+            if not isinstance(output, Output) or output.quantity <= 0:
+                continue
+            totals[output.product_id] = totals.get(output.product_id, 0) + output.quantity
+    info = _quantity_count(totals)
+    return {
+        "quantity": info["quantity"],
+        "unit_of_measure": info["unit_of_measure"],
+        "mixed_units": info["mixed_units"],
+        "by_unit": info["by_unit"],
+    }
+
+
+def _hourly(start, end, zone, limit=48):
     cursor = start.astimezone(zone).replace(minute=0, second=0, microsecond=0)
     points = []
-    while cursor < end.astimezone(zone) and len(points) < 48:
+    while cursor < end.astimezone(zone) and len(points) < limit:
         nxt = cursor + timedelta(hours=1)
         begin = max(start, cursor.astimezone(UTC))
         finish = min(end, nxt.astimezone(UTC))
@@ -712,11 +734,11 @@ def _hourly(start, end, zone):
     return points
 
 
-def _daily(start, end, zone):
+def _daily(start, end, zone, limit=8):
     day = start.astimezone(zone).date()
     last = (end - timedelta(microseconds=1)).astimezone(zone).date()
     points = []
-    while day <= last and len(points) < 8:
+    while day <= last and len(points) < limit:
         local_start = datetime.combine(day, time.min, tzinfo=zone)
         local_end = local_start + timedelta(days=1)
         begin = max(start, local_start.astimezone(UTC))

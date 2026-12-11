@@ -1,18 +1,20 @@
 """Read-only OEE. Nothing here stores or sets a figure."""
 
-from datetime import timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from django.utils.dateparse import parse_datetime
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import IsProduction, IsSupervisor
+from apps.accounts.permissions import IsDashboardViewer, IsProduction, IsSupervisor
 from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.oee.assemble import job_run, workstation_period
-from apps.oee.dashboard import PERIODS, charts, home, live
+from apps.oee.dashboard import PERIODS, _site, charts, home, live
 from apps.oee.operator import operator_panel
+from apps.oee.overview import OVERVIEW_PERIODS, overview
 
 _MAX_INTERVAL = timedelta(days=366)
 
@@ -105,11 +107,82 @@ class LiveView(_SupervisorRead):
         return Response(live())
 
 
+class _OverviewRead(APIView):
+    """Live hierarchy. Shop-floor roles may read it. It does not return costs."""
+
+    permission_classes = [IsAuthenticated, IsDashboardViewer]
+    http_method_names = ["get", "head", "options"]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        _require_single_site()
+
+
+class OverviewView(_OverviewRead):
+    def get(self, request):
+        _known(request, {"period", "department", "area", "start", "end"})
+        period = request.query_params.get("period") or "current_shift"
+        if period not in OVERVIEW_PERIODS:
+            raise ApiError("Unknown period.", code="validation_error", status_code=400,
+                           details={"field": "period"})
+        start = end = None
+        if period == "custom":
+            site = _site()
+            if site is None:
+                raise ApiError("No site is configured.", code="not_found", status_code=404)
+            start = _bound(request.query_params.get("start"), site, "start")
+            end = _bound(request.query_params.get("end"), site, "end", inclusive_date=True)
+            if end <= start:
+                raise ApiError("end must be after start.", code="validation_error",
+                               status_code=400, details={"field": "end"})
+            if end - start > _MAX_INTERVAL:
+                raise ApiError("The period is longer than 366 days.", code="validation_error",
+                               status_code=400, details={"field": "end"})
+        return Response(overview(
+            period=period,
+            department=request.query_params.get("department") or None,
+            area=request.query_params.get("area") or None,
+            start=start,
+            end=end,
+        ))
+
+
 def _known(request, allowed):
     unknown = set(request.query_params) - allowed
     if unknown:
         raise ApiError("Unknown filter.", code="validation_error", status_code=400,
                        details={"fields": sorted(unknown)})
+
+
+def _bound(value, site, field, *, inclusive_date=False):
+    """A timezone-aware instant, or a site-local calendar date.
+
+    A date used as ``end`` covers that whole local day (the instant returned is
+    the start of the next day). A timezone-aware timestamp is used as given.
+    A date-only value is not parsed as a naive timestamp.
+    """
+
+    if not value or not isinstance(value, str):
+        raise ApiError(f"{field} is required.", code="validation_error", status_code=400,
+                       details={"field": field})
+    text = value.strip()
+    if "T" not in text and " " not in text:
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            raise ApiError(f"{field} must be a date or a timezone-aware time.",
+                           code="validation_error", status_code=400,
+                           details={"field": field}) from None
+        zone = ZoneInfo(site.time_zone)
+        moment = datetime.combine(day, time.min, tzinfo=zone)
+        if inclusive_date:
+            moment += timedelta(days=1)
+        return moment.astimezone(UTC)
+    parsed = parse_datetime(text)
+    if parsed is None or parsed.tzinfo is None:
+        raise ApiError(f"{field} must be a timezone-aware time.", code="validation_error",
+                       status_code=400, details={"field": field})
+    return parsed
 
 
 def _time(value, field):
