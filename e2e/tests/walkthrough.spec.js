@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { jobFacts, repoRoot } from '../lib/stack.js'
-import { asOperator, findJob, jobCard, saveQuantity, startJob } from '../lib/operator.js'
+import {
+  asOperator, expectProgress, findJob, jobCard, saveQuantity, startJob,
+} from '../lib/operator.js'
 
 const shots = join(repoRoot, 'docs/images/operator')
 
@@ -12,7 +14,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await page.screenshot({ path: join(shots, 'm1a-workstation.png') })
 
   await findJob(page, 'E2E-WALK-C')
-  await expect(page.getByTestId('progress')).toHaveText('0 of 20')
+  await expectProgress(page, 0, 20)
   await expect(page.getByText('Not started')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
   await page.screenshot({ path: join(shots, 'm1a-job-selected.png') })
@@ -52,10 +54,10 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await expect(page.getByTestId('last-interruption')).toContainText('Waiting for material')
 
   await saveQuantity(page, '5')
-  await expect(page.getByTestId('progress')).toHaveText('5 of 20')
+  await expectProgress(page, 5, 20)
   await page.screenshot({ path: join(shots, 'm1a-quantity.png') })
   await saveQuantity(page, '12', { method: 'CUMULATIVE' })
-  await expect(page.getByTestId('progress')).toHaveText('12 of 20')
+  await expectProgress(page, 12, 20)
 
   await expect(page.getByRole('button', { name: 'Record scrap' })).toBeEnabled()
   await page.getByRole('button', { name: 'Record scrap' }).click()
@@ -74,7 +76,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await page.screenshot({ path: join(shots, 'm1a-rework.png') })
   await rework.getByRole('button', { name: 'Save rework required' }).click()
   await expect(rework).toBeHidden()
-  await expect(page.getByTestId('progress')).toHaveText('12 of 20')
+  await expectProgress(page, 12, 20)
 
   await page.getByRole('button', { name: 'All jobs' }).click()
   await page.getByRole('button', { name: 'Search jobs' }).click()

@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { django, jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, saveQuantity, signIn, startJob } from '../lib/operator.js'
+import {
+  asOperator, expectProgress, findJob, saveQuantity, signIn, startJob,
+} from '../lib/operator.js'
 
 async function recordQuality(page, { button, digits, reason, save, heading }) {
   await expect(page.getByRole('button', { name: button, exact: true })).toBeEnabled()
@@ -20,7 +22,7 @@ test('records output as good by default, then scrap and rework from the work scr
   await findJob(page, 'E2E-QUAL')
   await startJob(page)
   await saveQuantity(page, '10')
-  await expect(page.getByTestId('progress')).toHaveText('10 of 10')
+  await expectProgress(page, 10, 10)
   await expect(page.getByTestId('quality-first-pass')).toHaveText('10')
   await expect(page.getByTestId('quality-final')).toHaveText('10')
   await expect(page.getByTestId('quality-rates')).toContainText('First-pass yield 10 of 10')
@@ -55,7 +57,7 @@ test('records output as good by default, then scrap and rework from the work scr
   await expect(oee).toContainText('Not available')
   await expect(oee).not.toContainText('%')
   await expect(page.getByTestId('run-quality')).toContainText('70%')
-  await expect(page.getByTestId('run-quality')).toContainText('7 of 10')
+  await expect(page.getByTestId('run-quality')).toContainText('7 of 10 pcs')
   await expect(page.getByTestId('run-availability')).toContainText('Not available')
   await expect(page.getByTestId('run-performance')).toContainText('Not available')
 
@@ -78,7 +80,7 @@ test('a single-unit job can be scrapped without counting it twice', async ({ pag
   await findJob(page, 'E2E-QUAL-UNIT')
   await startJob(page)
   await page.getByRole('button', { name: '+1' }).click()
-  await expect(page.getByTestId('progress')).toHaveText('1 of 1')
+  await expectProgress(page, 1, 1)
   await expect(page.getByTestId('quality-first-pass')).toHaveText('1')
   await recordQuality(page, {
     button: 'Record scrap', heading: 'Scrap', digits: '1', reason: 'Material defect',

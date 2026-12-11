@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
 import { compose } from '../lib/stack.js'
-import { asOperator, findJob, signIn, startJob } from '../lib/operator.js'
+import {
+  asOperator, expectProgress, findJob, progressLabel, signIn, startJob,
+} from '../lib/operator.js'
 
 function commandCapture(page, path) {
   const seen = []
@@ -69,7 +71,7 @@ test('a response lost after the server saved the quantity does not count twice',
   await expect(page.getByText('Waiting to send 1 action.')).toBeVisible()
   expect(jobFacts('E2E-NET').processed).toBe(1)
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(page.getByTestId('progress')).toHaveText('1 of 20')
+  await expectProgress(page, 1, 20)
   expect(capture.seen).toHaveLength(2)
   expect(capture.seen[1].key).toBe(capture.seen[0].key)
   expect(capture.seen[1].body).toBe(capture.seen[0].body)
@@ -137,7 +139,7 @@ test('restarting the API keeps the recorded quantity', async ({ page }) => {
   }, { timeout: 60_000 }).toBe(200)
   await page.reload()
   await findJob(page, 'E2E-NET')
-  await expect(page.getByTestId('progress')).toHaveText(`${before.processed} of 20`)
+  await expect(page.getByTestId('progress')).toHaveText(progressLabel(before.processed, 20))
   expect(jobFacts('E2E-NET').processed).toBe(before.processed)
   expect(jobFacts('E2E-NET').events).toHaveLength(before.events.length)
 })
