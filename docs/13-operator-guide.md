@@ -38,7 +38,7 @@ A suspended job stays in the list. **Start** on that same job resumes it. The qu
 
 While a job is running, the large buttons are **Record output**, **Report downtime**, **Record scrap** and **Record rework**. **Suspend job** and **Complete job** sit below a line. They are smaller, because they end the work rather than record it. **Switch job** is with them.
 
-**Start** begins the job. The screen says Running and shows recorded time for the job: session elapsed, recorded interruption, and net productive time. Suspended time and time when the job is not running are not included. A recorded interruption is not a confirmed availability loss. Its classification stays unverified. The screen does not show official availability.
+**Start** begins the job. The screen says Running and shows recorded time for the job: session elapsed, recorded interruption, and net productive time. Suspended time and time when the job is not running are not included. A recorded interruption is not a confirmed availability loss. Its classification stays unverified. Unverified downtime is excluded from operating time and is shown on its own. It is not treated as 0% Availability.
 
 ![A job that is running](images/operator/m1a-running.png)
 
@@ -150,9 +150,13 @@ Starting or selecting a job joins it, including a job created from a scan. There
 
 If the job is running and nobody has joined it, the screen says the production is unattended. A period that needs reconciliation is labelled in words.
 
+## True OEE
+
+On a job, under Target Learning, the screen shows True OEE, Availability, Performance, Quality, progress, **ETA at standard**, and **ETA at current pace**. If the shift calendar, an approved standard, or valid quality is missing, that figure says not available. It does not say 0% or 100%. Target Learning's provisional cycle time is not a standard, so ETA at standard says Learning until a person approves one. Nothing on this screen approves a standard. Costs and labour minutes stay off this screen. Unverified downtime is listed separately and is not subtracted from operating time.
+
 ## What this screen does not do
 
-The operator screen does not show OEE, an ETA, a performance percentage, or labour minutes. The name in the top bar is the product name. It is not a calculated figure.
+The operator screen does not show labour minutes or costs. It does not turn a missing calendar, standard, or quality result into 0% or 100%. The name in the top bar is the product name. It is not a calculated figure.
 
 Also not on this screen: changing the planned quantity, sensors, two jobs running at once, or a way to correct a quality record. A scan of a job number selects it and does not start it. A scan of an item or an order can create a job and start it.
 

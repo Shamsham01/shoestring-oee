@@ -1,0 +1,53 @@
+"""Read-only OEE. Nothing here stores or sets a figure."""
+
+from datetime import timedelta
+
+from django.utils.dateparse import parse_datetime
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.accounts.permissions import IsProduction
+from apps.core.errors import ApiError
+from apps.jobs.views import _require_single_site
+from apps.oee.assemble import job_run, workstation_period
+
+_MAX_INTERVAL = timedelta(days=366)
+
+
+class _Read(APIView):
+    permission_classes = [IsAuthenticated, IsProduction]
+    http_method_names = ["get", "head", "options"]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        _require_single_site()
+
+
+class WorkstationPeriodView(_Read):
+    def get(self, request, station_id):
+        start = _time(request.query_params.get("start"), "start")
+        end = _time(request.query_params.get("end"), "end")
+        if end <= start:
+            raise ApiError("end must be after start.", code="validation_error", status_code=400,
+                           details={"field": "end"})
+        if end - start > _MAX_INTERVAL:
+            raise ApiError("The period is longer than 366 days.", code="validation_error",
+                           status_code=400, details={"field": "end"})
+        return Response(workstation_period(station_id, start, end))
+
+
+class JobRunView(_Read):
+    def get(self, request, job_id):
+        return Response(job_run(job_id))
+
+
+def _time(value, field):
+    if not value:
+        raise ApiError(f"{field} is required.", code="validation_error", status_code=400,
+                       details={"field": field})
+    parsed = parse_datetime(value) if isinstance(value, str) else None
+    if parsed is None or parsed.tzinfo is None:
+        raise ApiError(f"{field} must be a timezone-aware time.", code="validation_error",
+                       status_code=400, details={"field": field})
+    return parsed

@@ -72,6 +72,7 @@ INSTALLED_APPS = [
     "apps.downtime",
     "apps.quality",
     "apps.standards",
+    "apps.oee",
     "apps.reporting",
 ]
 

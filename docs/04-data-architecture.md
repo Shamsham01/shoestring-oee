@@ -316,7 +316,9 @@ A processed quantity confirmation writes `CycleTimeObservation` rows through `ap
 
 Observations are always stored. Learning uses only those without exclusion flags (abnormal-segment marker, unassigned downtime above a threshold, outlier, quantity below a minimum, rework time, concurrent jobs at the cell). The Target Learning Engine is not part of Phase 2.
 
-## 11. OEE calculation principles (approved; engine not implemented)
+## 11. OEE calculation principles (approved)
+
+The engine is `engines/oee.py`. It reads planned time from the calendar read model and approved standard versions. It does not store `oee_period` rows. A missing input is not-available, with a reason, and is not replaced with 0 or 1. Unverified pauses do not reduce operating time. Their minutes are reported separately.
 
 - **Availability** = operating time ÷ planned production time (PPT). PPT comes only from a shift calendar or an approved production schedule, minus planned breaks and planned stops (reason codes with `is_planned_stop`). Active-job time is **never** substituted. Without a calendar or schedule, availability and OEE are reported as *unavailable* (reason `no_planned_production_time`); production tracking still works.
 - **Performance** = ideal time ÷ operating time, where ideal time = Σ processed quantity × the approved cycle-time standard effective at the time of production. A missing standard is **never** treated as 100%: performance is unavailable for that scope, or shown as explicitly partial with its coverage percentage.
