@@ -270,7 +270,7 @@ In the Django admin: **Departments** (optional grouping), **Assembly cells** (wh
 | When to change it | When the layout changes. Mark old records inactive instead of deleting them. |
 | Effect on production metrics | OEE and output are reported per cell (Phase 7). Splitting or merging cells changes how results group. |
 | Risks if set wrongly | Two devices sharing one station record make it impossible to tell their work apart. Deleting cells with history is blocked on purpose. |
-| Example | Cell `CELL-01` "Assembly Cell 1"; station `ST-01` "Cell 1 workstation" with cell `CELL-01`; station `ST-02` "Shared tablet" with no fixed cell. |
+| Example | Area `CELL-01` "Assembly area A1"; station `ST-01` "Line A1 bench" with area `CELL-01`; station `ST-02` "Line A2 bench" with area `CELL-02`; station `ST-03` "Shared tablet" with no fixed area. |
 
 ### 4.1.1 Labour cost per hour — Implemented
 
