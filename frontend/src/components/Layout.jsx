@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { AREA_ROLES, hasAnyRole } from '../auth/roles'
-import { ADMIN_CRUMBS } from '../shell/adminNav'
+import { adminCrumbs } from '../shell/adminNav'
 import { useMatchMedia } from '../shell/media'
 import AdminSidebar from './AdminSidebar'
 import AppHeader from './AppHeader'
@@ -15,8 +15,10 @@ export default function Layout() {
   const wide = useMatchMedia('(min-width: 1100px)')
   const [sectionsOpen, setSectionsOpen] = useState(true)
   const [navQuery, setNavQuery] = useState('')
-  const adminArea = (pathname === '/admin' || pathname.startsWith('/admin/'))
-    && hasAnyRole(user, AREA_ROLES.admin)
+  const onAdminPath = pathname === '/admin' || pathname.startsWith('/admin/')
+  const adminArea = onAdminPath && (
+    hasAnyRole(user, AREA_ROLES.admin) || hasAnyRole(user, AREA_ROLES.production)
+  )
 
   useEffect(() => {
     setSectionsOpen(wide)
@@ -71,7 +73,7 @@ export default function Layout() {
           <AdminSidebar query={navQuery} open={sectionsOpen} onNavigate={closeIfNarrow} />
         )}
         <main id="main" className="ss-main">
-          {adminArea && <Breadcrumbs items={ADMIN_CRUMBS} />}
+          {adminArea && <Breadcrumbs items={adminCrumbs(pathname)} />}
           <Outlet />
         </main>
       </div>

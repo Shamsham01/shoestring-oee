@@ -6,6 +6,10 @@
   gap: 1rem;
 }
 
+.adm-drawer {
+  --bs-offcanvas-width: min(36rem, 100vw);
+}
+
 .adm-intro h1 {
   margin: 0;
 }
