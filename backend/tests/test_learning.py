@@ -438,8 +438,7 @@ def test_manual_recalibration_effective_from_is_forward_only(job, station, actor
     assert first_effective < first.approved_at
     report = job_run(job.id)
     assert report["performance"]["available"] is True
-    assert report["performance"]["coverage_numerator"] == 11
-    assert report["performance"]["coverage_denominator"] == 11
+    assert report["performance"]["coverage"] == {"numerator": 11, "denominator": 11}
 
 
 @pytest.mark.django_db
