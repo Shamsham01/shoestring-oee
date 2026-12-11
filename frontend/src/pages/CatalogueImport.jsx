@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Alert } from 'react-bootstrap'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, pageRows } from '../api/client'
@@ -7,12 +7,24 @@ import Loading from '../components/Loading'
 import { IconInfo } from '../components/icons'
 
 const COUNTS = [
+  ['errors', 'Errors', 'error'],
+  ['warnings', 'Warnings', 'warning'],
   ['created', 'New products', 'good'],
   ['updated', 'Updates', 'info'],
   ['unchanged', 'Unchanged', 'idle'],
   ['families_created', 'New families', 'info'],
-  ['errors', 'Errors', 'error'],
-  ['warnings', 'Warnings', 'warning'],
+]
+
+const SAMPLE_CATEGORIES = ['new', 'updates', 'unchanged', 'warnings']
+
+const FILTER_CHIPS = [
+  ['all', 'All', SAMPLE_CATEGORIES],
+  ['errors', 'Errors', ['errors']],
+  ['warnings', 'Warnings', ['warnings']],
+  ['new', 'New products', ['new']],
+  ['updates', 'Updates', ['updates']],
+  ['unchanged', 'Unchanged', ['unchanged']],
+  ['new_families', 'New families', []],
 ]
 
 const SAMPLE_NOTES = [
@@ -63,9 +75,10 @@ function updateLabel(changes) {
   return `Update ${words.join(', ')}`
 }
 
-function previewRows(preview) {
+function previewRows(preview, categories = [...SAMPLE_CATEGORIES, 'errors', 'warnings']) {
   const samples = preview.samples ?? {}
   const map = new Map()
+  const allowed = new Set(categories)
 
   function take(sample, fill) {
     const key = sample.row == null
@@ -89,7 +102,7 @@ function previewRows(preview) {
     fill(item)
   }
 
-  for (const sample of samples.new ?? []) {
+  if (allowed.has('new')) for (const sample of samples.new ?? []) {
     take(sample, (item) => {
       item.descriptionKnown = true
       item.description = sample.description ?? ''
@@ -100,24 +113,32 @@ function previewRows(preview) {
       item.legacy.push(legacyLine(sample, sample.description ?? ''))
     })
   }
-  for (const sample of samples.updates ?? []) {
+  if (allowed.has('updates')) for (const sample of samples.updates ?? []) {
     take(sample, (item) => {
       item.results.push({ tone: 'info', label: updateLabel(sample.changes) })
       item.legacy.push(legacyLine(sample, (sample.changes ?? []).join(', ')))
     })
   }
-  for (const sample of samples.unchanged ?? []) {
+  if (allowed.has('unchanged')) for (const sample of samples.unchanged ?? []) {
     take(sample, (item) => {
       item.results.push({ tone: 'idle', label: 'No change' })
     })
   }
-  for (const sample of samples.errors ?? []) {
+  if (allowed.has('errors')) for (const sample of samples.errors ?? []) {
     take(sample, (item) => {
+      if ('description' in sample) {
+        item.descriptionKnown = true
+        item.description = sample.description ?? ''
+      }
+      if ('family' in sample) {
+        item.familyKnown = true
+        item.family = sample.family ?? null
+      }
       item.results.push({ tone: 'error', label: sample.message })
       item.legacy.push(legacyLine(sample, sample.message))
     })
   }
-  for (const sample of samples.warnings ?? []) {
+  if (allowed.has('warnings')) for (const sample of samples.warnings ?? []) {
     take(sample, (item) => {
       item.results.push({ tone: 'warning', label: sample.message })
       item.legacy.push(legacyLine(sample, sample.message))
@@ -186,10 +207,106 @@ function Counts({ preview }) {
   )
 }
 
+function chipLabel(label, total) {
+  return total > 0 ? `${label} (${total})` : label
+}
+
+function PreviewTable({ rows, id, caption, emphasizeErrors = false }) {
+  if (rows.length === 0) return null
+  return (
+    <div
+      className={`adm-table-wrap${emphasizeErrors ? ' is-errors' : ''}`}
+      tabIndex={0}
+      role="region"
+      aria-labelledby={id}
+    >
+      <table className="adm-table">
+        <caption className="visually-hidden">{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Row</th>
+            <th scope="col">Item number</th>
+            <th scope="col">Description</th>
+            <th scope="col">Family</th>
+            <th scope="col">Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((item) => (
+            <tr key={item.key}>
+              <th scope="row" data-label="Row">{item.row == null ? 'File' : item.row}</th>
+              <td className="ss-mono" data-label="Item number">{item.itemNumber || '(blank)'}</td>
+              <td data-label="Description">
+                {item.descriptionKnown ? (item.description || '—') : <Missing />}
+              </td>
+              <td data-label="Family">
+                {!item.familyKnown && <Missing />}
+                {item.familyKnown && !item.family && 'Unassigned'}
+                {item.familyKnown && item.family && <span className="ss-mono">{item.family}</span>}
+              </td>
+              <td data-label="Result">
+                <div className="adm-results">
+                  {item.results.map((result, index) => (
+                    <span key={`${result.tone}-${index}`} className={`ss-badge ss-badge-${result.tone}`}>
+                      {result.label}
+                    </span>
+                  ))}
+                  {item.legacy.filter((line) => !emphasizeErrors).map((line) => (
+                    <span key={line} className="adm-legacy">{line}</span>
+                  ))}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function PreviewResult({ preview }) {
   const samples = preview.samples ?? {}
-  const rows = previewRows(preview)
   const families = samples.new_families ?? []
+  const errorTotal = preview.errors ?? 0
+  const errorSamples = samples.errors ?? []
+  const hasErrors = errorTotal > 0
+  const previewKey = `${preview.checksum ?? ''}:${preview.file_name ?? ''}`
+  const [filter, setFilter] = useState('all')
+
+  useEffect(() => {
+    setFilter(hasErrors ? 'errors' : 'all')
+  }, [previewKey, hasErrors])
+
+  const chipTotals = {
+    errors: errorTotal,
+    warnings: preview.warnings ?? 0,
+    new: preview.created ?? 0,
+    updates: preview.updated ?? 0,
+    unchanged: preview.unchanged ?? 0,
+    new_families: preview.families_created ?? 0,
+  }
+
+  const activeChip = FILTER_CHIPS.find(([key]) => key === filter) ?? FILTER_CHIPS[0]
+  const detailCategories = activeChip[2]
+  const errorRows = hasErrors ? previewRows(preview, ['errors']) : []
+  const detailRows = filter === 'new_families' ? [] : previewRows(preview, detailCategories)
+  const showErrorSection = hasErrors && (filter === 'all' || filter === 'errors')
+  const showDetailSection = filter !== 'errors' && (detailRows.length > 0 || filter === 'new_families')
+  const showFamiliesInDetail = filter === 'all' || filter === 'new_families'
+
+  function sampleNote(sampleKey, countKey, label) {
+    if (filter === 'errors') return null
+    if (filter !== 'all' && filter !== sampleKey) return null
+    const sampleRows = samples[sampleKey] ?? []
+    const total = preview[countKey] ?? 0
+    if (!sampleRows.length || total <= sampleRows.length) return null
+    return (
+      <p key={sampleKey} className="adm-note" data-testid={`import-sample-note-${sampleKey}`}>
+        Showing {sampleRows.length} of {total} {label}.
+      </p>
+    )
+  }
+
   return (
     <section className="adm-card adm-preview" aria-labelledby="preview-title" data-testid="import-preview">
       <h2 id="preview-title">Preview result</h2>
@@ -197,60 +314,53 @@ function PreviewResult({ preview }) {
       {!preview.committable && (
         <Alert variant="warning">This file was not imported. Fix the errors and preview it again.</Alert>
       )}
-      {SAMPLE_NOTES.map(([sampleKey, countKey, label]) => {
-        const sampleRows = samples[sampleKey] ?? []
-        const total = preview[countKey] ?? 0
-        if (!sampleRows.length || total <= sampleRows.length) return null
-        return <p key={sampleKey} className="adm-note">Showing {sampleRows.length} of {total} {label}.</p>
-      })}
-      {rows.length > 0 && (
-        <div className="adm-table-wrap" tabIndex={0} role="region" aria-labelledby="preview-title">
-          <table className="adm-table">
-            <caption className="visually-hidden">Preview result</caption>
-            <thead>
-              <tr>
-                <th scope="col">Row</th>
-                <th scope="col">Item number</th>
-                <th scope="col">Description</th>
-                <th scope="col">Family</th>
-                <th scope="col">Result</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((item) => (
-                <tr key={item.key}>
-                  <th scope="row" data-label="Row">{item.row == null ? 'File' : item.row}</th>
-                  <td className="ss-mono" data-label="Item number">{item.itemNumber || '(blank)'}</td>
-                  <td data-label="Description">
-                    {item.descriptionKnown ? (item.description || '—') : <Missing />}
-                  </td>
-                  <td data-label="Family">
-                    {!item.familyKnown && <Missing />}
-                    {item.familyKnown && !item.family && 'Unassigned'}
-                    {item.familyKnown && item.family && <span className="ss-mono">{item.family}</span>}
-                  </td>
-                  <td data-label="Result">
-                    <div className="adm-results">
-                      {item.results.filter((result) => result.tone !== 'error' && result.tone !== 'warning').map((result, index) => (
-                        <span key={`${result.tone}-${index}`} className={`ss-badge ss-badge-${result.tone}`}>
-                          {result.label}
-                        </span>
-                      ))}
-                      {item.legacy.map((line) => (
-                        <span key={line} className="adm-legacy">{line}</span>
-                      ))}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <div className="adm-filters" role="toolbar" aria-label="Filter preview rows" data-testid="import-preview-filters">
+        {FILTER_CHIPS.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={`adm-filter${filter === key ? ' is-active' : ''}`}
+            aria-pressed={filter === key}
+            onClick={() => setFilter(key)}
+          >
+            {chipLabel(label, key === 'all' ? 0 : chipTotals[key])}
+          </button>
+        ))}
+      </div>
+      {showErrorSection && (
+        <section className="adm-error-block" aria-labelledby="preview-errors-title" data-testid="import-errors-section">
+          <h3 id="preview-errors-title">Errors</h3>
+          {errorTotal > errorSamples.length && (
+            <p className="adm-note" data-testid="import-errors-truncated">
+              Showing {errorSamples.length} of {errorTotal} errors. Fix these, preview again, or export the
+              spreadsheet with row numbers to find the rest.
+            </p>
+          )}
+          <PreviewTable
+            rows={errorRows}
+            id="preview-errors-title"
+            caption="Import errors"
+            emphasizeErrors
+          />
+        </section>
       )}
-      {rows.length === 0 && <p className="adm-note">This preview did not return any row details.</p>}
-      {families.length > 0 && (
+      {showDetailSection && (
+        <>
+          {SAMPLE_NOTES.map(([sampleKey, countKey, label]) => sampleNote(sampleKey, countKey, label))}
+          <PreviewTable rows={detailRows} id="preview-title" caption="Preview result" />
+        </>
+      )}
+      {!showErrorSection && !showDetailSection && (
+        <p className="adm-note">This preview did not return any row details for this filter.</p>
+      )}
+      {showFamiliesInDetail && families.length > 0 && (
         <>
           <h3>New families</h3>
+          {preview.families_created > families.length && (
+            <p className="adm-note" data-testid="import-families-truncated">
+              Showing {families.length} of {preview.families_created} new families.
+            </p>
+          )}
           <ul className="adm-families">
             {families.map((row) => (
               <li key={row.code}>{row.code} — {row.description}</li>

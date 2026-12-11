@@ -113,7 +113,81 @@ describe('product catalogue import', () => {
       new File(['item_number,description\n,Missing\n'], 'bad.csv', { type: 'text/csv' }),
     )
     await user.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(await screen.findByText('Row 2: (blank) — Item number is required.')).toBeInTheDocument()
+    expect(await screen.findByText('Item number is required.')).toBeInTheDocument()
+    expect(screen.getByTestId('import-errors-section')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Import this file' })).toBeDisabled()
+  })
+
+  it('lists blocking errors above truncated new-product samples', async () => {
+    const manyNew = Array.from({ length: 20 }, (_, index) => ({
+      row: index + 2,
+      item_number: `SYN-${index}`,
+      description: `Synthetic ${index}`,
+      family: null,
+      active: true,
+    }))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://test').pathname
+      if (path === '/api/v1/catalogue/imports/') return json(200, EMPTY)
+      if (path === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
+      if (path === '/api/v1/catalogue/import/preview/') {
+        return json(200, previewOf({
+          created: 9079,
+          families_created: 231,
+          errors: 3,
+          committable: false,
+          samples: {
+            new: manyNew,
+            updates: [],
+            unchanged: [],
+            new_families: [{ code: 'FAM-A', description: 'Family A' }],
+            warnings: [],
+            errors: [
+              {
+                row: 120,
+                item_number: 'BAD-1',
+                description: 'Broken one',
+                family: 'FAM-X',
+                message: 'Item number must be 1–64 letters, digits, or . _ - /, and must start with a letter or digit.',
+              },
+              {
+                row: 4500,
+                item_number: '',
+                description: 'No code',
+                family: null,
+                message: 'Item number is required.',
+              },
+              {
+                row: 9000,
+                item_number: 'DUP',
+                description: 'Duplicate',
+                family: null,
+                message: 'This item number appears more than once in the file.',
+              },
+            ],
+          },
+        }))
+      }
+      return json(404, { error: { code: 'not_found', message: 'Not found.' } })
+    })
+    renderImport()
+    const user = userEvent.setup()
+    await user.upload(
+      await screen.findByLabelText('Catalogue file'),
+      new File(['item_number,description\nSYN-0,Zero\n'], 'big.csv', { type: 'text/csv' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    const errorsSection = await screen.findByTestId('import-errors-section')
+    expect(screen.getByText('Broken one')).toBeInTheDocument()
+    expect(screen.getByText('FAM-X')).toBeInTheDocument()
+    expect(screen.getByText('Item number is required.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Errors (3)', pressed: true })).toBeInTheDocument()
+    expect(screen.queryByTestId('import-sample-note-new')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'All', pressed: false }))
+    const truncatedNote = await screen.findByTestId('import-sample-note-new')
+    expect(truncatedNote).toHaveTextContent('Showing 20 of 9079 new products.')
+    expect(errorsSection.compareDocumentPosition(truncatedNote) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy()
+    expect(screen.getByTestId('import-errors-section')).toBeInTheDocument()
   })
 })
