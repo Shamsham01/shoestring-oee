@@ -10,6 +10,8 @@ describe('administration navigation', () => {
   })
 
   it('matches a screen or its section', () => {
+    expect(filterAdminNav('calendar').flatMap((group) => group.items.map((item) => item.label)))
+      .toEqual(['Shift calendar'])
     expect(filterAdminNav('orders').flatMap((group) => group.items.map((item) => item.label)))
       .toEqual(['Production orders'])
     expect(filterAdminNav('jobs').flatMap((group) => group.items.map((item) => item.label)))

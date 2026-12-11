@@ -24,6 +24,7 @@ export const ADMIN_NAV = [
     roles: AREA_ROLES.admin,
     items: [
       { label: 'Catalogue imports', to: '/admin', icon: 'upload' },
+      { label: 'Shift calendar', to: '/admin/calendar', icon: 'calendar' },
     ],
   },
   {
@@ -57,6 +58,11 @@ const CRUMB_BY_PATH = {
     { label: 'Administration' },
     { label: 'Production' },
     { label: 'Production orders' },
+  ],
+  '/admin/calendar': [
+    { label: 'Administration' },
+    { label: 'Product catalogue' },
+    { label: 'Shift calendar' },
   ],
 }
 
