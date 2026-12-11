@@ -34,11 +34,11 @@ class Migration(migrations.Migration):
                 max_length=24,
             ),
         ),
-        migrations.RunPython(mark_operator_coded_pauses, migrations.RunPython.noop),
         migrations.RemoveConstraint(
             model_name="pauseinterval",
             name="pause_classification_status_valid",
         ),
+        migrations.RunPython(mark_operator_coded_pauses, migrations.RunPython.noop),
         migrations.AddConstraint(
             model_name="pauseinterval",
             constraint=models.CheckConstraint(
