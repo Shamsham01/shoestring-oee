@@ -16,10 +16,10 @@ from apps.participation.services import (
     reconcile_interval,
     start_shift,
 )
-from tests.test_api_auth import assert_error
+
+from .test_api_auth import assert_error
 
 OPEN = date(2026, 1, 1)
-AT = datetime(2026, 1, 13, 10, 0, tzinfo=UTC)
 DAY = [1, 2, 3, 4, 5, 6, 7]
 
 
@@ -102,7 +102,7 @@ def test_reconcile_open_interval_past_shift_default_end(site, job, make_user):
 
 @pytest.mark.django_db
 def test_reconcile_api_permissions_and_errors(api_client, site, job, make_user):
-    station, row, finish = _uncertain_interval(site, job, make_user)
+    _, row, _ = _uncertain_interval(site, job, make_user)
     operator = ParticipationInterval.objects.get(pk=row.id).operator
     supervisor = make_user("sup-reconcile", "supervisor")
     admin = make_user("adm-reconcile", "administrator")
