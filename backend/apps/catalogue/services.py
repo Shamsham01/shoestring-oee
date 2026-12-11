@@ -29,6 +29,19 @@ from apps.masterdata.models import Product, ProductFamily, Site
 _CHUNK = 2000
 
 
+def _money_json(value):
+    return str(value) if value is not None else None
+
+
+def _row_sample_fields(row, columns):
+    fields = {}
+    if "unit_cost" in columns:
+        fields["unit_cost"] = _money_json(row.unit_cost)
+    if "selling_price" in columns:
+        fields["selling_price"] = _money_json(row.selling_price)
+    return fields
+
+
 def installation_site():
     """The one site this installation records. A second site is refused."""
     ids = list(Site.objects.order_by("pk").values_list("pk", flat=True)[:2])
@@ -59,9 +72,10 @@ def _load_products(site, codes):
     found = {}
     for chunk in _chunks(codes):
         rows = Product.objects.filter(site=site, code__in=chunk).values_list(
-            "id", "code", "name", "description", "family_id", "is_active")
-        for pk, code, name, description, family_id, active in rows:
-            found[code] = (pk, name, description, family_id, active)
+            "id", "code", "name", "description", "family_id", "is_active",
+            "unit_cost", "selling_price")
+        for pk, code, name, description, family_id, active, unit_cost, selling_price in rows:
+            found[code] = (pk, name, description, family_id, active, unit_cost, selling_price)
     return found
 
 
@@ -113,6 +127,7 @@ class _Plan:
 
 def _plan(site, parsed):
     plan = _Plan(parsed)
+    columns = parsed.columns
     for message in parsed.file_errors:
         _error_sample(plan.samples["errors"], {
             "row": None, "item_number": "", "description": "", "family": None, "message": message})
@@ -145,6 +160,7 @@ def _plan(site, parsed):
                 "description": row.description,
                 "family": row.family or None,
                 "message": message,
+                **_row_sample_fields(row, columns),
             })
         for message in row.warnings:
             plan.warning_count += 1
@@ -168,6 +184,7 @@ def _plan(site, parsed):
                 "description": row.description,
                 "family": row.family or None,
                 "active": active,
+                **_row_sample_fields(row, columns),
             })
             continue
         changes = _changes(row, current, family_id)
@@ -204,7 +221,7 @@ _KEEP = object()
 
 
 def _changes(row, current, family_id):
-    _pk, name, description, current_family, active = current
+    _pk, name, description, current_family, active, unit_cost, selling_price = current
     changes = []
     if description != row.description or name != short_name(row.description):
         changes.append("description")
@@ -212,6 +229,10 @@ def _changes(row, current, family_id):
         changes.append("family")
     if row.active is not None and row.active != active:
         changes.append("active")
+    if row.unit_cost is not None and row.unit_cost != unit_cost:
+        changes.append("unit_cost")
+    if row.selling_price is not None and row.selling_price != selling_price:
+        changes.append("selling_price")
     return changes
 
 
@@ -234,6 +255,8 @@ def _apply(site, plan, now):
             description=row.description,
             family_id=_family_id(family_id, family_ids),
             is_active=active,
+            unit_cost=row.unit_cost,
+            selling_price=row.selling_price,
             created_at=now,
             updated_at=now,
         ))
@@ -253,6 +276,12 @@ def _apply(site, plan, now):
         if "active" in changes:
             product.is_active = row.active
             fields.append("is_active")
+        if "unit_cost" in changes:
+            product.unit_cost = row.unit_cost
+            fields.append("unit_cost")
+        if "selling_price" in changes:
+            product.selling_price = row.selling_price
+            fields.append("selling_price")
         changed.append((product, fields))
     if not changed:
         return

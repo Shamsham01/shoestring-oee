@@ -1,9 +1,10 @@
 """Parse a product-catalogue upload (.csv or .xlsx). This module does not touch the database.
 
 Columns, in order they may appear: item_number and description are required.
-product_family, product_family_description and active are optional. A file that
-has only the two required columns is valid. Headers are exact. CSV files are
-read as UTF-8 (with optional BOM) or, when that fails, Windows-1252 (cp1252).
+product_family, product_family_description, active, unit_cost and selling_price
+are optional. A file that has only the two required columns is valid. Headers
+are exact. CSV files are read as UTF-8 (with optional BOM) or, when that fails,
+Windows-1252 (cp1252).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import re
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 
 from apps.masterdata.item_codes import item_code_error, normalize_item_code
 
@@ -27,16 +29,25 @@ DESCRIPTION_MAX = 500
 SHORT_NAME = 160
 FAMILY_NAME_MAX = 160
 REQUIRED = ("item_number", "description")
-OPTIONAL = ("product_family", "product_family_description", "active")
+OPTIONAL = (
+    "product_family",
+    "product_family_description",
+    "active",
+    "unit_cost",
+    "selling_price",
+)
 ALLOWED = REQUIRED + OPTIONAL
+MONEY_MAX = Decimal("99999999.9999")
+MONEY_QUANT = Decimal("0.0001")
 TRUE_VALUES = {"true", "yes", "y", "1"}
 FALSE_VALUES = {"false", "no", "n", "0"}
 _XLSX_MAGIC = b"PK\x03\x04"
 
 TEMPLATE = (
-    "item_number,description,product_family,product_family_description,active\n"
-    "SYN-WIDGET-100,Synthetic widget 100,SYN-FAM,Synthetic family,true\n"
-    "SYN-WIDGET-101,Synthetic widget 101,,,true\n"
+    "item_number,description,product_family,product_family_description,active,"
+    "unit_cost,selling_price\n"
+    "SYN-WIDGET-100,Synthetic widget 100,SYN-FAM,Synthetic family,true,2.50,4.00\n"
+    "SYN-WIDGET-101,Synthetic widget 101,,,true,,\n"
 )
 
 
@@ -50,6 +61,8 @@ class ParsedRow:
     family_description: str = ""
     family_description_specified: bool = False
     active: bool | None = None
+    unit_cost: Decimal | None = None
+    selling_price: Decimal | None = None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -60,6 +73,7 @@ class ParsedFile:
     file_name: str
     file_errors: list[str] = field(default_factory=list)
     rows: list[ParsedRow] = field(default_factory=list)
+    columns: frozenset[str] = field(default_factory=frozenset)
 
     @property
     def error_count(self):
@@ -121,6 +135,39 @@ def _cell(row, header, name):
     if index >= len(row):
         return "", True
     return row[index].strip(), True
+
+
+def _parse_money_value(raw, label):
+    """Parse optional unit cost or selling price. Blank is unknown, not zero."""
+    if raw is None:
+        return None, None
+    if isinstance(raw, bool):
+        return None, f"{label} must be a number."
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        if isinstance(raw, float) and not math.isfinite(raw):
+            return None, f"{label} must be a number."
+        try:
+            value = Decimal(str(raw))
+        except InvalidOperation:
+            return None, f"{label} must be a number."
+    else:
+        text = str(raw).strip()
+        if not text:
+            return None, None
+        try:
+            value = Decimal(text.replace(",", ""))
+        except InvalidOperation:
+            return None, f"{label} must be a number."
+    try:
+        value = value.quantize(MONEY_QUANT)
+    except InvalidOperation:
+        return None, f"{label} must be a number."
+    if value <= 0:
+        return value, (
+            f"{label} must be greater than 0. Leave blank when the cost is not known.")
+    if value.copy_abs() > MONEY_MAX:
+        return value, f"{label} must be at most {MONEY_MAX}."
+    return value, None
 
 
 def _parse_active_value(raw):
@@ -245,11 +292,15 @@ def parse_xlsx(raw, file_name):
             parsed.file_errors.append("The file has no header row.")
             return parsed
         header = [_cell_string(cell) for cell in header_row]
-        active_index = header.index("active") if "active" in header else None
+        raw_columns = {
+            name: header.index(name)
+            for name in ("active", "unit_cost", "selling_price")
+            if name in header
+        }
         return _parse_sheet(
             parsed,
             header,
-            _xlsx_rows(row_iter, start_line=2, active_index=active_index),
+            _xlsx_rows(row_iter, start_line=2, raw_columns=raw_columns),
         )
     finally:
         workbook.close()
@@ -260,17 +311,17 @@ def _csv_rows(reader, start_line):
         yield offset, list(cells), {}
 
 
-def _xlsx_rows(row_iter, start_line, active_index):
+def _xlsx_rows(row_iter, start_line, raw_columns):
     line = start_line
     for cells in row_iter:
         if not any(cell is not None and str(cell).strip() for cell in cells):
             continue
-        if active_index is not None and active_index < len(cells):
-            raw_active = cells[active_index]
-        else:
-            raw_active = None
+        extras = {}
+        for name, index in raw_columns.items():
+            if index < len(cells):
+                extras[f"{name}_raw"] = cells[index]
         str_cells = [_cell_string(cell) for cell in cells]
-        yield line, str_cells, {"active_raw": raw_active}
+        yield line, str_cells, extras
         line += 1
 
 
@@ -293,6 +344,7 @@ def _parse_sheet(parsed, header_row, rows: Iterator):
     if parsed.file_errors:
         return parsed
 
+    parsed.columns = frozenset(header)
     indexes = {name: header.index(name) for name in header}
     family_texts = {}
     seen = {}
@@ -341,12 +393,28 @@ def _parse_sheet(parsed, header_row, rows: Iterator):
                     f"Product family description must be {FAMILY_NAME_MAX} characters or fewer.")
         if "active" in indexes:
             active_text, _specified = _cell(cells, indexes, "active")
-            raw_active = extras["active_raw"] if "active_raw" in extras else active_text
+            raw_active = extras.get("active_raw", active_text)
             active, active_error = _parse_active_value(raw_active)
             if active_error:
                 row.errors.append(active_error)
             else:
                 row.active = active
+        if "unit_cost" in indexes:
+            cost_text, _specified = _cell(cells, indexes, "unit_cost")
+            raw_cost = extras.get("unit_cost_raw", cost_text)
+            unit_cost, cost_error = _parse_money_value(raw_cost, "Unit cost")
+            if cost_error:
+                row.errors.append(cost_error)
+            else:
+                row.unit_cost = unit_cost
+        if "selling_price" in indexes:
+            price_text, _specified = _cell(cells, indexes, "selling_price")
+            raw_price = extras.get("selling_price_raw", price_text)
+            selling_price, price_error = _parse_money_value(raw_price, "Selling price")
+            if price_error:
+                row.errors.append(price_error)
+            else:
+                row.selling_price = selling_price
 
         if row.family and not row.errors:
             texts = family_texts.setdefault(row.family, set())
