@@ -361,11 +361,6 @@ export default function Operator() {
     setDraft(null)
     setScanNotice(notice)
     setWorkQuality(null)
-    setSearchParams((current) => {
-      const params = new URLSearchParams(current)
-      params.set('job', next.id)
-      return params
-    }, { replace: true })
   }
 
   function clearSelectedJob() {
