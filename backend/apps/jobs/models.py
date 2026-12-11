@@ -337,3 +337,63 @@ class PauseInterval(models.Model):
 
     def __str__(self):
         return f"Pause {self.pause_event_id} ({self.classification})"
+
+
+class ManualSchedule(models.Model):
+    """An operator's own job order for one workstation and one local day.
+
+    The day is the site's local date. When the operator has confirmed a shift,
+    that day is the local date the shift started, so a shift that crosses
+    midnight keeps one list. The list is manual. Nothing here starts, suspends,
+    or completes a job, and nothing reorders the jobs except the operator.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workstation = models.ForeignKey(
+        Station, on_delete=models.PROTECT, related_name="manual_schedules")
+    local_date = models.DateField(
+        help_text="The site-local day this list belongs to. A confirmed shift uses "
+                  "the local date that shift started.")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-local_date", "workstation"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workstation", "local_date"],
+                name="uniq_manual_schedule_station_day"),
+        ]
+
+    def __str__(self):
+        return f"{self.workstation_id} {self.local_date}"
+
+
+class ManualScheduleEntry(models.Model):
+    """One job on a manual schedule. The row does not store a job status."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    schedule = models.ForeignKey(
+        ManualSchedule, on_delete=models.CASCADE, related_name="entries")
+    job = models.ForeignKey(
+        ProductionJob, on_delete=models.PROTECT, related_name="schedule_entries")
+    position = models.PositiveIntegerField()
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    added_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["schedule", "job"], name="uniq_manual_schedule_entry_job"),
+            models.UniqueConstraint(
+                fields=["schedule", "position"], name="uniq_manual_schedule_entry_pos"),
+            models.CheckConstraint(
+                condition=Q(position__gte=1), name="manual_schedule_position_positive"),
+        ]
+
+    def __str__(self):
+        return f"{self.schedule_id} #{self.position}"

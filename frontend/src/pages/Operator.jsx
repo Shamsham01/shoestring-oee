@@ -17,6 +17,7 @@ import RunPerformancePanel from '../operator/RunPerformancePanel'
 import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
 import ShiftPanel from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
+import SchedulePanel from '../operator/SchedulePanel'
 import { loadStation, saveStation } from '../operator/queue'
 import { useCommandQueue } from '../operator/useCommandQueue'
 import {
@@ -74,6 +75,7 @@ function applyResult(queryClient, station, result) {
   queryClient.invalidateQueries({ queryKey: ['quality-events', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['learning', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['run-performance', result.job.id] })
+  queryClient.invalidateQueries({ queryKey: ['schedule'] })
 }
 
 function Modal({ open, labelledBy, children, onDismiss }) {
@@ -105,8 +107,11 @@ export default function Operator() {
   const [scanError, setScanError] = useState('')
   const [draft, setDraft] = useState(null)
   const [scanNotice, setScanNotice] = useState('')
-  const [creating, setCreating] = useState(false)
+  const [pendingCreate, setPendingCreate] = useState('')
   const [createError, setCreateError] = useState('')
+  const [scheduleNotice, setScheduleNotice] = useState('')
+  const [scheduleError, setScheduleError] = useState('')
+  const [scheduleBusy, setScheduleBusy] = useState(false)
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [debounced, setDebounced] = useState('')
@@ -267,6 +272,12 @@ export default function Operator() {
     queryFn: ({ signal }) => api.participationCoverage(station.id, signal),
     enabled: shiftReady,
   })
+  const scheduleQuery = useQuery({
+    queryKey: ['schedule', station?.id],
+    queryFn: ({ signal }) => api.currentSchedule(station.id, signal),
+    enabled: Boolean(station?.id) && !showPicker,
+  })
+
   const performanceQuery = useQuery({
     queryKey: ['run-performance', selectedId],
     queryFn: ({ signal }) => api.jobRunPerformance(selectedId, signal),
@@ -367,8 +378,8 @@ export default function Operator() {
   }
 
   async function createFromScan(body) {
-    if (creating) return
-    setCreating(true)
+    if (pendingCreate) return
+    setPendingCreate('start')
     setCreateError('')
     try {
       const result = await api.createFromScan({ ...body, station: station.id })
@@ -378,11 +389,122 @@ export default function Operator() {
     } catch (error) {
       setCreateError(error.message || 'The job was not created.')
     } finally {
-      setCreating(false)
+      setPendingCreate('')
     }
   }
 
-  async function startJob(target) {
+  function storeSchedule(result) {
+    const next = result?.schedule || result
+    if (next?.entries && station?.id) {
+      queryClient.setQueryData(['schedule', station.id], next)
+    }
+  }
+
+  async function addListed(jobRow) {
+    if (scheduleBusy || !station?.id || !jobRow?.id) return
+    setScheduleBusy(true)
+    setScheduleError('')
+    try {
+      const result = await api.addScheduleEntry(station.id, jobRow.id)
+      storeSchedule(result)
+      const number = result.schedule?.entries?.find((entry) => entry.job?.id === jobRow.id)?.job?.job_number
+        || jobRow.job_number
+      const message = result.added
+        ? `${number} added to your schedule.`
+        : `${number} is already on your schedule.`
+      setScheduleNotice(message)
+      setScanNotice(message)
+    } catch (error) {
+      setScheduleError(error.message || 'The job was not added.')
+    } finally {
+      setScheduleBusy(false)
+    }
+  }
+
+  async function addFromScan() {
+    const code = scan.trim()
+    if (!code || !station?.id || scheduleBusy) return
+    const serial = ++scanSerial.current
+    setScanError('')
+    setCreateError('')
+    setScheduleError('')
+    setSaved('')
+    try {
+      const found = await api.scan(code, station.id)
+      if (serial !== scanSerial.current) return
+      if (found.outcome === 'job' || found.outcome === 'already_open') {
+        if (found.job?.status === 'COMPLETED') {
+          setScanError(`${found.job.job_number} is finished. It was not added.`)
+          return
+        }
+        setScan('')
+        await addListed(found.job)
+        return
+      }
+      setDraft(found)
+      setScheduleNotice('')
+      setScan('')
+    } catch (error) {
+      if (serial !== scanSerial.current) return
+      setDraft(null)
+      setScanError(error.message || 'That scan could not be read.')
+    }
+  }
+
+  async function createAndAdd(body) {
+    if (pendingCreate) return
+    setPendingCreate('add')
+    setCreateError('')
+    setScheduleError('')
+    try {
+      const result = await api.scheduleFromScan({ ...body, station: station.id })
+      storeSchedule(result)
+      if (result.job) queryClient.setQueryData(['job', result.job.id], result.job)
+      queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      setDraft(null)
+      setScheduleNotice(`${result.job.job_number} added to your schedule.`)
+    } catch (error) {
+      setCreateError(error.message || 'The job was not added.')
+    } finally {
+      setPendingCreate('')
+    }
+  }
+
+  async function moveSchedule(entry, direction) {
+    const open = (scheduleQuery.data?.entries || []).filter(
+      (row) => !row.done && row.job?.status !== 'COMPLETED',
+    )
+    const index = open.findIndex((row) => row.id === entry.id)
+    const target = index + direction
+    if (scheduleBusy || index < 0 || target < 0 || target >= open.length) return
+    const ids = open.map((row) => row.id)
+    const [moved] = ids.splice(index, 1)
+    ids.splice(target, 0, moved)
+    setScheduleBusy(true)
+    setScheduleError('')
+    try {
+      storeSchedule(await api.reorderSchedule(station.id, ids))
+    } catch (error) {
+      setScheduleError(error.message || 'The order was not saved.')
+    } finally {
+      setScheduleBusy(false)
+    }
+  }
+
+  async function removeScheduled(entry) {
+    if (scheduleBusy) return
+    setScheduleBusy(true)
+    setScheduleError('')
+    try {
+      storeSchedule(await api.removeScheduleEntry(entry.id))
+    } catch (error) {
+      setScheduleError(error.message || 'The job was not removed.')
+    } finally {
+      setScheduleBusy(false)
+    }
+  }
+
+  async function startJob(target, openAfter = false) {
     const current = detail?.current_session
     if (current && current.job !== target.id && (current.state === 'ACTIVE' || current.state === 'PAUSED')) {
       const other = (detail.unfinished_jobs ?? []).find((item) => item.id === current.job)
@@ -392,7 +514,10 @@ export default function Operator() {
     const outcome = await commands.perform('/production/start/', {
       station: station.id, job: target.id, trigger: 'MANUAL',
     })
-    if (outcome.ok) setDialog(null)
+    if (outcome.ok) {
+      setDialog(null)
+      if (openAfter && outcome.result?.job) selectJob(outcome.result.job)
+    }
   }
 
   async function runSession(path) {
@@ -518,6 +643,9 @@ export default function Operator() {
                 lists={jobLists}
                 onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
                 onSelect={selectJob}
+                onAddJob={addListed}
+                notice={scheduleNotice}
+                error={scheduleError}
                 onClose={closeSearch}
               />
             ) : (
@@ -529,22 +657,38 @@ export default function Operator() {
                 scan={scan}
                 onScanChange={setScan}
                 onScan={onScan}
+                onAddScan={addFromScan}
                 scanError={scanError}
+                scheduleNotice={scheduleNotice}
+                scheduleError={scheduleError}
+                schedule={scheduleQuery.data}
+                scheduleLoading={scheduleQuery.isPending}
+                scheduleFailed={scheduleQuery.error}
+                onRetrySchedule={() => scheduleQuery.refetch()}
+                scheduleBusy={scheduleBusy || blocked}
+                detail={detail}
+                onOpenScheduled={(entry) => selectJob(entry.job)}
+                onStartNext={(entry) => startJob(entry.job, true)}
+                onMoveSchedule={moveSchedule}
+                onRemoveScheduled={removeScheduled}
                 draft={draft ? (
                   <ScanDraft
                     draft={draft}
-                    creating={creating}
+                    creating={pendingCreate === 'start'}
+                    adding={pendingCreate === 'add'}
                     error={createError}
                     runningNumber={detail?.current_session?.job
                       ? (detail.unfinished_jobs ?? []).find((item) => item.id === detail.current_session.job)?.job_number
                       : ''}
                     onDismiss={() => { setDraft(null); setCreateError('') }}
                     onCreate={createFromScan}
+                    onAdd={createAndAdd}
                   />
                 ) : null}
                 lists={jobLists}
                 onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
                 onSelect={selectJob}
+                onAddJob={addListed}
                 onOpenSearch={() => setSearchOpen(true)}
               />
             )
@@ -568,6 +712,7 @@ export default function Operator() {
               onBack={() => { setSelectedId(null); setWorkQuality(null); setScanNotice('') }}
               notice={scanNotice}
               onStart={() => startJob(job)}
+              onAddSchedule={() => addListed(job)}
               onPause={async () => {
                 const outcome = await runSession('/production/pause/')
                 const pause = outcome?.result?.job?.open_pause
@@ -814,7 +959,9 @@ function WorkstationPicker({ search, onSearch, rows, loading, error, onChoose, o
 
 function OperatorHome({
   stationName, stationCode, canConfigure, onChangeStation,
-  scan, onScanChange, onScan, scanError, draft, lists, onPage, onSelect, onOpenSearch,
+  scan, onScanChange, onScan, onAddScan, scanError, draft, lists, onPage, onSelect, onAddJob, onOpenSearch,
+  scheduleNotice, scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule,
+  scheduleBusy, detail, onOpenScheduled, onStartNext, onMoveSchedule, onRemoveScheduled,
 }) {
   return (
     <div className="op-home">
@@ -861,6 +1008,9 @@ function OperatorHome({
                 <IconSearch />
                 Find job
               </button>
+              <button type="button" className="btn btn-outline-primary op-add-scan" onClick={onAddScan}>
+                Add to schedule
+              </button>
               <button type="button" className="btn btn-outline-secondary op-search-btn" onClick={onOpenSearch}>
                 <IconList />
                 Search jobs
@@ -874,18 +1024,42 @@ function OperatorHome({
           {scanError && <Alert variant="danger" className="mb-0 mt-3">{scanError}</Alert>}
         </section>
       </div>
-      {draft || <JobBoard lists={lists} searching={false} onPage={onPage} onSelect={onSelect} />}
+      {scheduleNotice && <p className="op-saved" role="status">{scheduleNotice}</p>}
+      {scheduleError && <Alert variant="danger" className="mb-0">{scheduleError}</Alert>}
+      <SchedulePanel
+        schedule={schedule}
+        loading={scheduleLoading}
+        error={scheduleFailed}
+        onRetry={onRetrySchedule}
+        busy={scheduleBusy}
+        station={detail}
+        onOpen={onOpenScheduled}
+        onStartNext={onStartNext}
+        onMove={onMoveSchedule}
+        onRemove={onRemoveScheduled}
+      />
+      {draft || (
+        <JobBoard
+          lists={lists}
+          searching={false}
+          onPage={onPage}
+          onSelect={onSelect}
+          onAdd={onAddJob}
+        />
+      )}
     </div>
   )
 }
 
-function JobSearch({ search, onSearch, searching, lists, onPage, onSelect, onClose }) {
+function JobSearch({ search, onSearch, searching, lists, onPage, onSelect, onAddJob, notice, error, onClose }) {
   return (
     <section className="op-screen">
       <div className="op-panel op-search-panel">
         <button type="button" className="btn btn-link op-back px-0" onClick={onClose}>Back to jobs</button>
         <h2>Search jobs</h2>
         <p>Search includes suspended and completed jobs. Each group shows 50 jobs at a time.</p>
+        {notice && <p className="op-saved" role="status">{notice}</p>}
+        {error && <Alert variant="danger" className="mb-0">{error}</Alert>}
         <Form.Group className="op-field" controlId="job-search">
           <Form.Label className="visually-hidden">Search jobs</Form.Label>
           <Form.Control
@@ -898,12 +1072,12 @@ function JobSearch({ search, onSearch, searching, lists, onPage, onSelect, onClo
           />
         </Form.Group>
       </div>
-      <JobBoard lists={lists} searching={searching} onPage={onPage} onSelect={onSelect} />
+      <JobBoard lists={lists} searching={searching} onPage={onPage} onSelect={onSelect} onAdd={onAddJob} />
     </section>
   )
 }
 
-function JobBoard({ lists, searching, onPage, onSelect }) {
+function JobBoard({ lists, searching, onPage, onSelect, onAdd }) {
   return (
     <div className="op-board">
       {lists.map((list) => (
@@ -916,13 +1090,14 @@ function JobBoard({ lists, searching, onPage, onSelect }) {
           searching={searching}
           onPage={(page) => onPage(list.key, page)}
           onSelect={onSelect}
+          onAdd={onAdd}
         />
       ))}
     </div>
   )
 }
 
-function JobGroup({ title, statusKey, query, page, searching, onPage, onSelect }) {
+function JobGroup({ title, statusKey, query, page, searching, onPage, onSelect, onAdd }) {
   const jobs = pageRows(query.data)
   const count = query.data?.count
   return (
@@ -939,7 +1114,13 @@ function JobGroup({ title, statusKey, query, page, searching, onPage, onSelect }
       {query.isPending && <Loading label={`Loading ${title.toLowerCase()} jobs`} />}
       {query.error && <ErrorAlert error={query.error} onRetry={() => query.refetch()} />}
       {!query.isPending && !query.error && (
-        <JobButtons jobs={jobs} onSelect={onSelect} statusKey={statusKey} searching={searching} />
+        <JobButtons
+          jobs={jobs}
+          onSelect={onSelect}
+          onAdd={statusKey === 'completed' ? null : onAdd}
+          statusKey={statusKey}
+          searching={searching}
+        />
       )}
       <JobPager label={title.toLowerCase()} data={query.data} page={page} onPage={onPage} />
     </section>
@@ -1008,7 +1189,7 @@ function EmptyColumn({ icon, title, text }) {
   )
 }
 
-function JobButtons({ jobs, onSelect, statusKey, searching }) {
+function JobButtons({ jobs, onSelect, onAdd, statusKey, searching }) {
   if (!jobs.length) {
     const copy = searching
       ? {
@@ -1022,19 +1203,26 @@ function JobButtons({ jobs, onSelect, statusKey, searching }) {
   return (
     <div className="op-job-list">
       {jobs.map((job) => (
-        <button key={job.id} type="button" className="op-job" onClick={() => onSelect(job)}>
-          <span className="op-job-top">
-            <span className="op-job-number ss-mono">{job.job_number}</span>
-            <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
-          </span>
-          <span className="op-job-line"><IconBox /> {job.product_name}</span>
-          <span className="op-job-line"><IconActivity /> {job.operation_name}</span>
-          <span className="op-job-line"><IconPin /> {job.station_name || 'No workstation'}</span>
-          <span className="op-job-meta">
-            Planned {job.planned_quantity} · Processed {job.processed_total} · Remaining {remainingQuantity(job)}
-          </span>
-          <span className="op-job-view">View <IconChevron /></span>
-        </button>
+        <div key={job.id} className="op-job-row">
+          <button type="button" className="op-job" onClick={() => onSelect(job)}>
+            <span className="op-job-top">
+              <span className="op-job-number ss-mono">{job.job_number}</span>
+              <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
+            </span>
+            <span className="op-job-line"><IconBox /> {job.product_name}</span>
+            <span className="op-job-line"><IconActivity /> {job.operation_name}</span>
+            <span className="op-job-line"><IconPin /> {job.station_name || 'No workstation'}</span>
+            <span className="op-job-meta">
+              Planned {job.planned_quantity} · Processed {job.processed_total} · Remaining {remainingQuantity(job)}
+            </span>
+            <span className="op-job-view">View <IconChevron /></span>
+          </button>
+          {onAdd && job.status !== 'COMPLETED' && (
+            <button type="button" className="btn btn-outline-primary op-add-job" onClick={() => onAdd(job)}>
+              Add <span className="visually-hidden">{job.job_number} to my schedule</span>
+            </button>
+          )}
+        </div>
       ))}
     </div>
   )
@@ -1055,7 +1243,7 @@ function reasonsByDisposition(rows) {
 
 function JobPanel({
   job, mode, blocked, canConfigure, stationLabel, onChangeStation, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
-  onBack, notice, onStart, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
+  onBack, notice, onStart, onAddSchedule, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
   onSwitch, onReason, onRefresh,
   onRecordQuality, history, historyError, historyLoading,
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
@@ -1141,6 +1329,9 @@ function JobPanel({
           {mode === 'start' && (
             <div className="op-actions op-primary">
               <Button type="button" variant="success" className="op-start" onClick={onStart} disabled={blocked}>Start</Button>
+              <Button type="button" variant="outline-primary" onClick={onAddSchedule} disabled={blocked}>
+                Add to my schedule <span className="visually-hidden">{job.job_number}</span>
+              </Button>
             </div>
           )}
           {(mode === 'active' || mode === 'paused') && (

@@ -124,6 +124,16 @@ export const api = {
   jobByCode: (code, signal) => request(query('/jobs/lookup/', { code }), { signal }),
   scan: (code, station, signal) => request(query('/jobs/scan/', { code, station }), { signal }),
   createFromScan: (body) => request('/jobs/from-scan/', { method: 'POST', body }),
+  currentSchedule: (workstation, signal) => request(
+    query('/schedules/current/', { workstation }), { signal }),
+  addScheduleEntry: (workstation, job) => request('/schedules/entries/', {
+    method: 'POST', body: { workstation, job },
+  }),
+  scheduleFromScan: (body) => request('/schedules/from-scan/', { method: 'POST', body }),
+  reorderSchedule: (workstation, entries) => request('/schedules/reorder/', {
+    method: 'POST', body: { workstation, entries },
+  }),
+  removeScheduleEntry: (id) => request(`/schedules/entries/${id}/`, { method: 'DELETE' }),
   events: (id, signal) => request(query(`/jobs/${id}/events/`, { page_size: 50 }), { signal }),
   jobTime: (id, signal) => request(`/jobs/${id}/time/`, { signal }),
   interruptions: (params, signal) => request(query('/interruptions/', params), { signal }),

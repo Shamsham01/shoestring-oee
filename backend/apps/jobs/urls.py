@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import downtime_views, views
+from . import downtime_views, schedule_views, views
 
 urlpatterns = [
     path("products/", views.ProductListView.as_view(), name="products"),
@@ -13,6 +13,16 @@ urlpatterns = [
     path("jobs/lookup/", views.JobLookupView.as_view(), name="job-lookup"),
     path("jobs/scan/", views.JobScanView.as_view(), name="job-scan"),
     path("jobs/from-scan/", views.JobFromScanView.as_view(), name="job-from-scan"),
+    path("schedules/current/", schedule_views.CurrentScheduleView.as_view(),
+         name="schedule-current"),
+    path("schedules/entries/", schedule_views.AddScheduleEntryView.as_view(),
+         name="schedule-entries"),
+    path("schedules/entries/<uuid:entry_id>/", schedule_views.RemoveScheduleEntryView.as_view(),
+         name="schedule-entry"),
+    path("schedules/reorder/", schedule_views.ReorderScheduleView.as_view(),
+         name="schedule-reorder"),
+    path("schedules/from-scan/", schedule_views.ScheduleFromScanView.as_view(),
+         name="schedule-from-scan"),
     path("jobs/<uuid:job_id>/", views.JobDetailView.as_view(), name="job-detail"),
     path("jobs/<uuid:job_id>/planned-quantity/", views.JobPlanRevisionView.as_view(),
          name="job-planned-quantity"),

@@ -48,6 +48,16 @@ class ScanCreateSerializer(serializers.Serializer):
         required=False, allow_null=True, validators=[_whole_number])
 
 
+class ScheduleAddSerializer(serializers.Serializer):
+    workstation = serializers.UUIDField()
+    job = serializers.UUIDField()
+
+
+class ScheduleReorderSerializer(serializers.Serializer):
+    workstation = serializers.UUIDField()
+    entries = serializers.ListField(child=serializers.UUIDField(), allow_empty=True)
+
+
 class RevisePlanSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(validators=[_whole_number])
     reason = serializers.CharField(max_length=200)
