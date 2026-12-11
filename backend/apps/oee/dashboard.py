@@ -187,7 +187,7 @@ def _stations(site):
 
 def _evaluate(station, period, now) -> _Fact:
     if period == "current_shift":
-        window, status = _shift_window(station, now)
+        window, status = current_shift_window(station, now)
         if window is None:
             return _Fact(station, None, _withheld_parts(station, now, status), True, status)
         parts = workstation_parts(station.id, window[0], window[1])
@@ -197,7 +197,7 @@ def _evaluate(station, period, now) -> _Fact:
     return _Fact(station, (start, end), parts, False, parts["result"].calendar_status)
 
 
-def _shift_window(station, now):
+def current_shift_window(station, now):
     probe_start = now - timedelta(hours=36)
     probe_end = now + timedelta(hours=36)
     try:

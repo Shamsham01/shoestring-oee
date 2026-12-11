@@ -4,6 +4,130 @@
   margin-block-start: 1rem;
 }
 
+.run-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.run-scope button {
+  min-block-size: 44px;
+  min-inline-size: 7rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-card);
+  color: var(--ss-text);
+  font-weight: 600;
+}
+
+.run-scope-active {
+  background: var(--ss-primary);
+  color: var(--ss-primary-contrast, #fff);
+  border-color: var(--ss-primary);
+}
+
+.run-scope-note {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ss-idle-text);
+}
+
+.run-hourly h4 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.run-hourly-track {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.35rem;
+  overflow-x: auto;
+  padding-block-end: 0.15rem;
+}
+
+.run-hourly-pill {
+  flex: 0 0 auto;
+  min-inline-size: 4.25rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-card);
+  text-align: center;
+}
+
+.run-hourly-time {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--ss-idle-text);
+}
+
+.run-hourly-value {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.run-bars {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.run-bar-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.run-bar-scope {
+  font-weight: 400;
+  color: var(--ss-idle-text);
+}
+
+.run-bar-track {
+  display: flex;
+  block-size: 0.65rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--ss-idle-bg);
+}
+
+.run-bar-seg {
+  min-inline-size: 2px;
+}
+
+.run-bar-productive {
+  background: var(--ss-good-text);
+}
+
+.run-bar-verified {
+  background: var(--ss-warning-text);
+}
+
+.run-bar-unverified {
+  background: color-mix(in srgb, var(--ss-warning-text) 55%, var(--ss-idle-bg));
+}
+
+.run-bar-good {
+  background: var(--ss-good-text);
+}
+
+.run-bar-rework {
+  background: var(--ss-primary);
+}
+
+.run-bar-scrap {
+  background: var(--ss-danger, #c0392b);
+}
+
+.run-bar-legend {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  color: var(--ss-idle-text);
+}
+
 .run-performance h3,
 .run-performance h4,
 .run-performance p {

@@ -75,7 +75,7 @@ function applyResult(queryClient, station, result) {
   queryClient.invalidateQueries({ queryKey: ['quality', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['quality-events', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['learning', result.job.id] })
-  queryClient.invalidateQueries({ queryKey: ['run-performance', result.job.id] })
+  queryClient.invalidateQueries({ queryKey: ['operator-panel', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['schedule'] })
 }
 
@@ -104,6 +104,7 @@ export default function Operator() {
   const [picking, setPicking] = useState(false)
   const showPicker = picking || (canConfigure && !station)
   const [selectedId, setSelectedId] = useState(null)
+  const [performanceScope, setPerformanceScope] = useState('run')
   const [tab, setTab] = useState('work')
   const [scan, setScan] = useState('')
   const [scanError, setScanError] = useState('')
@@ -161,6 +162,10 @@ export default function Operator() {
   useEffect(() => {
     setListPage({ active: 1, suspended: 1, completed: 1 })
   }, [debounced, station?.id])
+
+  useEffect(() => {
+    setPerformanceScope('run')
+  }, [selectedId])
 
   const stationQuery = useQuery({
     queryKey: ['station', station?.id],
@@ -281,9 +286,11 @@ export default function Operator() {
   })
 
   const performanceQuery = useQuery({
-    queryKey: ['run-performance', selectedId],
-    queryFn: ({ signal }) => api.jobRunPerformance(selectedId, signal),
-    enabled: Boolean(selectedId) && Boolean(job),
+    queryKey: ['operator-panel', selectedId, station?.id, performanceScope],
+    queryFn: ({ signal }) => api.operatorPanel(
+      selectedId, station.id, performanceScope, signal,
+    ),
+    enabled: Boolean(selectedId) && Boolean(job) && Boolean(station?.id),
     refetchInterval: mode === 'active' || mode === 'paused' ? 15000 : false,
   })
 
@@ -822,8 +829,10 @@ export default function Operator() {
                 pauseEvent: job.open_pause?.pause_event,
               })}
               learning={learningQuery.data}
-              performance={performanceQuery.data}
+              performancePanel={performanceQuery.data}
               performanceFailed={performanceQuery.isError}
+              performanceScope={performanceScope}
+              onPerformanceScope={setPerformanceScope}
               onReworkTime={async (path) => {
                 const outcome = await commands.perform(path, {
                   session: sessionIdFor(job, detail),
@@ -1306,9 +1315,11 @@ function JobPanel({
   onBack, notice, onStart, onAddSchedule, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend,
   onScrap, onRework, onReworkAccepted, onReworkScrap, onFirstPassAccepted,
   onSwitch, onReason, onRefresh,
-  history, historyError, historyLoading,
-  quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError, qualityEventsLoading,
-  qualityReasons, qualityReasonsError, learning, onReworkTime, performance, performanceFailed,
+  onRecordQuality, history, historyError, historyLoading,
+  quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
+  qualityEventsLoading,
+  qualityReasons, qualityReasonsError, learning, onReworkTime,
+  performancePanel, performanceFailed, performanceScope, onPerformanceScope,
 }) {
   const reworkAction = QUALITY_ACTIONS.rework_required
   const explicitPolicy = quality && !goodByDefault(quality)
@@ -1353,7 +1364,12 @@ function JobPanel({
           <div><dt>Remaining</dt><dd>{remainingQuantity(job)}</dd></div>
         </dl>
         <LearningStatus learning={learning} />
-        <RunPerformancePanel result={performance} failed={performanceFailed} />
+        <RunPerformancePanel
+          panel={performancePanel}
+          failed={performanceFailed}
+          scope={performanceScope}
+          onScopeChange={onPerformanceScope}
+        />
       </div>
       {job.status === 'SUSPENDED' && (
         <p className="op-note-block">This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it. The quantity already recorded stays with it.</p>

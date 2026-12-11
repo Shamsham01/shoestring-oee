@@ -13,6 +13,37 @@ const OPERATOR = { username: 'op1', display_name: 'Op One', roles: ['operator'] 
 const SUPERVISOR = { username: 'sup', display_name: 'Sup Visor', roles: ['operator', 'supervisor'] }
 const OTHER = { username: 'op2', display_name: 'Other Person', roles: ['operator'] }
 
+function operatorPanelBody(scope, worldState) {
+  const performance = worldState.runPerformance || unavailableRun()
+  return {
+    view: scope,
+    scope: scope === 'shift' ? 'workstation_period' : 'job_run',
+    performance,
+    hourly: performance.oee?.available ? [{
+      label: '10:00',
+      start: '2026-12-09T10:00:00.000Z',
+      end: '2026-12-09T11:00:00.000Z',
+      oee: performance.oee,
+      availability: performance.availability,
+      performance: performance.performance,
+      quality: performance.quality,
+    }] : [],
+    bars: {
+      downtime: {
+        operating_minutes: performance.availability?.operating_minutes ?? null,
+        verified_loss_minutes: performance.availability?.verified_loss_minutes ?? 0,
+        unverified_seconds: performance.unverified_downtime_seconds || 0,
+        planned_minutes: performance.availability?.planned_minutes ?? null,
+        recorded_seconds: 0,
+      },
+      quality: { processed: 10, good: 7, rework: 0, scrap: 0 },
+    },
+    shift_window: scope === 'shift'
+      ? { status: 'ok', start: '2026-12-09T08:00:00.000Z', end: '2026-12-09T16:00:00.000Z' }
+      : null,
+  }
+}
+
 function unavailableRun() {
   const missing = (reason) => ({
     available: false, numerator: null, denominator: null, reason,
@@ -483,8 +514,10 @@ describe('operator screen', () => {
           learning_mode: true, valid_observations: 3, min_observations: 10, open_rework: false,
         })
       }
-      if (/^\/api\/v1\/oee\/jobs\//.test(pathname)) {
-        return json(200, world.runPerformance || unavailableRun())
+      if (pathname === '/api/v1/oee/operator-panel/') {
+        const scope = parsed.searchParams.get('scope') || 'run'
+        const body = world.operatorPanel?.[scope] || operatorPanelBody(scope, world)
+        return json(200, body)
       }
       if (options.method === 'POST' && path.startsWith('/api/v1/learning/rework-time/')) {
         const body = JSON.parse(options.body)
@@ -1607,6 +1640,47 @@ describe('operator screen', () => {
     expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
     expect(posts.some((post) => String(post.url).includes('/production/complete/'))).toBe(false)
     expect(posts.some((post) => String(post.url).includes('/auth/logout/'))).toBe(false)
+  })
+
+  it('hides Target Learning when the standard is active and can switch run versus shift KPIs', async () => {
+    world.learning = {
+      learning_mode: false, valid_observations: 12, min_observations: 10,
+      staffing_arrangement: 'ONE', open_rework: false,
+    }
+    world.runPerformance = {
+      ...unavailableRun(),
+      calendar_status: 'ok',
+      oee: { available: true, numerator: 21, denominator: 50, reason: null },
+      availability: {
+        available: true, numerator: 3, denominator: 4, reason: null,
+        planned_minutes: 40, operating_minutes: 30, verified_loss_minutes: 0,
+      },
+      performance: {
+        available: true, numerator: 4, denominator: 5, reason: null,
+        ideal_minutes: 20, operating_minutes: 25,
+      },
+      quality: { available: true, numerator: 7, denominator: 10, reason: null, definition: 'FPY_V1' },
+      progress: { done: 10, planned: 40, remaining: 30 },
+    }
+    world.operatorPanel = {
+      shift: operatorPanelBody('shift', world),
+    }
+    world.operatorPanel.shift.performance = {
+      ...world.runPerformance,
+      oee: { available: true, numerator: 1, denominator: 2, reason: null },
+      progress: { done: 25, planned: 40, remaining: 15 },
+    }
+    running()
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: jobCardName('J-100') }))
+    expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar', { name: 'Target Learning' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('42%')
+    expect(screen.getByTestId('hourly-oee')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Shift' }))
+    await waitFor(() => expect(screen.getByTestId('run-oee')).toHaveTextContent('50%'))
+    expect(screen.getByRole('progressbar', { name: 'Progress 25 of 40' })).toBeInTheDocument()
   })
 
   it('labels unattended production and a period that needs reconciliation', async () => {

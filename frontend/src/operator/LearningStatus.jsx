@@ -14,7 +14,8 @@ export default function LearningStatus({ learning }) {
   const unstaffed = learning.staffing_arrangement === 'UNSTAFFED'
   const staffing = unstaffed ? STAFFING.UNSTAFFED : (STAFFING[learning.staffing_arrangement] || '')
   const learningMode = learning.learning_mode !== false
-  const autoNote = learningMode && (
+  if (!learningMode) return null
+  const autoNote = (
     <p className="op-learning-auto">
       When this job reaches {minimum} valid observations, the learned standard activates
       automatically and True OEE, Performance, and ETA at standard appear here.
@@ -23,9 +24,7 @@ export default function LearningStatus({ learning }) {
   return (
     <section className="op-learning" aria-labelledby="learning-heading">
       <h3 id="learning-heading">Target Learning</h3>
-      {learningMode
-        ? <p className="op-learning-mode">Learning mode</p>
-        : <p className="op-learning-active">Standard active for this article and staffing.</p>}
+      <p className="op-learning-mode">Learning mode</p>
       <p id="learning-count">{valid} of {minimum} valid observations</p>
       <progress
         max={minimum}
