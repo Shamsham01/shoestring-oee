@@ -47,6 +47,12 @@ export async function asOperator(page, label = ST01) {
   await expect(page.getByText(label)).toBeVisible()
 }
 
+/** The job row, not the Add button that also names the job. */
+export function jobCard(page, number) {
+  const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return page.getByRole('button', { name: new RegExp(`^${escaped}\\b`) })
+}
+
 export async function findJob(page, number) {
   const box = page.locator('#scan-job')
   await box.fill(number)

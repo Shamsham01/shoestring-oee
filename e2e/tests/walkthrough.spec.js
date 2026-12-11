@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { jobFacts, repoRoot } from '../lib/stack.js'
-import { asOperator, findJob, saveQuantity, startJob } from '../lib/operator.js'
+import { asOperator, findJob, jobCard, saveQuantity, startJob } from '../lib/operator.js'
 
 const shots = join(repoRoot, 'docs/images/operator')
 
@@ -80,7 +80,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await page.getByRole('button', { name: 'All jobs' }).click()
   await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-WALK-D')
-  await page.getByRole('button', { name: /E2E-WALK-D/ }).click()
+  await jobCard(page, 'E2E-WALK-D').click()
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Switch job' })).toBeVisible()
   await expect(page.getByText('E2E-WALK-C will be suspended. Start E2E-WALK-D?')).toBeVisible()
@@ -90,7 +90,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
 
   await page.getByRole('button', { name: 'All jobs' }).click()
   await page.locator('#job-search').fill('E2E-WALK-C')
-  await page.getByRole('button', { name: /E2E-WALK-C/ }).click()
+  await jobCard(page, 'E2E-WALK-C').click()
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   await page.locator('dialog').getByRole('button', { name: 'Start E2E-WALK-C' }).click()
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()

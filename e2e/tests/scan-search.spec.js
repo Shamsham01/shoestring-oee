@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { asOperator } from '../lib/operator.js'
+import { asOperator, jobCard } from '../lib/operator.js'
 
 test('a scan selects the job and does not start it', async ({ page }) => {
   const starts = []
@@ -43,15 +43,15 @@ test('search pages on the server and an exact number finds the later job', async
   await asOperator(page)
   await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-PAGE')
-  await expect(page.getByRole('button', { name: /E2E-PAGE-001/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: /E2E-PAGE-055/ })).toHaveCount(0)
+  await expect(jobCard(page, 'E2E-PAGE-001')).toBeVisible()
+  await expect(jobCard(page, 'E2E-PAGE-055')).toHaveCount(0)
   const page2 = await page.request.get('/api/v1/jobs/?status=active&search=E2E-PAGE&page=2')
   expect(page2.ok()).toBe(true)
   const body = await page2.json()
   expect(body.results.map((job) => job.job_number)).toContain('E2E-PAGE-055')
   await page.getByRole('button', { name: 'Next active' }).click()
-  await expect(page.getByRole('button', { name: /E2E-PAGE-055/ })).toBeVisible()
+  await expect(jobCard(page, 'E2E-PAGE-055')).toBeVisible()
   await page.locator('#job-search').fill('E2E-PAGE-055')
-  await expect(page.getByRole('button', { name: /E2E-PAGE-055/ })).toBeVisible()
+  await expect(jobCard(page, 'E2E-PAGE-055')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Next active' })).toHaveCount(0)
 })
