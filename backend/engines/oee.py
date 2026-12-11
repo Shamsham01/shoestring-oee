@@ -308,7 +308,9 @@ def rollup(results: tuple[Result, ...], qualities: tuple[Counts, ...]) -> Result
         raise ValueError("Each result needs the quality counts it was built from.")
     avail = _rollup_availability(tuple(result.availability for result in results))
     perf = _rollup_performance(tuple(result.performance for result in results))
-    qual = _rollup_quality(tuple(result.quality for result in results), qualities)
+    quality_definition = _rollup_quality_definition(results)
+    qual = _rollup_quality(
+        tuple(result.quality for result in results), qualities, quality_definition)
     if any(result.calendar_status == _CONFLICT for result in results):
         calendar_status = _CONFLICT
     elif results and all(result.calendar_status == _OK for result in results):
@@ -329,7 +331,15 @@ def rollup(results: tuple[Result, ...], qualities: tuple[Counts, ...]) -> Result
         eta_at_current_pace=Estimate(
             "eta_at_current_pace", False, None, None, None, True),
         progress=Progress(done=done, planned=planned),
+        quality_definition=quality_definition,
     )
+
+
+def _rollup_quality_definition(results: tuple[Result, ...]) -> str:
+    versions = {result.quality_definition for result in results}
+    if len(versions) == 1:
+        return versions.pop()
+    return QUALITY_DEFINITION
 
 
 def _rollup_availability(factors: tuple[Factor, ...]) -> Factor:
@@ -391,13 +401,16 @@ def _rollup_performance(factors: tuple[Factor, ...]) -> Factor:
     )
 
 
-def _rollup_quality(factors: tuple[Factor, ...], qualities: tuple[Counts, ...]) -> Factor:
+def _rollup_quality(
+        factors: tuple[Factor, ...], qualities: tuple[Counts, ...],
+        quality_definition: str) -> Factor:
     if not factors:
         return _unavailable(NO_PROCESSED_QUANTITY)
     missing = [factor for factor in factors if not factor.available or factor.value is None]
     if missing:
         return _unavailable(missing[0].reason or QUALITY_INVALID)
-    return quality_factor(_sum_counts(qualities))
+    return quality_factor(
+        _sum_counts(qualities), quality_definition=quality_definition)
 
 
 def _sum_counts(rows: tuple[Counts, ...]) -> Counts:
