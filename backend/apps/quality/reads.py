@@ -185,10 +185,9 @@ def _counts_from_events(code: str, group: dict) -> Counts:
     totals = group["totals"]
     rework_required = totals.get(QuantityCategory.REWORK_REQUIRED, 0)
     rework_accepted = totals.get(QuantityCategory.REWORK_ACCEPTED, 0)
-    # Good by Default records completed rework as one accepted event. The
-    # projection moves both counters, so the event sum does the same.
-    if code == GOOD_BY_DEFAULT:
-        rework_required += rework_accepted
+    if code == GOOD_BY_DEFAULT and rework_required == 0 and rework_accepted:
+        # One-shot completed rework has no separate REWORK_REQUIRED events.
+        rework_required = rework_accepted
     return Counts(
         processed=group["processed"],
         first_pass_good=totals.get(QuantityCategory.FIRST_PASS_GOOD, 0),

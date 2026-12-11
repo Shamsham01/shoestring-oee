@@ -127,9 +127,9 @@ def record_disposition(*, command: str, actor, idempotency_key: str, job_id, sta
                 details={"field": "command", "quality_policy": policy.code})
         _check_available(state, category, quantity, completed_rework=command == "rework_completed")
         event = _store(
-            key=key, fingerprint=fingerprint, event_type=event_type, category=category,
-            job=state.job, station_id=station_id, actor=actor, quantity=quantity,
-            reason=reason, notes=notes, at=at, late=late,
+            key=key, fingerprint=fingerprint, command=command, event_type=event_type,
+            category=category, job=state.job, station_id=station_id, actor=actor,
+            quantity=quantity, reason=reason, notes=notes, at=at, late=late,
             client_occurred_at=client_occurred_at, policy=policy)
         return _result((event,), created=True)
 
@@ -175,10 +175,11 @@ def _check_available(state: JobState, category: str, quantity: int, *,
         allocate(counts, category, quantity)
 
 
-def _store(*, key, fingerprint, event_type, category, job, station_id, actor, quantity,
+def _store(*, key, fingerprint, command, event_type, category, job, station_id, actor, quantity,
            reason, notes, at, late, client_occurred_at, policy):
     payload = {
         "disposition": category,
+        "quality_command": command,
         "notes": notes,
         "actor_method": SESSION_LOGIN,
         "command_fingerprint": fingerprint,
