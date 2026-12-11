@@ -36,6 +36,7 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
   await page.getByRole('button', { name: 'Log out' }).click()
   await signIn(page, 'e2e-sup')
   await page.getByRole('link', { name: 'Dashboard' }).click()
+  await page.getByRole('link', { name: 'Review records' }).click()
   await expect(page.getByRole('heading', { name: 'Recorded interruptions' })).toBeVisible()
   await expect(page.getByText('counts against availability immediately')).toBeVisible()
   await expect(page.getByRole('cell', { name: 'E2E-DOWN' })).toBeVisible()

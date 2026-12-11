@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
 import { Alert, Button, Form } from 'react-bootstrap'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { api, pageRows } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { hasAnyRole, ROLES } from '../auth/roles'
@@ -91,11 +91,18 @@ export default function Operator() {
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
+  const requestedId = searchParams.get('workstation') || ''
   const canConfigure = hasAnyRole(user, SUPERVISOR)
   const operatorOnly = hasAnyRole(user, [ROLES.OPERATOR]) && !hasAnyRole(user, SUPERVISOR)
   const [station, setStation] = useState(() => loadStation(localStorage))
   const [picking, setPicking] = useState(false)
-  const showPicker = picking || (canConfigure && !station)
+  const requestedStation = useQuery({
+    queryKey: ['station', 'link', requestedId],
+    queryFn: ({ signal }) => api.station(requestedId, signal),
+    enabled: Boolean(requestedId),
+  })
+  const linkPending = Boolean(requestedId) && station?.id !== requestedId && requestedStation.isPending
+  const showPicker = !linkPending && (picking || (canConfigure && !station))
   const [selectedId, setSelectedId] = useState(null)
   const [performanceScope, setPerformanceScope] = useState('run')
   const [tab, setTab] = useState('work')
@@ -155,6 +162,20 @@ export default function Operator() {
     setPerformanceScope('run')
   }, [selectedId])
 
+  useEffect(() => {
+    const row = requestedStation.data
+    if (!requestedId || !row || row.id !== requestedId) return
+    const next = { id: row.id, code: row.code, name: row.name, cell: row.cell ?? null }
+    saveStation(localStorage, next)
+    setStation((current) => (
+      current?.id === next.id && current.code === next.code && current.name === next.name
+        && current.cell === next.cell
+        ? current
+        : next
+    ))
+    setPicking(false)
+  }, [requestedId, requestedStation.data])
+
   const jobFromUrl = searchParams.get('job')
 
   useEffect(() => {
@@ -163,12 +184,13 @@ export default function Operator() {
       return
     }
     if (!jobFromUrl || !station?.id || showPicker) return
+    if (requestedId && station.id !== requestedId) return
     if (selectedId === jobFromUrl) return
     setSelectedId(jobFromUrl)
     setTab('work')
     setScanNotice('')
     setWorkQuality(null)
-  }, [jobFromUrl, station?.id, showPicker, selectedId])
+  }, [jobFromUrl, station?.id, showPicker, selectedId, requestedId])
 
   const stationQuery = useQuery({
     queryKey: ['station', station?.id],
@@ -721,7 +743,11 @@ export default function Operator() {
         />
       )}
 
-      {!station && !canConfigure && (
+      {linkPending && <Loading label="Opening workstation" />}
+      {requestedStation.error && (
+        <ErrorAlert error={requestedStation.error} onRetry={() => requestedStation.refetch()} />
+      )}
+      {!station && !canConfigure && !linkPending && (
         <Alert variant="info">
           Ask a supervisor to choose the workstation on this device.
         </Alert>

@@ -197,14 +197,15 @@ test('operators cannot open the quality summary API', async ({ page }) => {
   const refused = await page.request.get('/api/v1/quality/summary/')
   expect(refused.status()).toBe(403)
   await page.goto('/dashboard')
-  await expect(page.getByRole('heading', { name: 'Not available for your role' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Live overview' })).toBeVisible()
+  await expect(page.getByTestId('actuals-strip')).toBeVisible()
 })
 
 test('a supervisor sees the quality summary for one job', async ({ page }) => {
   await signIn(page, 'e2e-sup')
   const allowed = await page.request.get('/api/v1/quality/summary/')
   expect(allowed.status()).toBe(200)
-  await page.goto('/dashboard')
+  await page.goto('/dashboard/records')
   await page.getByRole('tab', { name: 'Quality' }).click()
   await page.getByLabel('Job number').fill('E2E-QUAL')
   await page.getByRole('button', { name: 'Apply filters' }).click()

@@ -2004,6 +2004,15 @@ describe('operator screen', () => {
     expect(screen.getByRole('button', { name: 'All jobs' })).toBeInTheDocument()
   })
 
+  it('selects the workstation named in the address', async () => {
+    localStorage.setItem('shoestring.workstation', JSON.stringify({
+      id: 'st-other', code: 'ST-9', name: 'Other bench', cell: null,
+    }))
+    renderApp('/operator?workstation=st-1')
+    expect(await screen.findByRole('region', { name: 'Current workstation' })).toHaveTextContent('Bench 1 (ST-01)')
+    expect(screen.queryByText(/Ask a supervisor/)).not.toBeInTheDocument()
+  })
+
   it('opens scan quantity entry in a centered modal', async () => {
     world.scans = {
       B100: {

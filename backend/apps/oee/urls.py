@@ -10,4 +10,5 @@ urlpatterns = [
     path("dashboards/home/", views.HomeView.as_view(), name="dashboard-home"),
     path("dashboards/charts/", views.ChartsView.as_view(), name="dashboard-charts"),
     path("dashboards/live/", views.LiveView.as_view(), name="dashboard-live"),
+    path("dashboards/overview/", views.OverviewView.as_view(), name="dashboard-overview"),
 ]

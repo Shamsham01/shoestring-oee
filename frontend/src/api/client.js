@@ -186,6 +186,7 @@ export const api = {
   dashboardHome: (params, signal) => request(query('/dashboards/home/', params), { signal }),
   dashboardCharts: (params, signal) => request(query('/dashboards/charts/', params), { signal }),
   dashboardLive: (signal) => request('/dashboards/live/', { signal }),
+  dashboardOverview: (params, signal) => request(query('/dashboards/overview/', params), { signal }),
   exportPath: (dataset, params) => `${API_ROOT}${query(`/export/${dataset}/`, {
     format: 'csv', ...params,
   })}`,

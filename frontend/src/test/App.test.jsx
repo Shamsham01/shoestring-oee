@@ -111,7 +111,7 @@ describe('App shell', () => {
   it('renders the dashboard route for permitted roles', async () => {
     mockBackend({ user: ADMIN })
     renderAt('/dashboard')
-    expect(await screen.findByRole('heading', { name: 'Recorded interruptions' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Live overview' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId('current-user')).toHaveTextContent('Administrator')
   })

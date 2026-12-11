@@ -8,7 +8,7 @@ export const ROLES = {
 /** Which roles may open each area. The backend enforces the same rules per endpoint. */
 export const AREA_ROLES = {
   operator: [ROLES.OPERATOR, ROLES.SUPERVISOR, ROLES.ADMINISTRATOR],
-  dashboard: [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR, ROLES.REPORTING],
+  dashboard: [ROLES.OPERATOR, ROLES.SUPERVISOR, ROLES.ADMINISTRATOR, ROLES.REPORTING],
   admin: [ROLES.ADMINISTRATOR],
   production: [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR],
 }
