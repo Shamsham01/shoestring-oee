@@ -14,7 +14,9 @@ function press(digits, key) {
   return `${digits}${key}`
 }
 
-export default function ScanDraft({ draft, creating, error, runningNumber, onDismiss, onCreate }) {
+export default function ScanDraft({
+  draft, creating, adding, error, runningNumber, onDismiss, onCreate, onAdd,
+}) {
   const [selection, setSelection] = useState(null)
   const [digits, setDigits] = useState('')
   const [operationId, setOperationId] = useState('')
@@ -53,7 +55,7 @@ export default function ScanDraft({ draft, creating, error, runningNumber, onDis
   const operation = chosen?.operation || draft.operation
   const needsOperation = Boolean(chosen) && !operation && operations.length > 0 && !operationId
   const quantityReady = mode === 'SINGLE_UNIT' || (mode === 'BATCH' && /^[1-9]\d*$/.test(digits))
-  const ready = Boolean(chosen) && chosen.can_create !== false && !needsOperation && quantityReady && !creating
+  const ready = Boolean(chosen) && chosen.can_create !== false && !needsOperation && quantityReady && !creating && !adding
 
   function chooseProduct(product) {
     setSelection({
@@ -99,18 +101,27 @@ export default function ScanDraft({ draft, creating, error, runningNumber, onDis
     setOperationId('')
   }
 
-  function submit() {
-    if (!ready) return
+  function payload() {
     const product = chosen.product
     const order = chosen.order
-    onCreate({
+    return {
       code: draft.code,
       target: chosen.outcome === 'order' ? 'order' : 'item',
       product: product?.id,
       order: order?.id,
       planned_quantity: mode === 'BATCH' ? Number(digits) : 1,
       operation: operationId || operation?.id,
-    })
+    }
+  }
+
+  function submit() {
+    if (!ready) return
+    onCreate(payload())
+  }
+
+  function add() {
+    if (!ready || !onAdd) return
+    onAdd(payload())
   }
 
   const title = chosen?.outcome === 'order'
@@ -242,15 +253,27 @@ export default function ScanDraft({ draft, creating, error, runningNumber, onDis
           )}
           {chosen.can_create === false && draft.message && null}
           {error && <Alert variant="danger">{error}</Alert>}
-          <Button
-            type="button"
-            variant="primary"
-            className="op-start"
-            disabled={!ready}
-            onClick={submit}
-          >
-            {creating ? 'Starting…' : 'Create and start'}
-          </Button>
+          <p className="op-scan-note">Create and add puts the job on your schedule and does not start it.</p>
+          <div className="op-draft-actions">
+            <Button
+              type="button"
+              variant="primary"
+              className="op-start"
+              disabled={!ready}
+              onClick={add}
+            >
+              {adding ? 'Adding…' : 'Create and add'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline-primary"
+              className="op-start"
+              disabled={!ready}
+              onClick={submit}
+            >
+              {creating ? 'Starting…' : 'Create and start'}
+            </Button>
+          </div>
         </>
       )}
     </section>

@@ -143,6 +143,15 @@ describe('operator screen', () => {
         { id: 'suspend-2', code: 'S-HID', name: 'Hidden handover', kind: 'SUSPEND', operator_selectable: false, site: 'site-1' },
       ],
       lastInterruption: null,
+      schedule: {
+        id: null,
+        workstation: { id: 'st-1', code: 'ST-01', name: 'Bench 1' },
+        local_date: '2026-12-11',
+        time_zone: 'UTC',
+        period: 'day',
+        shift: null,
+        entries: [],
+      },
       events: [{
         id: 'ev-1', event_type: 'JOB_STARTED', occurred_at: '2026-12-09T10:00:00.000Z',
         operator_name: 'Sam Lee', station_name: 'Bench 1', quantity: null,
@@ -493,6 +502,74 @@ describe('operator screen', () => {
           },
         })
       }
+      if (pathname === '/api/v1/schedules/current/') {
+        return json(200, schedulePayload())
+      }
+      if (pathname === '/api/v1/schedules/entries/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, body })
+        const row = world.jobs[body.job]
+        if (!row) {
+          return json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
+        }
+        if (row.status === 'COMPLETED') {
+          return json(409, { error: { code: 'job_completed', message: 'That job is finished.', details: null } })
+        }
+        const existing = world.schedule.entries.find((entry) => entry.job.id === body.job)
+        if (existing) {
+          return json(200, { schedule: schedulePayload(), added: false, entry_id: existing.id })
+        }
+        world.schedule.id = world.schedule.id || 'sched-1'
+        const entry = { id: `entry-${body.job}`, done: false, job: row }
+        world.schedule.entries.push(entry)
+        return json(201, { schedule: schedulePayload(), added: true, entry_id: entry.id })
+      }
+      if (pathname === '/api/v1/schedules/from-scan/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, body })
+        const created = job({
+          id: 'job-sched',
+          job_number: body.code,
+          product_name: 'Created product',
+          quantity_mode: body.planned_quantity > 1 ? 'BATCH' : 'SINGLE_UNIT',
+          planned_quantity: body.planned_quantity || 1,
+          current_planned_quantity: body.planned_quantity || 1,
+          status: 'NOT_STARTED',
+          current_session: null,
+          current_session_status: null,
+        })
+        world.jobs[created.id] = created
+        world.schedule.id = 'sched-1'
+        const entry = { id: 'entry-sched', done: false, job: created }
+        world.schedule.entries.push(entry)
+        return json(201, {
+          schedule: schedulePayload(),
+          added: true,
+          entry_id: entry.id,
+          created: true,
+          started: false,
+          outcome: 'created',
+          message: '',
+          job: created,
+        })
+      }
+      if (pathname === '/api/v1/schedules/reorder/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, body })
+        const byId = new Map(world.schedule.entries.map((entry) => [entry.id, entry]))
+        const open = body.entries.map((id) => byId.get(id)).filter(Boolean)
+        const done = world.schedule.entries.filter((entry) => (
+          entry.done || entry.job?.status === 'COMPLETED'
+        ))
+        world.schedule.entries = [...open, ...done]
+        return json(200, { schedule: schedulePayload() })
+      }
+      if (options.method === 'DELETE' && pathname.startsWith('/api/v1/schedules/entries/')) {
+        const id = pathname.split('/').filter(Boolean).pop()
+        posts.push({ url: path, method: 'DELETE' })
+        world.schedule.entries = world.schedule.entries.filter((entry) => entry.id !== id)
+        return json(200, { schedule: schedulePayload() })
+      }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
   })
@@ -593,9 +670,24 @@ describe('operator screen', () => {
     world.station.unfinished_jobs = [row, world.jobs['job-2']]
   }
 
+  function schedulePayload() {
+    return {
+      ...world.schedule,
+      entries: world.schedule.entries.map((entry, index) => ({
+        ...entry,
+        position: index + 1,
+        done: Boolean(entry.done || entry.job?.status === 'COMPLETED'),
+      })),
+    }
+  }
+
+  function jobCardName(name) {
+    return (accessibleName) => accessibleName.startsWith(name) && accessibleName.includes('View')
+  }
+
   async function openJob(name = 'J-100') {
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: new RegExp(name) }))
+    await user.click(await screen.findByRole('button', { name: jobCardName(name) }))
     return user
   }
 
@@ -605,7 +697,7 @@ describe('operator screen', () => {
     renderScreen()
     expect(await screen.findByRole('heading', { name: 'Choose a workstation' })).toBeInTheDocument()
     await userEvent.setup().click(await screen.findByRole('button', { name: /Bench 1/ }))
-    expect(await screen.findByRole('button', { name: /J-100/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: jobCardName('J-100') })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Change workstation' })).toBeInTheDocument()
   })
 
@@ -620,12 +712,15 @@ describe('operator screen', () => {
     expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Suspended' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Completed' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'My schedule' })).toBeInTheDocument()
+    expect(screen.getByText('No jobs on this list yet.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add to schedule' })).toBeInTheDocument()
     expect(await screen.findByTestId('count-active')).toHaveTextContent('2')
     expect(screen.getByTestId('count-suspended')).toHaveTextContent('0')
     expect(screen.getByText('No suspended jobs')).toBeInTheDocument()
     expect(screen.getByText('Paused jobs will be listed here.')).toBeInTheDocument()
     expect(screen.getByText('No completed jobs')).toBeInTheDocument()
-    const listed = screen.getByRole('button', { name: /J-100/ })
+    const listed = screen.getByRole('button', { name: jobCardName('J-100') })
     expect(listed).toHaveTextContent('Widget')
     expect(listed).toHaveTextContent('Assemble')
     expect(listed).toHaveTextContent('Bench 1')
@@ -687,7 +782,7 @@ describe('operator screen', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Search jobs' }))
     await user.type(await screen.findByLabelText('Search jobs'), 'J-200')
-    expect(await screen.findByRole('button', { name: /J-200/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: jobCardName('J-200') })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Back to jobs' }))
 
     await user.type(screen.getByLabelText('Job, item, or order'), 'J-100')
@@ -803,7 +898,7 @@ describe('operator screen', () => {
     renderScreen()
     const user = await openJob('J-100')
     await user.click(await screen.findByRole('button', { name: 'Switch job' }))
-    await user.click(await screen.findByRole('button', { name: /J-200/ }))
+    await user.click(await screen.findByRole('button', { name: jobCardName('J-200') }))
     await user.click(screen.getByRole('button', { name: 'Start' }))
     expect(await screen.findByText('J-100 will be suspended. Start J-200?')).toBeInTheDocument()
     expect(posts).toHaveLength(0)
@@ -968,7 +1063,7 @@ describe('operator screen', () => {
     failNext = { status: 401, code: 'not_authenticated', message: 'Log in.', details: null }
     renderApp('/operator')
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: /J-100/ }))
+    await user.click(await screen.findByRole('button', { name: jobCardName('J-100') }))
     await user.click(screen.getByRole('button', { name: 'Start' }))
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
     const saved = JSON.parse(localStorage.getItem(QUEUE_KEY))
@@ -986,7 +1081,7 @@ describe('operator screen', () => {
     failNext = { status: 401, code: 'not_authenticated', message: 'Log in.', details: null }
     renderApp('/operator')
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: /J-100/ }))
+    await user.click(await screen.findByRole('button', { name: jobCardName('J-100') }))
     await user.click(screen.getByRole('button', { name: 'Start' }))
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
     await user.type(screen.getByLabelText('Username'), 'op2')
@@ -1176,7 +1271,7 @@ describe('operator screen', () => {
     })
     world.jobs = rows
     renderScreen()
-    const active = await screen.findByRole('button', { name: /P-001/ })
+    const active = await screen.findByRole('button', { name: jobCardName('P-001') })
     expect(active).toHaveTextContent('Widget')
     expect(active).toHaveTextContent('Assemble')
     expect(active).toHaveTextContent('Bench 1')
@@ -1184,12 +1279,12 @@ describe('operator screen', () => {
     expect(active).toHaveTextContent('Processed 2')
     expect(active).toHaveTextContent('Remaining 3')
     expect(active).toHaveTextContent('Not started')
-    expect(screen.queryByRole('button', { name: /P-051/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /P-HOLD/ })).toHaveTextContent('Suspended')
-    expect(screen.getByRole('button', { name: /P-DONE/ })).toHaveTextContent('Remaining 0')
+    expect(screen.queryByRole('button', { name: jobCardName('P-051') })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: jobCardName('P-HOLD') })).toHaveTextContent('Suspended')
+    expect(screen.getByRole('button', { name: jobCardName('P-DONE') })).toHaveTextContent('Remaining 0')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Next active' }))
-    expect(await screen.findByRole('button', { name: /P-051/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /P-001/ })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: jobCardName('P-051') })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: jobCardName('P-001') })).not.toBeInTheDocument()
   })
 
   it('resumes a suspended job from its group with the existing start path', async () => {
@@ -1197,7 +1292,7 @@ describe('operator screen', () => {
     world.jobs['job-2'].processed_total = 3
     renderScreen()
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: /J-200/ }))
+    await user.click(await screen.findByRole('button', { name: jobCardName('J-200') }))
     expect(screen.getByText(/Start this job to resume it/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(posts).toHaveLength(1))
@@ -1228,7 +1323,7 @@ describe('operator screen', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Search jobs' }))
     await user.type(await screen.findByLabelText('Search jobs'), 'J-DONE')
-    const listed = await screen.findByRole('button', { name: /J-DONE/ })
+    const listed = await screen.findByRole('button', { name: jobCardName('J-DONE') })
     expect(listed).toHaveTextContent('Completed short')
     await user.click(listed)
     expect(await screen.findByText('This job is finished. It cannot be changed here.')).toBeInTheDocument()
@@ -1255,12 +1350,12 @@ describe('operator screen', () => {
     world.listFailure = 'network'
     const { unmount } = renderScreen()
     expect((await screen.findAllByText(/Cannot reach the server/)).length).toBeGreaterThan(0)
-    expect(screen.queryByRole('button', { name: /J-100/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: jobCardName('J-100') })).not.toBeInTheDocument()
     unmount()
     world.listFailure = 401
     renderScreen()
     expect((await screen.findAllByText('Log in.')).length).toBeGreaterThan(0)
-    expect(screen.queryByRole('button', { name: /J-100/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: jobCardName('J-100') })).not.toBeInTheDocument()
   })
 
   it('creates and starts a single-unit item from a scan in one tap', async () => {
@@ -1399,7 +1494,7 @@ describe('operator screen', () => {
     expect(posts.at(-1).body).toEqual({ workstation: 'st-1', shift: 'shift-1' })
     expect(screen.queryByRole('button', { name: 'Join' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /J-100/ }))
+    await user.click(screen.getByRole('button', { name: jobCardName('J-100') }))
     expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
     await waitFor(() => {
       expect(posts.some((post) => post.url === '/api/v1/participation/join/' && post.body.job === 'job-1')).toBe(true)
@@ -1503,5 +1598,151 @@ describe('operator screen', () => {
     })
     const urls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]))
     expect(urls.some((url) => url.includes('/participation/end/'))).toBe(false)
+  })
+
+  it('adds a listed job in one action and can reorder or remove it', async () => {
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Add J-100 to my schedule' }))
+    expect(posts.at(-1).url).toBe('/api/v1/schedules/entries/')
+    expect(posts.at(-1).body).toEqual({ workstation: 'st-1', job: 'job-1' })
+    expect(posts.at(-1).body).not.toHaveProperty('status')
+    expect(await screen.findByText('J-100 added to your schedule.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open J-100' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add J-200 to my schedule' }))
+    expect(await screen.findByRole('button', { name: 'Open J-200' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Move down J-100' }))
+    expect(posts.at(-1).url).toBe('/api/v1/schedules/reorder/')
+    expect(posts.at(-1).body.entries).toEqual(['entry-job-2', 'entry-job-1'])
+    await user.click(screen.getByRole('button', { name: 'Remove J-200 from my schedule' }))
+    expect(posts.at(-1).url).toBe('/api/v1/schedules/entries/entry-job-2/')
+    expect(posts.at(-1).method).toBe('DELETE')
+    expect(screen.queryByRole('button', { name: 'Open J-200' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open J-100' })).toBeInTheDocument()
+  })
+
+  it('adds a scanned job without opening it', async () => {
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'J-100')
+    await user.click(screen.getByRole('button', { name: 'Add to schedule' }))
+    expect(await screen.findByText('J-100 added to your schedule.')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'J-100' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
+    expect(posts.at(-1).body).toEqual({ workstation: 'st-1', job: 'job-1' })
+  })
+
+  it('creates a job onto the schedule without starting it', async () => {
+    world.scans = {
+      B100: {
+        outcome: 'item', message: '', job: null,
+        product: {
+          id: 'p-b', code: 'WIDGET-B100', name: 'Widget B100',
+          barcode: 'B100', quantity_mode: 'SINGLE_UNIT',
+        },
+        order: null, choices: [],
+        operation: { id: 'o', code: 'OP20', name: 'Assemble' },
+        operations: [], quantity_mode: 'SINGLE_UNIT', suggested_quantity: 1, can_create: true,
+      },
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
+    await user.click(screen.getByRole('button', { name: 'Add to schedule' }))
+    await user.click(await screen.findByRole('button', { name: 'Create and add' }))
+    expect(await screen.findByText('B100 added to your schedule.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Report downtime' })).not.toBeInTheDocument()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].url).toContain('/schedules/from-scan/')
+    expect(posts[0].url).not.toContain('/jobs/from-scan/')
+    expect(posts[0].body).toMatchObject({
+      code: 'B100', station: 'st-1', target: 'item', product: 'p-b', planned_quantity: 1,
+    })
+    expect(screen.getByRole('button', { name: 'Open B100' })).toBeInTheDocument()
+  })
+
+  it('opens the next job that is not done and joins the shift', async () => {
+    const done = job({ id: 'job-done', job_number: 'J-DONE', status: 'COMPLETED', processed_total: 40 })
+    world.jobs['job-done'] = done
+    world.schedule = {
+      id: 'sched-1',
+      workstation: { id: 'st-1', code: 'ST-01', name: 'Bench 1' },
+      local_date: '2026-12-11',
+      time_zone: 'UTC',
+      period: 'shift',
+      shift: { id: 'shift-1', name: 'Days' },
+      entries: [
+        { id: 'entry-done', done: true, job: done },
+        { id: 'entry-next', done: false, job: world.jobs['job-2'] },
+      ],
+    }
+    world.coverage = {
+      production_running: false,
+      unattended: false,
+      session_state: null,
+      job: null,
+      intervals: [{
+        id: 'int-1',
+        operator: { id: 1, username: 'op1' },
+        scheduled_shift: { id: 'shift-1', name: 'Days' },
+        job: null,
+        ended_at: null,
+        data_quality: 'CONFIRMED',
+      }],
+      uncertain_intervals: [],
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    expect(await screen.findByText(/Days ·/)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Start next J-200' }))
+    await waitFor(() => {
+      expect(posts.some((post) => post.url === '/api/v1/production/start/' && post.body.job === 'job-2')).toBe(true)
+    })
+    expect(await screen.findByRole('heading', { name: 'J-200' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(posts.some((post) => post.url === '/api/v1/participation/join/' && post.body.job === 'job-2')).toBe(true)
+    })
+    expect(screen.queryByRole('heading', { name: 'My schedule' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Add to my schedule/ })).not.toBeInTheDocument()
+  })
+
+  it('opens a scheduled job without starting it, and offers add only before the job is running', async () => {
+    world.schedule = {
+      id: 'sched-1',
+      workstation: { id: 'st-1', code: 'ST-01', name: 'Bench 1' },
+      local_date: '2026-12-11',
+      time_zone: 'UTC',
+      period: 'day',
+      shift: null,
+      entries: [{ id: 'entry-job-1', done: false, job: world.jobs['job-1'] }],
+    }
+    world.coverage = {
+      production_running: false,
+      unattended: false,
+      session_state: null,
+      job: null,
+      intervals: [{
+        id: 'int-1',
+        operator: { id: 1, username: 'op1' },
+        job: null,
+        ended_at: null,
+        scheduled_shift: { id: 'shift-1', name: 'Days' },
+      }],
+      uncertain_intervals: [],
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Open J-100' }))
+    expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Add to my schedule/ })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(posts.some((post) => post.url === '/api/v1/participation/join/' && post.body.job === 'job-1')).toBe(true)
+    })
+    expect(posts.some((post) => String(post.url).includes('/production/start/'))).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'My schedule' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Add to my schedule/ })).not.toBeInTheDocument()
   })
 })

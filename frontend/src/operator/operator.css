@@ -146,6 +146,7 @@
 .op-change-inline,
 .op-back,
 .op-find,
+.op-add-scan,
 .op-search-btn {
   justify-content: center;
   min-height: 48px;
@@ -212,11 +213,22 @@
 }
 
 .op-find,
+.op-add-scan,
 .op-search-btn {
   flex: 1 1 9.5rem;
   min-height: 56px;
   gap: 0.45rem;
   font-size: 1.05rem;
+}
+
+.op-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.op-draft-actions .op-start {
+  flex: 1 1 12rem;
 }
 
 .op-scan-note {
@@ -287,9 +299,75 @@
 }
 
 .op-job-list,
-.op-station-list {
+.op-station-list,
+.op-schedule-list {
   display: grid;
   gap: 0.75rem;
+}
+
+.op-job-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: stretch;
+}
+
+.op-add-job {
+  align-self: center;
+  min-width: 5.5rem;
+  min-height: 56px;
+  padding-inline: 1rem;
+  font-weight: 700;
+}
+
+.op-schedule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.op-schedule-row {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-card);
+}
+
+.op-schedule-row.is-done {
+  background: var(--ss-idle-bg);
+}
+
+.op-schedule-title {
+  margin: 0;
+  font-weight: 700;
+}
+
+.op-schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.op-schedule-actions .btn,
+.op-schedule-next {
+  min-height: 48px;
+  font-weight: 700;
+}
+
+.op-schedule-next {
+  align-self: start;
+}
+
+@container operator (max-width: 32rem) {
+  .op-job-row {
+    grid-template-columns: 1fr;
+  }
+
+  .op-add-job {
+    width: 100%;
+  }
 }
 
 .op-job,

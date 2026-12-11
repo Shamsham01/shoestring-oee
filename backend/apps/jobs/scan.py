@@ -1,8 +1,9 @@
-"""Resolve a scan, then create and start one job from it.
+"""Resolve a scan, then create one job from it.
 
 The idempotency key is the scan text plus the resolved item or order. It is
 not the operator's click count. While that scan has an open job, a repeat
-selects the job and does not start it again.
+selects the job and does not start it again. Creating for the operator's
+schedule can leave the new job not started.
 """
 
 from __future__ import annotations
@@ -106,6 +107,20 @@ def create_and_start_from_scan(*, actor, code: str, station_id, target: str,
                                product_id=None, order_id=None, planned_quantity=None,
                                operation_id=None) -> ScanCommand:
     """Create the job for this scan and start it, unless that scan is already open."""
+    return create_from_scan(
+        actor=actor, code=code, station_id=station_id, target=target,
+        product_id=product_id, order_id=order_id, planned_quantity=planned_quantity,
+        operation_id=operation_id, start=True)
+
+
+def create_from_scan(*, actor, code: str, station_id, target: str,
+                     product_id=None, order_id=None, planned_quantity=None,
+                     operation_id=None, start: bool = True) -> ScanCommand:
+    """Create the job for this scan. Start it only when ``start`` is true.
+
+    A repeat while that scan has an open job selects the job and does not start
+    it again. ``start`` false leaves a new job not started.
+    """
     _require_actor(actor)
     _require_creator(actor)
     _require_production(actor)
@@ -153,6 +168,10 @@ def create_and_start_from_scan(*, actor, code: str, station_id, target: str,
                     "This scan already finished a job and could not open another.",
                     code="validation_error", status_code=409, details={"field": "code"})
             return _selected(job, station)
+        if not start:
+            return ScanCommand(
+                outcome="created", message="", created=True, started=False,
+                job=job, session=None, events=created.events)
         started = start_job(
             actor=actor, idempotency_key=f"{creation_key}:s", job_id=job.pk,
             station_id=station.pk, trigger="SCAN")

@@ -32,6 +32,18 @@ Search asks the server and includes suspended and completed jobs. Each group sho
 
 A suspended job stays in the list. **Start** on that same job resumes it. The quantity already recorded stays with it. A completed job stays in the list and opens read-only. Its history and quality stay visible. Record output, report downtime, scrap, rework, suspend, and complete are not offered, and the job cannot be reopened.
 
+## Your schedule
+
+**My schedule** is your own list for this workstation. It is the jobs you mean to run, in the order you set. Nothing builds or reorders that list for you.
+
+**Add** on a job, **Add to schedule** after a scan of a job that already exists, and **Create and add** for an item or an order each put that job on the list in one action. Adding does not start the job and does not change its status. **Create and start** is still there when you want to start immediately.
+
+**Open** selects the job. **Start next** starts the first job on the list that is not finished and is not already running here. If another job is running, the screen asks before switching, the same way **Start** does. Joining your shift still happens when you open or start a job.
+
+The list stays on this workstation after a refresh. It is the list for today, or for the day your confirmed shift started when that shift is still open, including a shift that runs past midnight. A finished job is marked **Done**. **Remove** takes it off the list. Removing it does not change the job.
+
+The running job screen does not show the list. Before a job is started here, **Add to my schedule** is next to **Start**.
+
 ![A selected job that has not been started](images/operator/m1a-job-selected.png)
 
 ## The work screen
@@ -158,6 +170,6 @@ On a job, under Target Learning, the screen shows True OEE, Availability, Perfor
 
 The operator screen does not show labour minutes or costs. It does not turn a missing calendar, standard, or quality result into 0% or 100%. The name in the top bar is the product name. It is not a calculated figure.
 
-Also not on this screen: changing the planned quantity, sensors, two jobs running at once, or a way to correct a quality record. A scan of a job number selects it and does not start it. A scan of an item or an order can create a job and start it.
+Also not on this screen: changing the planned quantity, sensors, two jobs running at once, or a way to correct a quality record. A scan of a job number selects it and does not start it. A scan of an item or an order can create a job and start it. **My schedule** is not built automatically, and it does not start, suspend, or complete a job by itself.
 
 Supervisors create jobs, products, workstations and pause reasons as described in [08](08-admin-configuration-guide.md).

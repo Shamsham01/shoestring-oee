@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, saveQuantity, startJob } from '../lib/operator.js'
+import { asOperator, findJob, jobCard, saveQuantity, startJob } from '../lib/operator.js'
 
 test('active, suspended and completed jobs stay searchable', async ({ page, request }) => {
   await asOperator(page)
@@ -10,7 +10,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
 
   await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-SCAN')
-  const active = page.getByRole('button', { name: /E2E-SCAN/ })
+  const active = jobCard(page, 'E2E-SCAN')
   await expect(active).toContainText('Not started')
   await expect(active).toContainText('Widget A100')
   await expect(active).toContainText('Final assembly')
@@ -34,7 +34,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await page.getByRole('button', { name: 'All jobs' }).click()
   await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-OTHER')
-  const held = page.getByRole('button', { name: /E2E-OTHER/ })
+  const held = jobCard(page, 'E2E-OTHER')
   await expect(held).toContainText('Suspended')
   await expect(held).toContainText('Planned 3')
   await expect(held).toContainText('Processed 1')
