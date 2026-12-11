@@ -25,12 +25,30 @@ class SiteAdmin(admin.ModelAdmin):
     )
 
 
-for model in (models.Department, models.AssemblyCell, models.ProductFamily, models.Operation):
+@admin.register(models.Department)
+class DepartmentAdmin(SiteScopedAdmin):
+    pass
+
+
+@admin.register(models.AssemblyCell)
+class AssemblyCellAdmin(SiteScopedAdmin):
+    list_display = ("code", "name", "department", "site", "is_active")
+
+
+for model in (models.ProductFamily, models.Operation):
     admin.site.register(model, SiteScopedAdmin)
 
 
 @admin.register(models.Station)
 class StationAdmin(SiteScopedAdmin):
+    list_display = ("code", "name", "cell", "site", "is_active")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "cell":
+            kwargs["queryset"] = models.AssemblyCell.objects.select_related("department").order_by(
+                "code")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
     fieldsets = (
         (None, {"fields": ("site", "code", "name", "cell", "is_active")}),
         ("Labour cost", {

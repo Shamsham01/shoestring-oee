@@ -1,7 +1,8 @@
 import { expect } from '@playwright/test'
 
-export const ST01 = 'Cell 1 workstation (ST-01)'
-export const ST02 = 'Shared tablet (ST-02)'
+export const ST01 = 'Line A1 bench (ST-01)'
+export const ST02 = 'Line A2 bench (ST-02)'
+export const ST03 = 'Shared tablet (ST-03)'
 
 export function password() {
   const value = process.env.E2E_PASSWORD

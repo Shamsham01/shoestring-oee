@@ -110,8 +110,8 @@ docker compose -p shoestring-oee-pi exec backend python manage.py load_example_s
 
 `load_example_site` adds Example Site, cells, products, operations, and generic pause, scrap and rework reasons. It does not add a customer's factory.
 
-1. Sign in at `http://127.0.0.1:8088/django-admin/` as `desk-sup`. Add one production job: number `PI-DESK-1`, product Widget A100, operation Final assembly, mode Batch, planned quantity 10, workstation Cell 1 workstation (ST-01). Sign out.
-2. Sign in at `http://127.0.0.1:8088/operator` as `desk-sup`. Choose **Cell 1 workstation (ST-01)** if the screen asks. Sign out. The workstation is stored in that browser.
+1. Sign in at `http://127.0.0.1:8088/django-admin/` as `desk-sup`. Add one production job: number `PI-DESK-1`, product Widget A100, operation Final assembly, mode Batch, planned quantity 10, workstation Line A1 bench (ST-01). Sign out.
+2. Sign in at `http://127.0.0.1:8088/operator` as `desk-sup`. Choose **Line A1 bench (ST-01)** if the screen asks. Sign out. The workstation is stored in that browser.
 3. Sign in as `desk-op`. Find `PI-DESK-1`. Press **Start**, then **Record quantity**, enter 4, and save. The progress reads `4 of 10`.
 4. Open **Quality**. Record first-pass accepted 3. Record scrap 1 with reason Damaged component and confirm it. Scrap does not change the processed total. Unclassified stays 0. Sign out.
 

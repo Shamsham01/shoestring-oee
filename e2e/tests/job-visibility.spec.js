@@ -14,7 +14,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await expect(active).toContainText('Not started')
   await expect(active).toContainText('Widget A100')
   await expect(active).toContainText('Final assembly')
-  await expect(active).toContainText('Cell 1 workstation')
+  await expect(active).toContainText('Line A1 bench')
   await expect(active).toContainText('Planned 6')
   await expect(active).toContainText('Processed 0')
   await expect(active).toContainText('Remaining 6')

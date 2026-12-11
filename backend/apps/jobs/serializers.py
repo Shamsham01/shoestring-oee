@@ -203,12 +203,23 @@ class CommandResponseSerializer(serializers.Serializer):
     job = JobSerializer()
 
 
+class HierarchyRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    code = serializers.CharField()
+    name = serializers.CharField()
+
+
 class StationSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     code = serializers.CharField()
     name = serializers.CharField()
     site = serializers.UUIDField()
     cell = serializers.UUIDField(allow_null=True)
+    area = serializers.UUIDField(allow_null=True)
+    is_active = serializers.BooleanField(required=False)
+    site_detail = HierarchyRefSerializer(required=False, allow_null=True)
+    department = HierarchyRefSerializer(required=False, allow_null=True)
+    area_detail = serializers.JSONField(required=False, allow_null=True)
     current_session = SessionStateSerializer(allow_null=True)
 
 

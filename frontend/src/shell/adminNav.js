@@ -7,7 +7,8 @@ export const ADMIN_NAV = [
     label: 'Master data',
     roles: AREA_ROLES.admin,
     items: [
-      { label: 'Assembly cells', href: '/django-admin/masterdata/assemblycell/', icon: 'grid' },
+      { label: 'Site organisation', to: '/admin/setup', icon: 'building' },
+      { label: 'Assembly areas', href: '/django-admin/masterdata/assemblycell/', icon: 'grid' },
       { label: 'Departments', href: '/django-admin/masterdata/department/', icon: 'building' },
       { label: 'Operations', href: '/django-admin/masterdata/operation/', icon: 'list' },
       { label: 'Product families', href: '/django-admin/masterdata/productfamily/', icon: 'layers' },
@@ -59,7 +60,13 @@ const CRUMB_BY_PATH = {
   ],
 }
 
+export const SETUP_CRUMBS = [
+  { label: 'Administration' },
+  { label: 'Site organisation' },
+]
+
 export function adminCrumbs(pathname) {
+  if (pathname.startsWith('/admin/setup')) return SETUP_CRUMBS
   if (CRUMB_BY_PATH[pathname]) return CRUMB_BY_PATH[pathname]
   if (pathname.startsWith('/admin/orders')) return CRUMB_BY_PATH['/admin/orders']
   if (pathname === '/admin' || pathname.startsWith('/admin/')) {

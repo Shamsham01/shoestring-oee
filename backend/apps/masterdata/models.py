@@ -84,6 +84,7 @@ class SiteScopedModel(MasterDataModel):
 
 class Department(SiteScopedModel):
     class Meta(SiteScopedModel.Meta):
+        verbose_name = "department"
         constraints = [models.UniqueConstraint(fields=["site", "code"],
                                                name="uniq_department_site_code")]
 
@@ -92,16 +93,26 @@ class AssemblyCell(SiteScopedModel):
     department = models.ForeignKey(Department, on_delete=models.PROTECT, null=True, blank=True)
 
     class Meta(SiteScopedModel.Meta):
+        verbose_name = "assembly area"
+        verbose_name_plural = "assembly areas"
         constraints = [models.UniqueConstraint(fields=["site", "code"],
                                                name="uniq_cell_site_code")]
+
+    def clean(self):
+        super().clean()
+        if self.department_id is not None and self.department.site_id != self.site_id:
+            raise ValidationError({"department": "The department belongs to another site."})
 
 
 class Station(SiteScopedModel):
     """A workstation (or shared tablet) where production is recorded. It is the unit of
     concurrency: at most one current production session at a time (Decision 4)."""
 
-    cell = models.ForeignKey(AssemblyCell, on_delete=models.PROTECT, null=True, blank=True,
-                             help_text="Default cell for this station, if fixed.")
+    cell = models.ForeignKey(
+        AssemblyCell, on_delete=models.PROTECT, null=True, blank=True,
+        verbose_name="assembly area",
+        help_text="Assembly area (line) where this workstation is located, when fixed.",
+    )
     labour_cost_per_hour = models.DecimalField(
         max_digits=12, decimal_places=4, null=True, blank=True,
         help_text="Optional labour cost per hour at this workstation. Leave blank to use "
@@ -122,6 +133,8 @@ class Station(SiteScopedModel):
     def clean(self):
         super().clean()
         reject_non_positive_money(self, ("labour_cost_per_hour",))
+        if self.cell_id is not None and self.cell.site_id != self.site_id:
+            raise ValidationError({"cell": "The assembly area belongs to another site."})
 
 
 class ProductFamily(SiteScopedModel):

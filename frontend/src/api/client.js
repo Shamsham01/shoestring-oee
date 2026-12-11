@@ -119,6 +119,15 @@ export const api = {
   systemStatus: (signal) => request('/system/status/', { signal }),
   stations: (params, signal) => request(query('/stations/', params), { signal }),
   station: (id, signal) => request(`/stations/${id}/`, { signal }),
+  departments: (params, signal) => request(query('/departments/', params), { signal }),
+  areas: (params, signal) => request(query('/areas/', params), { signal }),
+  organisationTree: (params, signal) => request(query('/organisation/tree/', params), { signal }),
+  createOrganisationWorkstation: (body) => request('/organisation/workstations/', {
+    method: 'POST', body,
+  }),
+  updateOrganisationWorkstation: (id, body) => request(`/organisation/workstations/${id}/`, {
+    method: 'PATCH', body,
+  }),
   jobs: (params, signal) => request(query('/jobs/', params), { signal }),
   job: (id, signal) => request(`/jobs/${id}/`, { signal }),
   jobByCode: (code, signal) => request(query('/jobs/lookup/', { code }), { signal }),

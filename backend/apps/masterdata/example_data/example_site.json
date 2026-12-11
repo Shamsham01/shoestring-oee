@@ -6,13 +6,14 @@
     {"code": "FIN", "name": "Finishing"}
   ],
   "cells": [
-    {"code": "CELL-01", "name": "Assembly Cell 1", "department": "ASSY"},
-    {"code": "CELL-02", "name": "Assembly Cell 2", "department": "ASSY"},
-    {"code": "CELL-03", "name": "Finishing Cell 1", "department": "FIN"}
+    {"code": "CELL-01", "name": "Assembly area A1", "department": "ASSY"},
+    {"code": "CELL-02", "name": "Assembly area A2", "department": "ASSY"},
+    {"code": "CELL-03", "name": "Finishing area F1", "department": "FIN"}
   ],
   "stations": [
-    {"code": "ST-01", "name": "Cell 1 workstation", "cell": "CELL-01"},
-    {"code": "ST-02", "name": "Shared tablet", "cell": null}
+    {"code": "ST-01", "name": "Line A1 bench", "cell": "CELL-01"},
+    {"code": "ST-02", "name": "Line A2 bench", "cell": "CELL-02"},
+    {"code": "ST-03", "name": "Shared tablet", "cell": null}
   ],
   "product_families": [
     {"code": "FAM-A", "name": "Widget family A"},
@@ -59,6 +60,7 @@
   ],
   "jobs": [
     {"job_number": "JOB-0001", "product": "WIDGET-A100", "operation": "OP20", "cell": "CELL-01", "station": "ST-01", "quantity_mode": "BATCH", "planned_quantity": 50},
-    {"job_number": "JOB-0002", "product": "WIDGET-B100", "operation": "OP20", "cell": "CELL-02", "station": "ST-02", "quantity_mode": "SINGLE_UNIT", "planned_quantity": 1}
+    {"job_number": "JOB-0002", "product": "WIDGET-B100", "operation": "OP20", "cell": "CELL-02", "station": "ST-02", "quantity_mode": "SINGLE_UNIT", "planned_quantity": 1},
+    {"job_number": "JOB-0003", "product": "WIDGET-A200", "operation": "OP30", "cell": "CELL-03", "station": "ST-03", "quantity_mode": "SINGLE_UNIT", "planned_quantity": 1}
   ]
 }

@@ -43,7 +43,7 @@ export default function AdminSidebar({ query, open, onNavigate }) {
         </div>
       ))}
       <p className="ss-side-note">
-        Catalogue imports stays on this page. The other records open in <a href="/django-admin/">Django admin</a>.
+        Site organisation is managed on this app. Other master data still opens in <a href="/django-admin/">Django admin</a>.
       </p>
     </nav>
   )
