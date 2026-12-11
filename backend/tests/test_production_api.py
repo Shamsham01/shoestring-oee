@@ -98,9 +98,12 @@ def test_reporting_role_cannot_use_production(api_client, make_user):
 
 
 @pytest.mark.django_db
-def test_operator_cannot_create_a_job(api_client, operator, job, station):
+def test_operator_can_create_a_job(api_client, operator, job, station):
     login(api_client, operator)
-    assert_error(_create(api_client, job.site, job, station), 403, "permission_denied")
+    response = _create(api_client, job.site, job, station, number="OP-CREATE")
+    assert response.status_code == 201, response.content
+    assert response.json()["job"]["planned_quantity"] == 4
+    assert response.json()["job"]["job_number"] == "OP-CREATE"
 
 
 @pytest.mark.django_db

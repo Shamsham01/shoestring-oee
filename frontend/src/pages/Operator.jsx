@@ -13,6 +13,7 @@ import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
 import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
+import ScanDraft from '../operator/ScanFlow'
 import { loadStation, saveStation } from '../operator/queue'
 import { useCommandQueue } from '../operator/useCommandQueue'
 import {
@@ -97,6 +98,10 @@ export default function Operator() {
   const [tab, setTab] = useState('work')
   const [scan, setScan] = useState('')
   const [scanError, setScanError] = useState('')
+  const [draft, setDraft] = useState(null)
+  const [scanNotice, setScanNotice] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState('')
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [debounced, setDebounced] = useState('')
@@ -257,28 +262,55 @@ export default function Operator() {
     setSearch('')
   }
 
-  function selectJob(next) {
+  function selectJob(next, notice = '') {
     queryClient.setQueryData(['job', next.id], next)
     setSelectedId(next.id)
     setTab('work')
     setScanError('')
+    setDraft(null)
+    setScanNotice(notice)
     setWorkQuality(null)
   }
 
   async function onScan(event) {
     event.preventDefault()
     const code = scan.trim()
-    if (!code) return
+    if (!code || !station?.id) return
     const serial = ++scanSerial.current
     setScanError('')
+    setCreateError('')
+    setSaved('')
     try {
-      const found = await api.jobByCode(code)
+      const found = await api.scan(code, station.id)
       if (serial !== scanSerial.current) return
-      selectJob(found)
+      if (found.outcome === 'job' || found.outcome === 'already_open') {
+        selectJob(found.job, found.outcome === 'already_open' ? found.message : '')
+        setScan('')
+        return
+      }
+      setDraft(found)
+      setScanNotice('')
       setScan('')
     } catch (error) {
       if (serial !== scanSerial.current) return
-      setScanError(error.message || 'That job was not found.')
+      setDraft(null)
+      setScanError(error.message || 'That scan could not be read.')
+    }
+  }
+
+  async function createFromScan(body) {
+    if (creating) return
+    setCreating(true)
+    setCreateError('')
+    try {
+      const result = await api.createFromScan({ ...body, station: station.id })
+      applyResult(queryClient, stationRef.current, result)
+      selectJob(result.job, result.outcome === 'already_open' ? result.message : '')
+      if (result.started) setSaved('Saved.')
+    } catch (error) {
+      setCreateError(error.message || 'The job was not created.')
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -381,6 +413,18 @@ export default function Operator() {
                 onScanChange={setScan}
                 onScan={onScan}
                 scanError={scanError}
+                draft={draft ? (
+                  <ScanDraft
+                    draft={draft}
+                    creating={creating}
+                    error={createError}
+                    runningNumber={detail?.current_session?.job
+                      ? (detail.unfinished_jobs ?? []).find((item) => item.id === detail.current_session.job)?.job_number
+                      : ''}
+                    onDismiss={() => { setDraft(null); setCreateError('') }}
+                    onCreate={createFromScan}
+                  />
+                ) : null}
                 lists={jobLists}
                 onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
                 onSelect={selectJob}
@@ -404,7 +448,8 @@ export default function Operator() {
               accountFetchedAt={timeQuery.dataUpdatedAt}
               interruptions={pageRows(interruptionsQuery.data)}
               interruptionsFetchedAt={interruptionsQuery.dataUpdatedAt}
-              onBack={() => { setSelectedId(null); setWorkQuality(null) }}
+              onBack={() => { setSelectedId(null); setWorkQuality(null); setScanNotice('') }}
+              notice={scanNotice}
               onStart={() => startJob(job)}
               onPause={async () => {
                 const outcome = await runSession('/production/pause/')
@@ -636,7 +681,7 @@ function WorkstationPicker({ search, onSearch, rows, loading, error, onChoose, o
 
 function OperatorHome({
   stationName, stationCode, canConfigure, onChangeStation,
-  scan, onScanChange, onScan, scanError, lists, onPage, onSelect, onOpenSearch,
+  scan, onScanChange, onScan, scanError, draft, lists, onPage, onSelect, onOpenSearch,
 }) {
   return (
     <div className="op-home">
@@ -658,13 +703,13 @@ function OperatorHome({
           )}
         </section>
         <section className="op-panel op-scan" aria-labelledby="scan-heading">
-          <h2 id="scan-heading">Scan or type job number</h2>
-          <p className="op-scan-lead">Scan the job barcode, or type the job number and press Find job.</p>
-          <Form onSubmit={onScan}>
+          <h2 id="scan-heading">Scan item or job</h2>
+          <p className="op-scan-lead">Scan a job, an item, or an order. A job is selected. Start begins it.</p>
+          <Form onSubmit={onScan} aria-labelledby="scan-heading">
             <div className="op-scan-row">
               <div className="op-scan-field">
                 <span className="op-scan-icon" aria-hidden="true"><IconBarcode /></span>
-                <label className="visually-hidden" htmlFor="scan-job">Job number or scan</label>
+                <label className="visually-hidden" htmlFor="scan-job">Job, item, or order</label>
                 <input
                   id="scan-job"
                   className="op-scan-input"
@@ -672,9 +717,10 @@ function OperatorHome({
                   autoFocus
                   autoComplete="off"
                   autoCorrect="off"
+                  autoCapitalize="none"
                   spellCheck={false}
                   enterKeyHint="go"
-                  placeholder="e.g. JOB-0001"
+                  placeholder="Job, item, or order"
                   onChange={(event) => onScanChange(event.target.value)}
                 />
               </div>
@@ -690,12 +736,12 @@ function OperatorHome({
           </Form>
           <p className="op-scan-note">
             <IconInfo />
-            Finding a job selects it. It does not start the job.
+            A job is selected, then Start begins it. An item or order can be created and started from the scan.
           </p>
           {scanError && <Alert variant="danger" className="mb-0 mt-3">{scanError}</Alert>}
         </section>
       </div>
-      <JobBoard lists={lists} searching={false} onPage={onPage} onSelect={onSelect} />
+      {draft || <JobBoard lists={lists} searching={false} onPage={onPage} onSelect={onSelect} />}
     </div>
   )
 }
@@ -799,7 +845,7 @@ const EMPTY_COPY = {
   active: {
     icon: <IconPlay />,
     title: 'No active jobs',
-    text: 'Scan or type a job number above to find your job.',
+    text: 'Scan a job, an item, or an order above.',
   },
   suspended: {
     icon: <IconPause />,
@@ -880,7 +926,7 @@ function reasonsByDisposition(rows) {
 
 function JobPanel({
   job, mode, blocked, canConfigure, stationLabel, onChangeStation, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
-  onBack, onStart, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
+  onBack, notice, onStart, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
   onSwitch, onReason, onRefresh,
   onRecordQuality, history, historyError, historyLoading,
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
@@ -918,6 +964,7 @@ function JobPanel({
         <p className="op-work-product">{job.product_name} · {job.operation_name}</p>
         <p className="op-work-where">{job.station_name || 'No workstation'}</p>
         <p className="op-progress" data-testid="progress">{progressText(job)}</p>
+        {notice && <Alert variant="info">{notice}</Alert>}
         <dl className="op-figures op-figures-3">
           <div><dt>Planned</dt><dd>{job.planned_quantity}</dd></div>
           <div><dt>Processed</dt><dd>{job.processed_total}</dd></div>
@@ -962,7 +1009,7 @@ function JobPanel({
         <>
           {mode === 'start' && (
             <div className="op-actions op-primary">
-              <Button type="button" variant="success" onClick={onStart} disabled={blocked}>Start</Button>
+              <Button type="button" variant="success" className="op-start" onClick={onStart} disabled={blocked}>Start</Button>
             </div>
           )}
           {(mode === 'active' || mode === 'paused') && (

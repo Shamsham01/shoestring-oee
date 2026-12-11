@@ -542,9 +542,60 @@
   font-size: 1.125rem;
 }
 
-.op-primary .btn-success {
-  min-block-size: 64px;
-  font-size: 1.25rem;
+.op-primary .btn-success,
+.op-start {
+  min-block-size: 72px;
+  min-height: 72px;
+  width: 100%;
+  font-size: 1.5rem;
+  font-weight: 700;
+  position: sticky;
+  bottom: 0.75rem;
+  z-index: 2;
+}
+
+.op-draft {
+  display: grid;
+  gap: 0.85rem;
+  align-content: start;
+}
+
+.op-choice-list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.op-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 64px;
+  padding: 0.75rem 1rem;
+  border: 2px solid var(--ss-border-strong);
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-card);
+  color: var(--ss-text);
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.op-choice:hover {
+  border-color: var(--ss-primary);
+  background: var(--ss-accent-soft);
+}
+
+.op-choice:focus-visible {
+  outline: 3px solid var(--ss-focus);
+  outline-offset: 2px;
+}
+
+.op-scan-pad button {
+  min-height: 64px;
+  font-size: 1.35rem;
+  font-weight: 700;
 }
 
 .op-secondary {

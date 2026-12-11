@@ -19,9 +19,9 @@
     {"code": "FAM-B", "name": "Widget family B"}
   ],
   "products": [
-    {"code": "WIDGET-A100", "name": "Widget A100", "family": "FAM-A"},
-    {"code": "WIDGET-A200", "name": "Widget A200", "family": "FAM-A"},
-    {"code": "WIDGET-B100", "name": "Widget B100", "family": "FAM-B"}
+    {"code": "WIDGET-A100", "name": "Widget A100", "family": "FAM-A", "barcode": "A100", "quantity_mode": "BATCH"},
+    {"code": "WIDGET-A200", "name": "Widget A200", "family": "FAM-A", "quantity_mode": "SINGLE_UNIT"},
+    {"code": "WIDGET-B100", "name": "Widget B100", "family": "FAM-B", "barcode": "B100", "quantity_mode": "SINGLE_UNIT"}
   ],
   "operations": [
     {"code": "OP10", "name": "Sub-assembly"},

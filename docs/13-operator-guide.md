@@ -16,7 +16,15 @@ If the tablet says "Ask a supervisor to choose the workstation on this device", 
 
 ## Select a job
 
-Open **Job number or scan**, type the job number, and press Enter. A USB scanner does the same thing: it types the number and sends Enter. The job opens. It does not start.
+The scan field is the main entry. Type a job number, an item number, an item barcode, or an order number, and press **Find job**. A USB scanner does the same thing: it types the code and sends Enter.
+
+A job number that already exists opens that job. It does not start. Press the large **Start** button to begin it.
+
+A code that is an item or an order opens a short create step. A single-unit item shows quantity 1. A batch item shows a keypad; enter the quantity. Press **Create and start**. The job is assigned to this workstation and starts. When the code is an order, the job is linked to that order.
+
+If the code matches nothing, the screen says so. Search the catalogue, pick the product, set the quantity, and press **Create and start**.
+
+Scanning the same item or order again, while that job is still open, selects the job and does not create another. The screen says the scan already has an open job.
 
 You can also tap the job in the list, or use **Search jobs**. The list is grouped into **Active**, **Suspended**, and **Completed**. Active means not started or in progress, including a job with downtime in progress. Each row shows the job number, product, operation, workstation, planned quantity, processed quantity, remaining quantity, and status. With an assembly area, the groups show that area. A workstation with no assembly area shows the jobs assigned to it.
 
@@ -25,8 +33,6 @@ Search asks the server and includes suspended and completed jobs. Each group sho
 A suspended job stays in the list. **Start** on that same job resumes it. The quantity already recorded stays with it. A completed job stays in the list and opens read-only. Its history and quality stay visible. Record output, report downtime, scrap, rework, suspend, and complete are not offered, and the job cannot be reopened.
 
 ![A selected job that has not been started](images/operator/m1a-job-selected.png)
-
-An unknown number shows "Unknown job." Nothing is started.
 
 ## The work screen
 

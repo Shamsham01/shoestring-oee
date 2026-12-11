@@ -132,21 +132,24 @@ if PRODUCTION_MAX_QUANTITY_PER_ENTRY > PRODUCTION_MAX_JOB_TOTAL:
     raise ImproperlyConfigured(
         "PRODUCTION_MAX_QUANTITY_PER_ENTRY cannot exceed PRODUCTION_MAX_JOB_TOTAL")
 
-# Who may create jobs (3a-D5). Operators cannot, and that is enforced here: the
-# process refuses to start if the setting names a role outside this set.
-_JOB_CREATION_PERMITTED = ("supervisor", "administrator")
+# Who may create jobs. Operators are included on purpose (decision 11, 11 Dec 2026):
+# the owner decided operators add jobs from a scan. Reporting stays refused.
+# Changing this set is a code change. An environment value cannot add a role
+# that is not listed here.
+_JOB_CREATION_PERMITTED = ("operator", "supervisor", "administrator")
 
 
 def job_creation_roles(value):
     roles = tuple(part.strip() for part in value.split(",") if part.strip())
     if not roles or any(role not in _JOB_CREATION_PERMITTED for role in roles):
         raise ImproperlyConfigured(
-            "JOB_CREATION_ROLES must list only supervisor and administrator "
-            f"(got {value!r}). Phase 3a does not allow operators to create jobs.")
+            "JOB_CREATION_ROLES must list only operator, supervisor and administrator "
+            f"(got {value!r}).")
     return roles
 
 
-JOB_CREATION_ROLES = job_creation_roles(env("JOB_CREATION_ROLES", "supervisor,administrator"))
+JOB_CREATION_ROLES = job_creation_roles(
+    env("JOB_CREATION_ROLES", "operator,supervisor,administrator"))
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

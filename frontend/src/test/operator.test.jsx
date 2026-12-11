@@ -186,15 +186,68 @@ describe('operator screen', () => {
           results: slice,
         })
       }
-      if (pathname === '/api/v1/jobs/lookup/') {
+      if (pathname === '/api/v1/jobs/lookup/' || pathname === '/api/v1/jobs/scan/') {
         const code = parsed.searchParams.get('code')
         const release = world.holdLookup?.[code]
         if (release) await new Promise((resolve) => { release.push(resolve) })
         world.lookupFinished?.push(code)
         const found = Object.values(world.jobs).find((row) => row.job_number === code)
-        return found
-          ? json(200, found)
-          : json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
+        if (pathname === '/api/v1/jobs/lookup/') {
+          return found
+            ? json(200, found)
+            : json(404, { error: { code: 'not_found', message: 'Unknown job.', details: null } })
+        }
+        if (found) {
+          return json(200, {
+            code, outcome: 'job', message: '', job: found, product: null, order: null,
+            choices: [], operation: null, operations: [], quantity_mode: null,
+            suggested_quantity: null, can_create: false,
+          })
+        }
+        if (world.scans?.[code]) return json(200, { code, ...world.scans[code] })
+        return json(200, {
+          code, outcome: 'none',
+          message: `Nothing matches ${code}. Choose the product from the catalogue.`,
+          job: null, product: null, order: null, choices: [],
+          operation: world.scanOperation || { id: 'o', code: 'OP20', name: 'Assemble' },
+          operations: [], quantity_mode: null, suggested_quantity: null, can_create: false,
+        })
+      }
+      if (pathname === '/api/v1/products/') {
+        const term = (parsed.searchParams.get('search') || '').toLowerCase()
+        const rows = (world.products || []).filter((product) => (
+          !term || product.code.toLowerCase().includes(term) || product.name.toLowerCase().includes(term)
+        ))
+        return json(200, page(rows))
+      }
+      if (pathname === '/api/v1/jobs/from-scan/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, body })
+        if (world.scanFailure) {
+          const failure = world.scanFailure
+          world.scanFailure = null
+          return json(failure.status, { error: failure })
+        }
+        if (world.scanReply) return json(world.scanReply.status, world.scanReply.body)
+        const created = job({
+          id: 'job-new',
+          job_number: body.code,
+          product_name: 'Created product',
+          quantity_mode: body.planned_quantity > 1 ? 'BATCH' : 'SINGLE_UNIT',
+          planned_quantity: body.planned_quantity || 1,
+          current_planned_quantity: body.planned_quantity || 1,
+          status: 'IN_PROGRESS',
+          current_session: 'sess-new',
+          current_session_status: 'ACTIVE',
+        })
+        world.jobs[created.id] = created
+        const session = sessionFor(created, 'ACTIVE', 'sess-new')
+        world.station.current_session = session
+        world.station.unfinished_jobs = [...(world.station.unfinished_jobs || []), created]
+        return json(201, {
+          outcome: 'created', message: '', created: true, started: true,
+          job: created, session, events: [],
+        })
       }
       if (pathname.includes('/quality/events')) return json(200, page(world.qualityEvents || []))
       if (pathname.endsWith('/quality/')) {
@@ -406,10 +459,10 @@ describe('operator screen', () => {
 
   it('lays the home screen out for a scan and three job groups', async () => {
     renderScreen()
-    expect(await screen.findByRole('heading', { name: 'Scan or type job number' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Job number or scan')).toHaveFocus()
-    expect(screen.getByPlaceholderText('e.g. JOB-0001')).toBe(screen.getByLabelText('Job number or scan'))
-    expect(screen.getByText('Finding a job selects it. It does not start the job.')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Job, item, or order')).toHaveFocus()
+    expect(screen.getByPlaceholderText('Job, item, or order')).toBe(screen.getByLabelText('Job, item, or order'))
+    expect(screen.getByText(/A job is selected, then Start begins it/)).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Current workstation' })).toHaveTextContent('Bench 1 (ST-01)')
     expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument()
@@ -462,7 +515,7 @@ describe('operator screen', () => {
     expect(await screen.findByRole('button', { name: /J-200/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Back to jobs' }))
 
-    await user.type(screen.getByLabelText('Job number or scan'), 'J-100')
+    await user.type(screen.getByLabelText('Job, item, or order'), 'J-100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
     expect(posts).toHaveLength(0)
@@ -474,7 +527,7 @@ describe('operator screen', () => {
     world.lookupFinished = []
     renderScreen()
     const user = userEvent.setup()
-    const box = await screen.findByLabelText('Job number or scan')
+    const box = await screen.findByLabelText('Job, item, or order')
     await user.type(box, 'J-100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     await waitFor(() => expect(world.holdLookup['J-100']).toHaveLength(1))
@@ -483,11 +536,11 @@ describe('operator screen', () => {
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     await waitFor(() => expect(world.holdLookup.MISSING).toHaveLength(1))
     world.holdLookup.MISSING[0]()
-    expect(await screen.findByText('Unknown job.')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing matches MISSING. Choose the product from the catalogue.')).toBeInTheDocument()
     world.holdLookup['J-100'][0]()
     await waitFor(() => {
       expect(world.lookupFinished).toContain('J-100')
-      expect(screen.getByText('Unknown job.')).toBeInTheDocument()
+      expect(screen.getByText('Nothing matches MISSING. Choose the product from the catalogue.')).toBeInTheDocument()
       expect(screen.queryByRole('heading', { name: 'J-100' })).not.toBeInTheDocument()
     })
     expect(posts).toHaveLength(0)
@@ -1017,7 +1070,7 @@ describe('operator screen', () => {
     expect(posts).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'All jobs' }))
     await user.click(screen.getByRole('button', { name: 'Back to jobs' }))
-    await user.type(screen.getByLabelText('Job number or scan'), 'J-DONE')
+    await user.type(screen.getByLabelText('Job, item, or order'), 'J-DONE')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByRole('heading', { name: 'J-DONE' })).toBeInTheDocument()
     expect(posts).toHaveLength(0)
@@ -1033,5 +1086,104 @@ describe('operator screen', () => {
     renderScreen()
     expect((await screen.findAllByText('Log in.')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /J-100/ })).not.toBeInTheDocument()
+  })
+
+  it('creates and starts a single-unit item from a scan in one tap', async () => {
+    world.scans = {
+      B100: {
+        outcome: 'item', message: '', job: null,
+        product: {
+          id: 'p-b', code: 'WIDGET-B100', name: 'Widget B100',
+          barcode: 'B100', quantity_mode: 'SINGLE_UNIT',
+        },
+        order: null, choices: [],
+        operation: { id: 'o', code: 'OP20', name: 'Assemble' },
+        operations: [], quantity_mode: 'SINGLE_UNIT', suggested_quantity: 1, can_create: true,
+      },
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByRole('heading', { name: 'WIDGET-B100' })).toBeInTheDocument()
+    expect(screen.getByTestId('planned-quantity')).toHaveTextContent('Quantity 1')
+    expect(screen.queryByRole('group', { name: 'Batch quantity' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Create and start' }))
+    expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].url).toContain('/jobs/from-scan/')
+    expect(posts[0].body).toMatchObject({
+      code: 'B100', station: 'st-1', target: 'item', product: 'p-b', planned_quantity: 1, operation: 'o',
+    })
+    expect(posts[0].body).not.toHaveProperty('key')
+  })
+
+  it('asks for a batch quantity and does not send a second create', async () => {
+    world.scans = {
+      A100: {
+        outcome: 'item', message: '', job: null,
+        product: {
+          id: 'p-a', code: 'WIDGET-A100', name: 'Widget A100',
+          barcode: 'A100', quantity_mode: 'BATCH',
+        },
+        order: null, choices: [],
+        operation: { id: 'o', code: 'OP20', name: 'Assemble' },
+        operations: [], quantity_mode: 'BATCH', suggested_quantity: null, can_create: true,
+      },
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    const create = await screen.findByRole('button', { name: 'Create and start' })
+    expect(create).toBeDisabled()
+    expect(screen.getByRole('group', { name: 'Batch quantity' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '1', exact: true }))
+    await user.click(screen.getByRole('button', { name: '2', exact: true }))
+    expect(screen.getByTestId('planned-quantity')).toHaveTextContent('12')
+    await user.click(create)
+    expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].body.planned_quantity).toBe(12)
+    expect(posts[0].body.target).toBe('item')
+  })
+
+  it('selects the open job when the same scan is repeated', async () => {
+    world.scans = {
+      A100: {
+        outcome: 'already_open',
+        message: 'This scan already has an open job at this workstation.',
+        job: job({ id: 'job-1', job_number: 'A100' }),
+        product: null, order: null, choices: [], operation: null, operations: [],
+        quantity_mode: 'BATCH', suggested_quantity: null, can_create: false,
+      },
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByRole('heading', { name: 'A100' })).toBeInTheDocument()
+    expect(screen.getByText('This scan already has an open job at this workstation.')).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('lets the operator pick a product when the scan matches nothing', async () => {
+    world.products = [
+      { id: 'p-b', code: 'WIDGET-B100', name: 'Widget B100', quantity_mode: 'SINGLE_UNIT' },
+    ]
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'NO-SUCH')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByText(/Nothing matches NO-SUCH/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Product'), 'widget')
+    await user.click(await screen.findByRole('button', { name: /WIDGET-B100/ }))
+    expect(screen.getByTestId('planned-quantity')).toHaveTextContent('Quantity 1')
+    await user.click(screen.getByRole('button', { name: 'Create and start' }))
+    expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
+    expect(posts[0].body).toMatchObject({
+      code: 'NO-SUCH', target: 'item', product: 'p-b', planned_quantity: 1,
+    })
   })
 })

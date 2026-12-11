@@ -37,6 +37,17 @@ class CreateJobSerializer(serializers.Serializer):
     order = serializers.UUIDField(required=False, allow_null=True)
 
 
+class ScanCreateSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=64)
+    station = serializers.UUIDField()
+    target = serializers.ChoiceField(choices=["item", "order"])
+    product = serializers.UUIDField(required=False, allow_null=True)
+    order = serializers.UUIDField(required=False, allow_null=True)
+    operation = serializers.UUIDField(required=False, allow_null=True)
+    planned_quantity = serializers.IntegerField(
+        required=False, allow_null=True, validators=[_whole_number])
+
+
 class RevisePlanSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(validators=[_whole_number])
     reason = serializers.CharField(max_length=200)
@@ -189,6 +200,8 @@ class CatalogueSerializer(serializers.Serializer):
     code = serializers.CharField()
     name = serializers.CharField()
     site = serializers.UUIDField()
+    quantity_mode = serializers.CharField(required=False)
+    barcode = serializers.CharField(required=False, allow_blank=True)
 
 
 class ReasonCodeSerializer(serializers.Serializer):

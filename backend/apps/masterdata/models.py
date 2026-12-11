@@ -98,10 +98,31 @@ class Product(SiteScopedModel):
         help_text="Catalogue description. The short name is the first 160 characters. "
                   "Import updates this text, the family and the active flag. It does not "
                   "change the code.")
+    barcode = models.CharField(
+        max_length=64, blank=True, default="",
+        help_text="Optional item barcode. A scan of this value resolves to the item. "
+                  "The item number (code) resolves as well. Blank means there is no "
+                  "separate barcode.")
+    quantity_mode = models.CharField(
+        max_length=16,
+        choices=[("SINGLE_UNIT", "Single unit"), ("BATCH", "Batch")],
+        default="SINGLE_UNIT",
+        help_text="How an operator job for this item is planned. Single-unit jobs start at "
+                  "quantity 1. Batch jobs ask for a quantity.")
 
     class Meta(SiteScopedModel.Meta):
-        constraints = [models.UniqueConstraint(fields=["site", "code"],
-                                               name="uniq_product_site_code")]
+        constraints = [
+            models.UniqueConstraint(fields=["site", "code"], name="uniq_product_site_code"),
+            models.UniqueConstraint(
+                fields=["site", "barcode"],
+                condition=~models.Q(barcode=""),
+                name="uniq_product_site_barcode",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity_mode__in=["SINGLE_UNIT", "BATCH"]),
+                name="product_quantity_mode_valid",
+            ),
+        ]
 
 
 class Operation(SiteScopedModel):

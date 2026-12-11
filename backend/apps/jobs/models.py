@@ -77,6 +77,10 @@ class ProductionJob(models.Model):
     creation_fingerprint = models.CharField(
         max_length=64, blank=True, default="", editable=False,
         help_text="SHA-256 of that request. The same key with a different fingerprint is rejected.")
+    scan_identity = models.CharField(
+        max_length=160, blank=True, default="",
+        help_text="The scan text plus the resolved item or order, when an operator created "
+                  "the job from a scan. A repeat of that scan selects the open job.")
     quality_policy = models.ForeignKey(
         "quality.QualityPolicy",
         on_delete=models.PROTECT,
@@ -96,6 +100,13 @@ class ProductionJob(models.Model):
                                    name="job_planned_quantity_positive"),
             models.CheckConstraint(condition=Q(quantity_mode__in=["SINGLE_UNIT", "BATCH"]),
                                    name="job_quantity_mode_valid"),
+        ]
+        indexes = [
+            models.Index(
+                fields=["scan_identity"],
+                name="job_scan_identity_idx",
+                condition=~Q(scan_identity=""),
+            ),
         ]
 
     def __str__(self):

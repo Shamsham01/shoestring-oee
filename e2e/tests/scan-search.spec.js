@@ -15,11 +15,11 @@ test('a scan selects the job and does not start it', async ({ page }) => {
   await page.getByRole('button', { name: 'All jobs' }).click()
   await page.locator('#scan-job').fill('NO-SUCH-JOB')
   await page.locator('#scan-job').press('Enter')
-  await expect(page.getByText('Unknown job.')).toBeVisible()
+  await expect(page.getByText('Nothing matches NO-SUCH-JOB. Choose the product from the catalogue.')).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'NO-SUCH-JOB' })).toHaveCount(0)
   const lookups = []
   const noteLookup = (response) => {
-    if (response.request().method() !== 'GET' || !response.url().includes('/jobs/lookup/')) return
+    if (response.request().method() !== 'GET' || !response.url().includes('/jobs/scan/')) return
     lookups.push(new URL(response.url()).searchParams.get('code'))
   }
   page.on('response', noteLookup)
@@ -34,7 +34,7 @@ test('a scan selects the job and does not start it', async ({ page }) => {
     scan('NO-SUCH-JOB')
   })
   await expect.poll(() => lookups.includes('E2E-SCAN') && lookups.includes('NO-SUCH-JOB')).toBe(true)
-  await expect(page.getByText('Unknown job.')).toBeVisible()
+  await expect(page.getByText('Nothing matches NO-SUCH-JOB. Choose the product from the catalogue.')).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'E2E-SCAN' })).toHaveCount(0)
   expect(starts).toEqual([])
 })
