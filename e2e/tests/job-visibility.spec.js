@@ -8,6 +8,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await expect(page.getByRole('heading', { name: 'Suspended' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Completed' })).toBeVisible()
 
+  await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-SCAN')
   const active = page.getByRole('button', { name: /E2E-SCAN/ })
   await expect(active).toContainText('Not started')
@@ -18,6 +19,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await expect(active).toContainText('Processed 0')
   await expect(active).toContainText('Remaining 6')
   await page.locator('#job-search').fill('')
+  await page.getByRole('button', { name: 'Back to jobs' }).click()
 
   await findJob(page, 'E2E-OTHER')
   await startJob(page)
@@ -30,6 +32,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   expect(jobFacts('E2E-OTHER').status).toBe('SUSPENDED')
 
   await page.getByRole('button', { name: 'All jobs' }).click()
+  await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-OTHER')
   const held = page.getByRole('button', { name: /E2E-OTHER/ })
   await expect(held).toContainText('Suspended')
@@ -62,12 +65,14 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   expect(jobFacts('E2E-OTHER').events.some((event) => event.type === 'JOB_COMPLETED')).toBe(true)
 
   await page.getByRole('button', { name: 'All jobs' }).click()
+  await page.getByRole('button', { name: 'Back to jobs' }).click()
   await page.locator('#scan-job').fill('E2E-OTHER')
   await page.locator('#scan-job').press('Enter')
   await expect(page.getByRole('heading', { level: 2, name: 'E2E-OTHER' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'All jobs' }).click()
+  await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('')
   await expect(page.getByRole('heading', { name: 'Active' })).toBeVisible()
   await page.route(/\/api\/v1\/jobs\/\?/, (route) => route.abort('failed'))

@@ -41,6 +41,7 @@ test('a scan selects the job and does not start it', async ({ page }) => {
 
 test('search pages on the server and an exact number finds the later job', async ({ page }) => {
   await asOperator(page)
+  await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-PAGE')
   await expect(page.getByRole('button', { name: /E2E-PAGE-001/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /E2E-PAGE-055/ })).toHaveCount(0)

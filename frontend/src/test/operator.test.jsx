@@ -404,6 +404,48 @@ describe('operator screen', () => {
     expect(screen.getByRole('button', { name: 'Change workstation' })).toBeInTheDocument()
   })
 
+  it('lays the home screen out for a scan and three job groups', async () => {
+    renderScreen()
+    expect(await screen.findByRole('heading', { name: 'Scan or type job number' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Job number or scan')).toHaveFocus()
+    expect(screen.getByPlaceholderText('e.g. JOB-0001')).toBe(screen.getByLabelText('Job number or scan'))
+    expect(screen.getByText('Finding a job selects it. It does not start the job.')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Current workstation' })).toHaveTextContent('Bench 1 (ST-01)')
+    expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Suspended' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Completed' })).toBeInTheDocument()
+    expect(await screen.findByTestId('count-active')).toHaveTextContent('2')
+    expect(screen.getByTestId('count-suspended')).toHaveTextContent('0')
+    expect(screen.getByText('No suspended jobs')).toBeInTheDocument()
+    expect(screen.getByText('Paused jobs will be listed here.')).toBeInTheDocument()
+    expect(screen.getByText('No completed jobs')).toBeInTheDocument()
+    const listed = screen.getByRole('button', { name: /J-100/ })
+    expect(listed).toHaveTextContent('Widget')
+    expect(listed).toHaveTextContent('Assemble')
+    expect(listed).toHaveTextContent('Bench 1')
+    expect(listed).toHaveTextContent('Planned 40')
+    expect(listed).toHaveTextContent('Not started')
+  })
+
+  it('groups running actions above suspend and complete', async () => {
+    running()
+    renderScreen()
+    await openJob()
+    const primary = screen.getByRole('group', { name: 'Production actions' })
+    expect(primary).toHaveTextContent('Record output')
+    expect(primary).toHaveTextContent('Report downtime')
+    expect(primary).toHaveTextContent('Record scrap')
+    expect(primary).toHaveTextContent('Record rework')
+    const secondary = screen.getByRole('group', { name: 'Job actions' })
+    expect(secondary).toHaveTextContent('Suspend job')
+    expect(secondary).toHaveTextContent('Complete job')
+    expect(secondary).toHaveTextContent('Switch job')
+    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(screen.getByText('Planned')).toBeInTheDocument()
+    expect(screen.getByText('Remaining')).toBeInTheDocument()
+  })
+
   it('asks an operator to get a supervisor when this device has no workstation', async () => {
     localStorage.clear()
     renderScreen()
@@ -415,8 +457,10 @@ describe('operator screen', () => {
   it('searches open jobs and a scan selects a job without starting it', async () => {
     renderScreen()
     const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Search jobs' }))
     await user.type(await screen.findByLabelText('Search jobs'), 'J-200')
     expect(await screen.findByRole('button', { name: /J-200/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back to jobs' }))
 
     await user.type(screen.getByLabelText('Job number or scan'), 'J-100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
@@ -460,6 +504,7 @@ describe('operator screen', () => {
       station: 'st-1', job: 'job-1', trigger: 'MANUAL', occurred_at: '2026-12-09T10:15:00.000Z',
     })
     expect(screen.getByTestId('progress')).toHaveTextContent('0 of 40')
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
   })
 
   it('pauses, skips the reason, then sets it once and resumes', async () => {
@@ -953,6 +998,7 @@ describe('operator screen', () => {
     }
     renderScreen()
     const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Search jobs' }))
     await user.type(await screen.findByLabelText('Search jobs'), 'J-DONE')
     const listed = await screen.findByRole('button', { name: /J-DONE/ })
     expect(listed).toHaveTextContent('Completed short')
@@ -970,6 +1016,7 @@ describe('operator screen', () => {
     expect(screen.queryByRole('button', { name: 'First-pass accepted' })).not.toBeInTheDocument()
     expect(posts).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'All jobs' }))
+    await user.click(screen.getByRole('button', { name: 'Back to jobs' }))
     await user.type(screen.getByLabelText('Job number or scan'), 'J-DONE')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByRole('heading', { name: 'J-DONE' })).toBeInTheDocument()

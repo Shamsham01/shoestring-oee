@@ -66,6 +66,27 @@ export const IconActivity = () => (
 export const IconJobs = () => (
   <Icon><rect x="6" y="4" width="12" height="16" rx="2" /><path d="M9 4.5h6v2H9zM9 11h6M9 15h4" /></Icon>
 )
+export const IconBarcode = () => (
+  <Icon><path d="M4 6v12M7.5 6v12M11 6v12M14 6v9M17 6v12M20 6v12" /></Icon>
+)
+export const IconSwap = () => (
+  <Icon><path d="M7 7h11M15 4l3 3-3 3M17 17H6M9 14l-3 3 3 3" /></Icon>
+)
+export const IconChevron = () => (
+  <Icon><path d="M9 6l6 6-6 6" /></Icon>
+)
+export const IconPlay = () => (
+  <Icon><circle cx="12" cy="12" r="8" /><path d="M10.5 9.2l4.2 2.8-4.2 2.8z" /></Icon>
+)
+export const IconPause = () => (
+  <Icon><circle cx="12" cy="12" r="8" /><path d="M10 9v6M14 9v6" /></Icon>
+)
+export const IconCheck = () => (
+  <Icon><circle cx="12" cy="12" r="8" /><path d="M8.5 12.2l2.4 2.4 4.6-5" /></Icon>
+)
+export const IconInfo = () => (
+  <Icon><circle cx="12" cy="12" r="8" /><path d="M12 11v4.5M12 8.2h.01" /></Icon>
+)
 export const IconShield = () => (
   <Icon><path d="M12 3l7 3v6c0 4.2-2.8 7.2-7 8.5C7.8 19.2 5 16.2 5 12V6l7-3z" /></Icon>
 )
