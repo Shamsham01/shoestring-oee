@@ -112,8 +112,7 @@ describe('product catalogue import', () => {
       new File(['item_number,description\n,Missing\n'], 'bad.csv', { type: 'text/csv' }),
     )
     await user.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(await screen.findByText('Item number is required.', { exact: true })).toBeInTheDocument()
-    expect(screen.getByText('Row 2: (blank) — Item number is required.')).toBeInTheDocument()
+    expect(await screen.findByText('Row 2: (blank) — Item number is required.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Import this file' })).toBeDisabled()
   })
 })

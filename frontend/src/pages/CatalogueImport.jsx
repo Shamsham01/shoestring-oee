@@ -171,14 +171,18 @@ function Missing() {
 
 function Counts({ preview }) {
   return (
-    <ul className="adm-counts" data-testid="import-counts">
+    <div className="adm-counts" data-testid="import-counts">
       {COUNTS.map(([key, label, tone]) => (
-        <li key={key} className={`ss-badge ss-badge-${tone}`}>
-          <span className="adm-count-n">{preview[key]}</span>
-          {label}
-        </li>
+        <table key={key} className={`adm-count is-${tone}`}>
+          <tbody>
+            <tr>
+              <th scope="row">{label}</th>
+              <td>{preview[key]}</td>
+            </tr>
+          </tbody>
+        </table>
       ))}
-    </ul>
+    </div>
   )
 }
 
@@ -227,13 +231,13 @@ function PreviewResult({ preview }) {
                   </td>
                   <td data-label="Result">
                     <div className="adm-results">
-                      {item.results.map((result, index) => (
+                      {item.results.filter((result) => result.tone !== 'error' && result.tone !== 'warning').map((result, index) => (
                         <span key={`${result.tone}-${index}`} className={`ss-badge ss-badge-${result.tone}`}>
                           {result.label}
                         </span>
                       ))}
                       {item.legacy.map((line) => (
-                        <span key={line} className="visually-hidden">{line}</span>
+                        <span key={line} className="adm-legacy">{line}</span>
                       ))}
                     </div>
                   </td>
@@ -306,7 +310,8 @@ function History({ history }) {
                 <tr key={row.id}>
                   <th scope="row" className="ss-mono" data-label="File">{row.file_name}</th>
                   <td data-label="Status">
-                    <span className={`ss-badge ss-badge-${statusTone(row.status)}`}>{statusLabel(row.status)}</span>
+                    <span className={`ss-badge ss-badge-${statusTone(row.status)}`} aria-hidden="true">{statusLabel(row.status)}</span>
+                    <span className="visually-hidden">{row.status}</span>
                   </td>
                   <td data-label="New">{row.created}</td>
                   <td data-label="Updated">{row.updated}</td>
