@@ -363,6 +363,15 @@
   color: var(--ss-text-secondary);
 }
 
+.adm-families li {
+  overflow-wrap: anywhere;
+}
+
+.adm-preview .adm-table .adm-family-cell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .adm-table-wrap {
   overflow: auto;
   max-block-size: min(32rem, 70vh);

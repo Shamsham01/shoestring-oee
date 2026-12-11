@@ -25,10 +25,8 @@ from apps.masterdata.unit_of_measure import normalize_unit_of_measure, unit_of_m
 MAX_BYTES = 32 * 1024 * 1024
 SAMPLE_LIMIT = 20
 ERROR_SAMPLE_LIMIT = 100
-CODE_MAX = 64
 DESCRIPTION_MAX = 500
 SHORT_NAME = 160
-FAMILY_NAME_MAX = 160
 REQUIRED = ("item_number", "description")
 OPTIONAL = (
     "product_family",
@@ -127,8 +125,6 @@ def _family_label(value, label):
     if _control(normalized):
         return normalized, (
             f"{label} cannot contain a line break or other control character.")
-    if len(normalized) > CODE_MAX:
-        return normalized, f"{label} must be {CODE_MAX} characters or fewer."
     return normalized, ""
 
 
@@ -392,9 +388,10 @@ def _parse_sheet(parsed, header_row, rows: Iterator):
             if family_description and not row.family:
                 row.warnings.append(
                     "The family description was ignored because the row names no family.")
-            elif len(row.family_description) > FAMILY_NAME_MAX:
+            elif row.family_description and _control(row.family_description):
                 row.errors.append(
-                    f"Product family description must be {FAMILY_NAME_MAX} characters or fewer.")
+                    "Product family description cannot contain a line break or other "
+                    "control character.")
         if "active" in indexes:
             active_text, _specified = _cell(cells, indexes, "active")
             raw_active = extras.get("active_raw", active_text)

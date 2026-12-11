@@ -145,6 +145,9 @@ class Station(SiteScopedModel):
 
 
 class ProductFamily(SiteScopedModel):
+    code = models.TextField()
+    name = models.TextField()
+
     class Meta(SiteScopedModel.Meta):
         verbose_name_plural = "product families"
         constraints = [models.UniqueConstraint(fields=["site", "code"],
