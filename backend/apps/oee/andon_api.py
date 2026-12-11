@@ -25,6 +25,8 @@ class _AndonRead(APIView):
 
 
 class AndonViewListView(_AndonRead):
+    http_method_names = ["get", "post", "head", "options"]
+
     def get(self, request):
         site = installation_site()
         rows = AndonView.objects.filter(site=site).order_by("name")
