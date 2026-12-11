@@ -65,6 +65,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await expect(page.getByTestId('progress')).toHaveText('12 of 20')
 
   await page.getByRole('button', { name: 'All jobs' }).click()
+  await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-WALK-D')
   await page.getByRole('button', { name: /E2E-WALK-D/ }).click()
   await page.getByRole('button', { name: 'Start', exact: true }).click()
