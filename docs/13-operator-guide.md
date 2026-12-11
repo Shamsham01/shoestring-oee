@@ -20,9 +20,9 @@ The scan field is the main entry. Type a job number, an item number, an item bar
 
 A job number that already exists opens that job. It does not start. Press the large **Start** button to begin it.
 
-A code that is an item or an order opens a short create step. A single-unit item shows quantity 1. A batch item shows a keypad; enter the quantity. Press **Create and start**. The job is assigned to this workstation and starts. When the code is an order, the job is linked to that order.
+A code that is an item or an order opens a short create step. A single-unit item shows quantity 1. A batch item opens a quantity pad; enter the planned quantity. Press **Create and start**, or **Create and add** to put the job on **My schedule** without starting. When the code is an order, the job is linked to that order.
 
-If the code matches nothing, the screen says so. Search the catalogue, pick the product, set the quantity, and press **Create and start**.
+If the code matches nothing, the screen says so. Search the catalogue, pick the product, set the quantity on the pad, and press **Create and start** or **Create and add**.
 
 Scanning the same item or order again, while that job is still open, selects the job and does not create another. The screen says the scan already has an open job.
 
@@ -34,7 +34,7 @@ A suspended job stays in the list. **Start** on that same job resumes it. The qu
 
 ## Your schedule
 
-**My schedule** is your own list for this workstation. It is the jobs you mean to run, in the order you set. Nothing builds or reorders that list for you.
+**My schedule** splits **Active** jobs (your list for today or for the shift day while that shift is still open) and **History** (finished jobs you had on the list). Nothing builds or reorders the active list for you.
 
 **Add** on a job, **Add to schedule** after a scan of a job that already exists, and **Create and add** for an item or an order each put that job on the list in one action. Adding does not start the job and does not change its status. **Create and start** is still there when you want to start immediately.
 
@@ -50,7 +50,7 @@ The running job screen does not show the list. Before a job is started here, **A
 
 While a job is running, the large buttons are **Record output**, **Report downtime**, **Record scrap** and **Record rework**. **Suspend job** and **Complete job** sit below a line. They are smaller, because they end the work rather than record it. **Switch job** is with them.
 
-**Start** begins the job. The screen says Running and shows recorded time for the job: session elapsed, recorded interruption, and net productive time. Suspended time and time when the job is not running are not included. A recorded interruption is not a confirmed availability loss. Its classification stays unverified. Unverified downtime is excluded from operating time and is shown on its own. It is not treated as 0% Availability.
+**Start** begins the job. The screen says Running and shows recorded time for the job: session elapsed, recorded interruption, and net productive time. Suspended time and time when the job is not running are not included. When you pick an operator-selectable **unplanned** downtime reason, the pause counts immediately against Availability and True OEE. Pauses with no reason or that are still unverified are excluded from operating time and are shown separately. They are not treated as 0% Availability.
 
 ![A job that is running](images/operator/m1a-running.png)
 
@@ -62,7 +62,7 @@ The job list can include other open jobs in this assembly area. That is the same
 
 ![Downtime reasons an operator can choose](images/operator/m1a-downtime-reason.png)
 
-While downtime is in progress the screen says **Downtime in progress**, the reason or that none is recorded yet, the current duration, and **Resume production**. The classification stays unverified.
+While downtime is in progress the screen says **Downtime in progress**, the reason or that none is recorded yet, the current duration, and **Resume production**. Until you choose a reason, the pause stays unverified for OEE.
 
 ![Downtime in progress](images/operator/m1a-downtime.png)
 
@@ -86,9 +86,9 @@ On a single-unit job, **+1** records one unit. The fourth unit on a job planned 
 
 **Record scrap** and **Record rework** are on the work screen. Scrap needs a reason and asks you to confirm. Neither one increases the processed quantity.
 
-On the default policy, explicit confirmation, Record rework means the units need rework. It does not mark them good, and it does not mark the other units good. Unclassified units are not good. Rework accepted and rework scrap stay on the Quality tab.
+New jobs default to **Good by Default**: recorded output is good unless you report scrap or **Record rework** (already reworked and accepted). Use **Record scrap** and **Record rework** on the Work tab; the Quality tab shows the figures.
 
-When a supervisor has selected Good by Default for new jobs, a job created after that selection works differently. Recorded output is good unless scrap or successfully completed rework is reported. Record rework means the units are already reworked and accepted. The other units stay good. A job created earlier keeps explicit confirmation. The Quality tab names which policy the job uses.
+Jobs created under **explicit confirmation** still need first-pass accepted on the Quality tab. Record rework there means the units need rework; it does not mark other units good. Unclassified units are not good. The Quality tab names which policy the job uses.
 
 **Quality** stays for the figures: processed, first-pass accepted, final accepted, scrap, rework, unclassified, and the rates. Unclassified units are not good. First-pass accepted, rework accepted and rework scrap stay on that tab. A finished job shows the figures and does not offer new records.
 
@@ -152,7 +152,7 @@ Signing in does not start a shift. The screen shows the shift the workstation ca
 
 ![Suggested shift and Start my shift](images/operator/shift-start.png)
 
-Starting or selecting a job joins it, including a job created from a scan. There is no extra join step. Target Learning then counts a later quantity confirmation. The bar shows how many valid observations are in, and it names the staffing. Labour minutes are not shown.
+After **Start my shift**, the compact shift bar shows the signing operator's name and the confirmed shift. Starting or selecting a job joins it, including a job created from a scan. There is no extra join step. Target Learning then counts a later quantity confirmation. While Learning mode is active, the bar shows how many valid observations are in out of 10, and it names the staffing. Labour minutes are not shown.
 
 ![A joined job in Learning mode](images/operator/shift-joined-learning.png)
 
@@ -162,9 +162,13 @@ Starting or selecting a job joins it, including a job created from a scan. There
 
 If the job is running and nobody has joined it, the screen says the production is unattended. A period that needs reconciliation is labelled in words.
 
-## True OEE
+## Run performance and True OEE
 
-On a job, under Target Learning, the screen shows True OEE, Availability, Performance, Quality, progress, **ETA at standard**, and **ETA at current pace**. If the shift calendar, an approved standard, or valid quality is missing, that figure says not available. It does not say 0% or 100%. Target Learning's provisional cycle time is not a standard, so ETA at standard says Learning until a person approves one. Nothing on this screen approves a standard. Costs and labour minutes stay off this screen. Unverified downtime is listed separately and is not subtracted from operating time.
+On a running job, the **Run** panel shows True OEE, Availability, Performance, Quality, progress, **ETA at standard**, and **ETA at current pace**. Use **Run** versus **Shift** to switch the KPI scope. **Hourly OEE** is a strip of recent hour buckets when the calendar allows. Compact bars summarise productive time, downtime, and scrap loss for the chosen scope.
+
+If the shift calendar, an approved standard, or valid quality is missing, that figure says not available. It does not say 0% or 100%. Target Learning's rolling time is not a standard until version 1 exists: at **10** valid observations the first standard **auto-activates** (policy `AUTO`), and **ETA at standard** can then use it. Later recalibrations need a supervisor approval; nothing on this screen approves those. Costs and labour minutes stay off this screen. Operator-coded unplanned downtime counts against Availability immediately. Pauses that are still unverified are listed separately and are not subtracted from operating time.
+
+While a standard is active, the Target Learning progress bar is hidden on the work screen.
 
 ## What this screen does not do
 

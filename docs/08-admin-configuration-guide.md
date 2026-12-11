@@ -2,7 +2,7 @@
 
 For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
 
-> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in operator, supervisor, or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is at `/operator`.** A supervisor or administrator chooses the workstation for that device. An operator selects a job from the list, by search, or by scanning its number, and presses Start. Scanning an item or an order can create the job and start it. Scanning a job number by itself does not start the job. The operator screen shows recorded interruption time while a job is paused or running, and a supervisor reviews those records at **Dashboard**. That time is recorded, not a confirmed availability loss. Downtime recording from sensors is not available yet. The operator job screen shows True OEE, Availability, Performance, Quality, and two ETAs. A missing calendar, approved standard, or valid quality is not available, and is not shown as 0% or 100%. Target Learning is on the same job screen: an article with no approved standard shows Learning mode and how many valid observations exist out of 10. A supervisor approves a proposed cycle time at Dashboard → Target Learning. That approval stores a standard for that article. It does not apply the standard to other articles, and ten observations do not approve a standard on their own. A provisional learning value is not a standard. Shift calendars are configured by an administrator (§7). The calendar read does not return an OEE number. True OEE uses that calendar and is not available when it is missing or in conflict. Scrap and rework can be recorded through the API (§9). Items that are not built yet are labelled **Planned**. Nothing labelled Planned can be configured yet.
+> **Read this first: what works today.** You can install the system, secure it, back it up, create users, and maintain master data in the Django admin and in **Administration** screens. **Site organisation** at **Administration → Site organisation** (`/admin/setup`) links **Site → Department → Assembly area → Workstation/line** (§4.1). Operators sign in at **`/operator`**. A supervisor or administrator chooses the workstation for that device. Operators create jobs by default (`JOB_CREATION_ROLES`, §6.1): scan an item or order to create and start (with batch quantity when needed), or scan a job number to select it and press **Start**. They record output, operator-coded downtime, scrap, rework, suspend, and completion. **Report downtime** with an operator-selectable **unplanned** reason counts immediately against Availability and True OEE (`OPERATOR_RECORDED`, §8.2). Pauses with no reason or with a reason that is not operator-selectable unplanned downtime stay unverified until a supervisor or calendar confirms them. The job screen shows True OEE, Availability, Performance, Quality, progress, two ETAs, Target Learning, and a **Run** / **shift** KPI toggle with an hourly OEE strip and compact downtime and scrap loss bars. Missing calendar, standard, or quality inputs show **not available**, not 0% or 100%. **Target Learning** auto-activates the first approved standard at 10 valid observations (policy `AUTO`, §11–§12); later recalibration stays manual. Initial v1 `effective_from` is backdated so mid-job Performance and True OEE can use that standard. Supervisors use **Home**, **Dashboard**, and **Administration → Production orders** (`/admin/orders`). Shift calendars are maintained through the API or Django admin (§7); a React calendar screen is not built yet. Product catalogue import can set optional **unit_cost** and **selling_price** (§5.3). New jobs default to **Good by Default** quality (`GOOD_BY_DEFAULT_V1`); explicit confirmation (`FPY_V1`) remains available (§9). Sensor MQTT downtime is not built (§8.4). Items labelled **Planned** in this guide are not configurable yet.
 
 Status labels used throughout:
 
@@ -46,10 +46,10 @@ Shoestring OEE records what happens on assembly cells (jobs started, paused, qua
 
 | Role | Intended for | Can (today) |
 |---|---|---|
-| Operator | People on the shop floor | Sign in at `/operator`, select a job and record start, pause, quantity and completion |
-| Supervisor | Team leaders | Sign in, create jobs, and open Home. Home shows output, scrap, downtime, and OEE for the site, and can show cost when a price is set. The operator screen does not show cost |
-| Administrator | Whoever configures the system | Sign in; see system status (database, version); import a product catalogue; maintain the shift calendar; create jobs and run production commands through the API; configure other master data in the Django admin |
-| Reporting | People who only read reports | Sign in; dashboards arrive in Phase 9 |
+| Operator | People on the shop floor | Sign in at `/operator`, create jobs from scans when enabled (§6.1), select jobs, run production, record downtime and quality, manage **My schedule**, and read True OEE on the job screen |
+| Supervisor | Team leaders | Sign in, create jobs and production orders, open **Home** and **Dashboard**, approve Target Learning recalibrations, and set the quality policy for new jobs. Home shows output, scrap, downtime, OEE, and optional cost when prices are set. The operator screen does not show cost |
+| Administrator | Whoever configures the system | Sign in; **Site organisation** (`/admin/setup`); import a product catalogue; maintain shift calendars (API or Django admin); configure master data in the Django admin |
+| Reporting | People who only read reports | Sign in; download the Home extract or use `manage.py export` ([§14](08-admin-configuration-guide.md#14-power-bi-integration), [16](16-power-bi.md)) |
 
 A product catalogue is imported at **Administration → Products → Import** (§5.3). Other master data (cells, operations, users and so on) is entered in the **Django admin** screens at `/django-admin/`, which need a separate admin account (§3.2).
 
@@ -259,9 +259,11 @@ To try the system with fictional data first: `docker compose exec backend python
 
 The stored record is still an assembly cell. [15](15-remaining-development-roadmap.md) plans to show the words Assembly Area on screen, and to leave this table's name and any missing cell as they are. No placeholder cell is added. The steps below describe the records that exist today.
 
-### 4.1 Departments, cells and workstations — Implemented (records only)
+### 4.1 Site organisation, departments, assembly areas, and workstations — Implemented
 
-In the Django admin: **Departments** (optional grouping), **Assembly cells** (where work is done) and **Stations** (each shared PC or tablet used to record work, usually at one cell).
+**Administration → Site organisation** (`/admin/setup`) shows the hierarchy **Site → Department → Assembly area → Workstation** (line). You can create and rename departments and assembly areas, assign an assembly area to a department, and link each workstation to an assembly area. A workstation with no assembly area remains valid. The stored model names are still `AssemblyCell` and `Station`; the operator and Home screens say **Assembly area** and **Workstation**.
+
+In the Django admin you can still maintain the same records: **Departments** (optional grouping), **Assembly cells** (assembly areas), and **Stations** (workstations).
 
 | | |
 |---|---|
@@ -333,10 +335,12 @@ An **item number** identifies the product. It is stored as the product code, whi
 | `product_family` | No | A commercial family label (up to 64 characters, with spaces and common punctuation such as `&` and parentheses). A missing column, or a blank cell, leaves a new product unassigned and does not change a family already stored on a product. |
 | `product_family_description` | No | Used only when this file creates that family. An existing family's name is not rewritten. A description with no family code is ignored. |
 | `active` | No | `true`, `false`, `yes`, `no`, `y`, `n`, `1`, or `0`. Blank means active for a new product, and leaves the current flag alone for a product that already exists. |
+| `unit_cost` | No | Positive number, up to four decimal places. Blank on import leaves the cost unchanged. Does not accept 0. |
+| `selling_price` | No | Positive number, up to four decimal places. Blank on import leaves the price unchanged. Does not accept 0. |
 
 A file with only `item_number` and `description` is valid. The header names must match exactly. Upload a `.csv` (UTF-8 with optional BOM, or Windows-encoded CSV from Excel) or an `.xlsx` workbook, at most 32 MB. Unknown columns, a missing required column, a repeated item number, and two different descriptions for one family code in the same file are errors. Empty lines are skipped. The header is row 1. The preview shows the row number of each error and warning, and up to 20 examples of new products, updates, unchanged products, and new families. The browser does not load the rest of the file into the page.
 
-**Update behaviour.** Preview writes nothing. **Import this file** commits the whole file in one transaction, or commits nothing. A product that already has that item number keeps its identifier. Its description, family, and active flag are the only fields this import changes, and the family changes only when the file names one. Products missing from the file stay. Events and completed jobs are not touched. Changing a family does not rewrite historical calculations. A future cycle-time standard has to use the family that was in force when the event happened, not whatever family the product has now. This import does not write that version. Unit cost and selling price are not columns in this file, and an import leaves them as they are.
+**Update behaviour.** Preview writes nothing. **Import this file** commits the whole file in one transaction, or commits nothing. A product that already has that item number keeps its identifier. Its description, family, and active flag are the only fields this import changes, and the family changes only when the file names one. Products missing from the file stay. Events and completed jobs are not touched. Changing a family does not rewrite historical calculations. A future cycle-time standard has to use the family that was in force when the event happened, not whatever family the product has now. This import does not write that version. When `unit_cost` or `selling_price` is present, the import updates that field; when the column is omitted or the cell is blank, the stored value is unchanged.
 
 A commercial family is a grouping for the catalogue. It is not a Target Learning group. A product does not need a family. Nothing in this import requires a family before a future standard can be learned for that item alone. The import does not classify products from descriptions or from the start of the item number, and it does not create a stand-in family. A family is created only when the file names a family that does not exist yet. A later file can assign families; that assignment is reviewed in the preview before it is committed.
 
@@ -397,15 +401,17 @@ In the Django admin: **Production jobs → Add**. An operator, supervisor, or ad
 | Production order | The commercial quantity this job belongs to, if any | empty | Set only when the job is created, and only through the API. Existing jobs stay unassigned | The order's allocated quantity includes this job's current plan | The job's product must be the order's product. The link cannot be moved later | `ORD-100` |
 | External reference | A free-text note. It is not the production order | empty | Optional | None | – | `SO-55120` |
 
-### 6.2 Job behaviour options — Planned (Phase 3)
+### 6.2 Job behaviour options — Implemented
 
-| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+| Option | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
-| Quantity entry method | Whether operators enter "units added" or "total so far" | Both allowed; "units added" shown first | Sites that count from a display totaliser prefer "total so far" | None; both produce the same totals | None (the system converts between them) | Show "total so far" first at a cell with a counter |
-| Planned quantity revisions | Supervisors and administrators change the current plan during production, with a reason. The original is kept (rule R16). See §6.4 | Supervisors and administrators | When the commercial quantity changes | Progress uses the new target | Operators cannot revise. A plan below the quantity already processed is refused and nothing is stored | Order increased from 40 to 48 |
+| Operator job creation | Whether operators may create a job from a scan | **On.** `JOB_CREATION_ROLES` includes `operator`, `supervisor`, and `administrator` in code. Reporting stays refused | Almost never. Changing roles requires a code change, not only `.env` | A repeat scan while a job is open selects that job; it does not create a second | Turning operators off blocks scan-to-create on the floor | Item scan creates one job; order scan links the job |
+| Quantity entry method | Whether operators enter "units added" or "total so far" | Both allowed; **Add units** first on the operator screen | Sites with a totaliser may prefer **Total so far** | None; both produce the same totals | None (the system converts between them) | Cumulative 12 after add 5 stores 12 total |
+| Scan-to-create quantity | When a scan creates a batch job, the operator enters planned quantity on a number pad | Batch products ask for quantity; single-unit defaults to 1 | – | Plan drives progress and learning batch weight | Entering a batch quantity as single-unit jobs overstates sample count | Batch item: enter 50, then **Create and start** |
+| Planned quantity revisions | Supervisors and administrators change the current plan during production, with a reason. The original is kept (rule R16). See §6.4 | Supervisors and administrators | When the commercial quantity changes | Progress uses the new target | A plan below processed quantity is refused | Order increased from 40 to 48 |
 | Completing below plan | The operator screen asks for a reason when the recorded quantity is below the plan. The job is flagged short-closed. The plan itself does not change | Allowed with a reason | – | Flagged jobs are visible in reports | – | Material shortage: 38 of 40 |
 
-Quantity entry (add units or total so far) and finishing below the plan are on the operator screen. Changing the current plan is the supervisor revision in §6.4, not an edit of the original quantity.
+Changing the current plan is the supervisor revision in §6.4 or on **Production orders**, not an edit of the original quantity stored on the job.
 
 ### 6.3 Operator screen — Implemented
 
@@ -422,7 +428,7 @@ People sign in at `/operator` with their own account. The signed-in name stays o
 
 Operators build **My schedule** on that workstation. The list is theirs for the local day, or for the local date a confirmed shift started while that shift is still open. **Add**, **Add to schedule**, and **Create and add** put a job on the list and do not start it or change its status. **Open** and **Start next** use the same start and shift-join actions as the rest of the screen. A completed job is marked done until the operator removes it. Nothing reorders the list except the operator. An imported schedule is still not built.
 
-The screen shows progress against the plan and recorded time: session elapsed, recorded interruption and net productive time. Net productive time leaves out the recorded interruption and does not grow while the job is suspended. A supervisor or administrator opens **Dashboard** to see the total recorded interruption, the number of interruptions, duration by reason, how many have no reason, and how many are still open. Filters are workstation, job number, reason and a date range. These figures are recorded interruptions. They are not confirmed availability losses, and choosing a planned reason does not remove the time. The same Dashboard has a Quality tab. It shows only the figures returned by `/api/v1/quality/summary/`: processed, first-pass accepted, scrap, rework required, rework accepted, final accepted, unresolved, the four rates, and quantity by reason. Its filters are workstation, job number, product, operation, reason and a date range. The operator screen records those dispositions on the job's Quality tab after units are processed. The screen shows the suggested shift, Start my shift, and handover, and Target Learning shows how many valid observations are in. The same job screen shows True OEE, Availability, Performance, Quality, progress, and two ETAs labelled ETA at standard and ETA at current pace. A missing calendar, approved standard, or valid quality is not available, and is not shown as 0% or 100%. Provisional Target Learning is not a standard. Unverified downtime stays out of operating time and is shown separately. The screen does not show labour minutes, costs, sensors, or parallel jobs.
+The screen shows progress against the plan and recorded time: session elapsed, recorded interruption and net productive time. Net productive time leaves out the recorded interruption and does not grow while the job is suspended. A supervisor or administrator opens **Dashboard** to see the total recorded interruption, the number of interruptions, duration by reason, how many have no reason, and how many are still open. Filters are workstation, job number, reason and a date range. These figures are recorded interruptions. Supervisor totals still include operator-coded downtime; Availability on the job screen uses **`OPERATOR_RECORDED`** unplanned pauses immediately (§8.2). The same Dashboard has a Quality tab. It shows only the figures returned by `/api/v1/quality/summary/`: processed, first-pass accepted, scrap, rework required, rework accepted, final accepted, unresolved, the four rates, and quantity by reason. Its filters are workstation, job number, product, operation, reason and a date range. The operator screen records those dispositions on the job's Quality tab after units are processed. The screen shows the suggested shift, Start my shift, and handover, and Target Learning shows how many valid observations are in. The same job screen shows True OEE, Availability, Performance, Quality, progress, and two ETAs labelled ETA at standard and ETA at current pace. A missing calendar, approved standard, or valid quality is not available, and is not shown as 0% or 100%. Provisional Target Learning is not a standard. Unverified downtime stays out of operating time and is shown separately. The screen does not show labour minutes, costs, sensors, or parallel jobs.
 
 Jobs are created in the Django admin, through `/api/v1/jobs/`, or on the operator screen by scanning an item or an order. Day-to-day use is written out in [13-operator-guide.md](13-operator-guide.md).
 
@@ -438,7 +444,7 @@ The order's original quantity does not change. To change the current quantity, a
 
 `GET /api/v1/orders/{id}/quantity/` reports eight numbers. Original ordered and current ordered are the order's own quantities. Allocated is the sum of the jobs' current plans. Processed is what was made. Final accepted and scrap follow each job's quality policy, so a job on explicit confirmation and a job on Good by Default are not added as if they used one policy. Scrap is not treated as demand that has been met. Cancelled is 0; this screen has no cancel action and no automatic close. Outstanding is the current ordered quantity minus final accepted minus cancelled. Processed is shown beside that, and it is not the accepted figure.
 
-Django admin lists orders and revisions and does not edit them. Split, transfer, and merge are not available.
+Supervisors and administrators maintain orders on **Administration → Production orders** (`/admin/orders`): create an order, see allocated and outstanding quantity, list jobs on the order, and revise order or job plans with a reason. Django admin lists orders and revisions read-only. Split, transfer, and merge are not available.
 
 ## 7. Shift Calendar Configuration
 
@@ -492,7 +498,7 @@ In the Django admin: **Reason codes**, kind "Downtime". These rows are not inter
 
 ### 8.2 Pause reason codes — Implemented
 
-In the Django admin: **Reason codes**, kind "Pause". On the operator screen, Report downtime lists the reasons you have marked operator-selectable. The operator can skip and choose once later. The chosen reason is then fixed. The same rows are what `GET /api/v1/interruptions/` groups by. Each reason belongs to one of four fixed classifications. The classification is stored with the pause and stays `UNVERIFIED`. Choosing a planned reason does not remove the time from the interruption total. A shift calendar does not reclassify the pause. Unverified downtime is excluded from operating time and is returned separately.
+In the Django admin: **Reason codes**, kind "Pause". On the operator screen, **Report downtime** lists the reasons you have marked operator-selectable. The operator can skip and choose once later. The chosen reason is then fixed. The same rows are what `GET /api/v1/interruptions/` groups by. Each reason belongs to one of four fixed classifications. When the operator chooses an operator-selectable reason classified as **unplanned downtime** or **temporary pause**, the pause is stored as **`OPERATOR_RECORDED`** and counts immediately against Availability and True OEE (§13). Pauses with no reason, with **unknown** classification, or with **planned non-production** stay **`UNVERIFIED`** until the calendar or a supervisor confirms them; unverified time is excluded from operating time and is returned separately. Choosing a planned reason does not remove the time from supervisor interruption totals. A shift calendar does not by itself reclassify an already-recorded pause.
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
@@ -504,14 +510,16 @@ In the Django admin: **Reason codes**, kind "Pause". On the operator screen, Rep
 
 Generic examples already loaded with the example site, keeping the original four codes: Waiting for material (`P-MAT`), Equipment fault (`P-FLT`), Short personal break (`P-BRK`), Planned team briefing (`P-MTG`, not operator-selectable), Tooling issue (`P-TOOL`), Quality investigation (`P-QLT`), Waiting for instructions (`P-INS`), Other / Unknown (`P-UNK`). `P-UNK` stays in the unverified review label even after it is chosen. Add site reasons in the admin. Do not replace these codes with a site's own names in the example file.
 
-The four classifications, and how they are intended to affect OEE once that is built. Nothing here changes a metric in this release. Recommend approving unplanned-downtime and temporary-pause reasons for operators, and leaving planned non-production off the operator list. An operator who can choose a planned reason only attaches that review label. This release still counts the time. Exclusion from availability waits for a calendar or a supervisor confirmation, and that exclusion is not built.
+The four classifications and how they affect OEE today:
 
-| Classification | Typical reasons | Intended treatment during scheduled production |
+| Classification | Typical reasons | Treatment during scheduled production |
 |---|---|---|
-| Planned non-production | Team meeting, planned cleaning | Excluded only when the calendar or a supervisor confirms it |
-| Unplanned downtime | Breakdown, waiting for parts | Reduces Availability |
-| Temporary pause | Short personal break | Reduces Availability |
-| Unknown interruption | No reason given | Reduces Availability and is flagged |
+| Planned non-production | Team meeting, planned cleaning | Stays unverified if the operator selects it; excluded from operating time only when the calendar or a supervisor confirms it |
+| Unplanned downtime | Breakdown, waiting for parts | **`OPERATOR_RECORDED`** when operator-selectable; reduces Availability immediately |
+| Temporary pause | Short personal break | **`OPERATOR_RECORDED`** when operator-selectable; reduces Availability immediately |
+| Unknown interruption | No reason given, or **Skip for now** | Stays **`UNVERIFIED`**; excluded from operating time until classified |
+
+Recommend approving unplanned-downtime and temporary-pause reasons for operators, and leaving planned non-production off the operator list unless you want operators to attach that label without immediate calendar confirmation.
 
 ### 8.3 Suspend reason codes — Implemented
 
@@ -552,27 +560,27 @@ The example site uses generic names, not a customer's codes: Damaged component, 
 | Risks if set wrongly | "Other" used for most entries makes the data useless. A reason pointed at the wrong disposition is refused when someone tries to use it. |
 | Example | Scrap `DMG` "Damaged component", category Material. |
 
-### 9.2 Quality definition for OEE — Planned (Phase 7)
+### 9.2 Quality definition for OEE — Implemented
 
 | | |
 |---|---|
-| What it will do | Chooses how the Quality part of OEE is calculated (rule R6). |
-| Recommended default | **First Pass Yield** (good first time ÷ processed). Final yield (including successfully reworked units) is always shown alongside. |
-| When to change it | Only if your industry's convention requires a different, clearly labelled definition. |
-| Effect on production metrics | Changing to final yield raises Quality (rework no longer counts as a loss). |
-| Risks if set wrongly | Comparing sites using different definitions is misleading; the definition is printed next to every OEE figure for that reason. |
-| Example | 10 processed, 8 good first time, 2 reworked and accepted: FPY 80 %, final yield 100 %. |
+| What it does | Chooses how the Quality part of OEE is calculated (rule R6). The engine definition is **`FPY_V1`**: first-pass good ÷ processed, using each job's quality policy version for the good count. **`GOOD_BY_DEFAULT_V1`** jobs contribute reported first-pass good (processed − scrap − successfully reworked). **`FPY_V1`** (explicit confirmation) jobs use recorded first-pass accepted; unclassified units are not good. Final yield is always shown alongside where quality is shown. |
+| Recommended default | **Good by Default** for new jobs (§9.3). Explicit confirmation remains available for sites that require inspection-confirmed first-pass events. |
+| When to change it | Select explicit confirmation on **Dashboard → Quality** when new jobs should wait for first-pass accepted records. Existing jobs keep the policy stamped at creation. |
+| Effect on production metrics | Good by Default raises Quality on jobs that record output without separate first-pass confirmations. Mixed filters show each policy separately; they are not blended. |
+| Risks if set wrongly | Comparing explicit and Good by Default jobs as one yield misstates quality; the policy version is printed beside the figures. |
+| Example | Explicit: 10 processed, 8 first-pass accepted → Quality 80 %. Good by Default: 10 processed, 1 scrap, 1 successfully reworked → reported first-pass good 8 → Quality 80 %. |
 
 ### 9.3 Quality policy — Implemented
 
 A supervisor or administrator chooses the policy for **jobs created from now**. The screen is **Dashboard**, then **Quality**, under "Policy for new jobs". The same choice is `POST /api/v1/quality/policy/` with `{"code": "EXPLICIT_CONFIRMATION"}` or `{"code": "GOOD_BY_DEFAULT"}`. The server sets the effective time. A client cannot backdate it. Django admin lists the rows and cannot add, edit, or delete them.
 
-The installation default is explicit confirmation, version `FPY_V1`, effective 1970-01-01 UTC. Every job created before a change keeps that stamp. Selecting a policy inserts a new row. It does not change a job that already exists, and it does not recalculate quality already recorded.
+The installation began with explicit confirmation (`FPY_V1`, effective 1970-01-01 UTC). **Good by Default** (`GOOD_BY_DEFAULT_V1`) is now the default for jobs created after that policy was selected (migration and supervisor selection). Every job keeps the policy version stamped at creation. Selecting a policy inserts a new row with the server time. It does not change an existing job or recalculate recorded quality.
 
 | | |
 |---|---|
-| What it does | Chooses how a new job's quality figures are read. Explicit confirmation waits for first-pass accepted, rework required, and the rework outcome. Good by Default treats recorded output as good unless scrap or successfully completed rework is reported. |
-| Recommended default | Explicit confirmation (`FPY_V1`). |
+| What it does | Chooses how a new job's quality figures are read. Explicit confirmation waits for first-pass accepted, rework required, and the rework outcome. Good by Default treats recorded output as good unless scrap or successfully completed rework is reported, with inline **Record scrap** and **Record rework** on the operator Work tab. |
+| Recommended default | **Good by Default** (`GOOD_BY_DEFAULT_V1`). Select explicit confirmation when inspection-confirmed first-pass events are required. |
 | When to change it | When the site wants output to count as good without a separate first-pass accepted record. |
 | Effect on production metrics | Good by Default reports first-pass good as processed minus scrap minus successfully reworked, and final good as processed minus scrap. The screen names the version. A filter that contains both policies shows each policy on its own and does not blend the yields. OEE is not calculated. |
 | Risks if set wrongly | A job keeps the policy it was created under. Changing the selection does not correct an existing job. Comparing the two versions as if they were one yield misstates quality. |
@@ -598,27 +606,29 @@ OEE Performance uses the job's working time, never total labour minutes. Labour 
 
 ## 11. Target Learning Configuration
 
-**Partly implemented.** Rule R9. The operator job screen shows Learning mode and valid observations out of the minimum (default 10) when that article has no approved standard. A running job can mark rework time; that marker adds no processed quantity and does not change quality counts. Supervisors accept or reject a flag, and the observation stays stored. The options below are environment settings, not a form on this screen. Automatic approval is refused. Official OEE is not calculated.
+**Implemented** for capture, flags, proposals, and the operator progress bar (rule R9). The operator job screen shows **Learning mode** and valid observations out of **`LEARNING_MIN_OBSERVATIONS`** (default **10**) while no approved standard applies to that job's article (product, operation, assembly area, staffing). A running job can mark rework time; that marker adds no processed quantity and does not change quality counts. Supervisors accept or reject flagged timings on **Dashboard → Target Learning**; rejected flags stay stored.
 
-| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+| Option | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
-| Outlier detection | Flags unusually fast or slow timings for review | On, using robust statistical bands | Tighten for very stable processes | Flagged timings do not affect targets until reviewed | Too tight: many timings wait for review. Too loose: bad timings skew targets | – |
-| Suspected interruption threshold | Flags timings that probably include an unrecorded stop | Planned | – | As above | – | – |
-| Exclude rework time | Leaves rework out of learned targets | On | – | Targets reflect normal work | – | – |
-| Who may review | Accept or reject flagged timings | Supervisors | – | – | – | – |
+| `LEARNING_MIN_OBSERVATIONS` | Valid observations required before a **first** standard can activate | **10** | Stable processes may need more before trusting a median | Until v1 exists, Performance and ETA at standard stay in Learning | Too low: a noisy median becomes the standard | 10 valid batch or unit observations |
+| `LEARNING_STATISTIC` | How the proposed cycle time is calculated | **median** | Very stable lines may use **mean** | Affects the proposed milliseconds | Mean is sensitive to outliers even when flagged | median of last valid observations |
+| Outlier detection | Flags unusually fast or slow timings (MAD bands) | On (`LEARNING_OUTLIER_METHOD=mad`) | Adjust `LEARNING_OUTLIER_K` if needed | Flagged timings are excluded from the proposal until accepted | Too tight: many timings wait for review | – |
+| Exclude rework time | Leaves marked rework out of learned duration | On | – | Targets reflect normal work | – | – |
+| Who may review flags | Accept or reject flagged timings | Supervisors | – | – | – | – |
 
-Flagged timings are never deleted automatically. A batch counts as one timing, however many units it contains.
+Flagged timings are never deleted automatically. A batch counts as one observation, however many units it contains.
 
 ## 12. Standard Approval
 
-**Partly implemented.** Rules R10 and R15. A supervisor approves one proposed cycle time for the exact article (product, operation, assembly area, and staffing). The previous version is not changed. Ten observations do not approve a standard. Fallback levels in the table are not enabled. No observation resolves to a standard. Performance is not calculated.
+**Implemented** for v1 auto-activation and manual recalibration (rules R10 and R15). When **10** valid observations exist for an article with **no** approved standard yet, the system creates **version 1** with policy **`AUTO`** (no supervisor click). That version's **`effective_from`** is backdated to the earliest relevant production on open jobs for that product and operation so quantities already recorded on the same job can resolve Performance and True OEE. **Later** proposals (recalibration) stay **manual**: a supervisor approves or rejects at **Dashboard → Target Learning**. The rolling observed time never overwrites an approved version. Family and operation fallbacks (§5.2, R15 amendment) are not enabled unless approved separately.
 
-| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+| Option | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
-| Approval policy | How learned targets become official | **Manual**: a supervisor approves each new target | Automatic and hybrid policies come later | Performance uses only approved targets | – | – |
-| Fallback levels | Where to look when a product has no target of its own: (1) product, (2) product family, (3) operation at the cell, then learning mode | All levels on; family level only for families marked equivalent (§5.2) | Turn off a level you do not trust | More jobs get a Performance figure | Fallbacks hide that a product has no measured target; the source is always shown | – |
+| First standard (v1) | Becomes official after enough valid observations | **Auto** (`AUTO` on version 1) | Only by changing product behaviour in code; env `LEARNING_APPROVAL_POLICY` must stay `MANUAL` for recalibration paths | Performance and ETA at standard use the approved milliseconds | Approving a bad v1 manually before review is still possible if a proposal was wrong | 10 valid observations → v1 at 95 s/unit |
+| Recalibration (v2+) | New proposed cycle time after more production | **Manual** supervisor approval | When the process genuinely changes | OEE for past periods keeps the version effective then | Approving without reviewing flags skews Performance | Supervisor approves 88 s/unit as v2 |
+| Fallback levels | Where to look when no product-specific standard exists | Not enabled (Learning mode) | After R15 amendment approval (§5.2) | More jobs would get Performance from a fallback | Wrong fallback hides that the product was never measured | – |
 
-Approved targets are versioned. Approving a new one never changes past OEE results.
+Approved targets are versioned. Approving a new version never changes historical OEE that already cited an older version.
 
 ## 13. OEE Calculation Rules
 
@@ -627,7 +637,7 @@ Approved targets are versioned. Approving a new one never changes past OEE resul
 - **Planned Production Time** = scheduled shift time minus scheduled breaks and agreed planned stops.
 - **Availability** = time actually producing ÷ Planned Production Time.
 - **Performance** = (approved standard time × units processed) ÷ time actually producing. It is blank when there is no approved target (no guessing).
-- **Quality** = First Pass Yield by default (§9.2).
+- **Quality** = First Pass Yield definition `FPY_V1`, using each job's policy for the good count (§9.2).
 - **OEE** = Availability × Performance × Quality.
 
 Results affected by unresolved system outages are marked **provisional** (rule R13). There are no settings here other than those in §§7–12.
@@ -709,17 +719,18 @@ Synthetic examples. Settings marked *(planned)* cannot be configured yet.
 
 ### A. Manual single-unit assembly
 
-A small cell building control boxes one at a time, two shared tablets, no scanners, one day shift.
+A small cell building control boxes one at a time, two shared tablets, optional USB scanner, one day shift.
 
 | Area | Setting |
 |---|---|
 | Installation | `HTTP_BIND=0.0.0.0`, `DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,oee-pi.local`, HTTPS with an IT-issued certificate |
-| Cells and stations | Cell `ASSY-1`; stations `TAB-1`, `TAB-2` with cell `ASSY-1`; scan-to-start off *(planned)* |
-| Products | Family `CTRL` (not equivalent *(planned)*), products `CTRL-S`, `CTRL-L`; operation `OP20` "Final assembly" |
-| Jobs | Quantity mode single unit, planned quantity 1 |
-| Calendar *(planned)* | Mon–Fri 07:30–16:00; breaks 10:00–10:15 and 12:30–13:00 |
-| Downtime reasons | `MAT` Waiting for material, `QRY` Engineering query, `TOOL` Tool fault; `MTG` Team meeting as a planned stop |
-| Learning *(planned)* | Manual approval; staffing-aware on (sometimes two people build large boxes) |
+| Site organisation | Department `ASSY`, area `ASSY-1`, workstations `TAB-1`, `TAB-2` linked to `ASSY-1` |
+| Products | Family `CTRL` (family equivalence off), products `CTRL-S`, `CTRL-L`; operation `OP20` "Final assembly" |
+| Jobs | Operators scan item to create (qty 1); job number scan selects then **Start** |
+| Calendar | Mon–Fri 07:30–16:00 via API or Django admin; breaks 10:00–10:15 and 12:30–13:00 |
+| Downtime reasons | `MAT` operator-selectable unplanned; `MTG` planned non-production, not operator-selectable |
+| Quality | Good by Default for new jobs; scrap on Work tab |
+| Learning | v1 auto at 10 observations; recalibration manual |
 | Backups | Daily timer, USB drive, `--keep 14` |
 
 ### B. Batch manufacturing
@@ -728,12 +739,13 @@ Batches of 50–500 sleeves, two shifts, travellers with barcodes, counts entere
 
 | Area | Setting |
 |---|---|
-| Cells and stations | Cells `PRESS-1`, `PACK-1`; one PC per cell with a USB barcode scanner; scan-to-start on for `PRESS-1` *(planned)* |
-| Jobs | Quantity mode batch; planned quantity from the order |
-| Quantity entry *(planned)* | "Total so far" shown first; handover count prompt on |
-| Calendar *(planned)* | 06:00–14:00 and 14:00–22:00, Mon–Fri |
-| Scrap and rework reasons | Scrap `DMG` Damaged component, `MAT` Material defect; rework `ASM` Assembly defect |
-| Quality *(planned)* | First Pass Yield in OEE, final yield shown |
+| Cells and stations | Areas `PRESS-1`, `PACK-1`; one PC per area with USB scanner; operators create batch jobs with quantity pad |
+| Jobs | Quantity mode batch; planned quantity from scan or order |
+| Quantity entry | **Add units** and **Total so far**; confirm when above plan |
+| Calendar | 06:00–14:00 and 14:00–22:00, Mon–Fri |
+| Scrap and rework reasons | Scrap `DMG`, `MAT`; rework `ASM` on Work tab |
+| Quality | Good by Default; OEE Quality uses `FPY_V1` definition with reported first-pass good |
+| Orders | Supervisor maintains `ORD-500` on `/admin/orders`; jobs allocate to the order |
 | Backups | Daily to a NAS share, `--keep 30`, monthly copy kept for a year |
 
 ### C. Automated production with sensors
@@ -757,15 +769,19 @@ A semi-automatic machine with a Digital Shoestring sensing module detecting stop
 | `TLS_HSTS_MAX_AGE` | `0`, raise after HTTPS proves reliable | Implemented |
 | Reporting database account | Disabled | Implemented |
 | Backups | Daily, off the SD card, `--keep 14`, weekly `--full` check | Implemented (timer optional) |
-| Scan-to-start | Off | Planned |
-| Active jobs per workstation | 1 (fixed; parallel production not scheduled) | Planned (Phase 3a) |
-| Operator-selectable pause reasons | Off until approved per reason | Planned (Phase 3a) |
-| Quantity entry | Both methods; "units added" first | Planned |
-| Planned-quantity revisions | Supervisors and administrators | Planned |
-| Operators choosing planned-stop pause reasons | Not allowed | Planned |
-| Staffing-aware learning | On | Planned |
-| Standard approval | Manual | Planned |
-| Family-level fallback | Off per family until marked equivalent | Planned |
-| OEE Quality | First Pass Yield | Planned |
-| Product unit cost and selling price | Blank. Do not enter 0 | Implemented |
+| Operator job creation | `operator,supervisor,administrator` in `JOB_CREATION_ROLES` | Implemented |
+| Scan job number | Select job; **Start** begins (scan-to-start only for item/order create) | Implemented |
+| Active jobs per workstation | 1 (fixed; parallel production not scheduled) | Implemented |
+| Operator-selectable pause reasons | Off per reason until approved in Django admin | Implemented |
+| Operator-coded unplanned downtime | Counts against Availability when `OPERATOR_RECORDED` | Implemented |
+| Quantity entry | Both methods; "add units" first on operator screen | Implemented |
+| Planned-quantity revisions | Supervisors and administrators (API and `/admin/orders`) | Implemented |
+| Quality policy for new jobs | Good by Default (`GOOD_BY_DEFAULT_V1`); explicit (`FPY_V1`) available | Implemented |
+| Target Learning v1 | Auto at 10 valid observations (`AUTO`) | Implemented |
+| Target Learning recalibration | Manual supervisor approval | Implemented |
+| Family-level fallback | Off per family until marked equivalent | Planned (R15 amendment) |
+| OEE Quality definition | `FPY_V1` with per-job policy good counts | Implemented |
+| Product unit cost and selling price | Blank in admin; optional import columns | Implemented |
 | Site and workstation labour cost per hour | Blank. A workstation rate overrides the site rate | Implemented |
+| Site organisation UI | `/admin/setup` | Implemented |
+| Shift calendar React admin | API and Django admin only | Planned |
