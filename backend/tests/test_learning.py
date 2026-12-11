@@ -9,6 +9,7 @@ supervisor approval.
 import json
 import uuid
 from datetime import UTC, datetime, time, timedelta
+from unittest import mock
 
 import pytest
 from django.utils import timezone
@@ -424,12 +425,16 @@ def test_manual_recalibration_effective_from_is_forward_only(job, station, actor
         _quantity(actor, session, 1, start + timedelta(seconds=60 * (index + 1)), now)
     first = StandardVersion.objects.get()
     first_effective = first.effective_from
-    before_manual = timezone.now()
-    later = before_manual + timedelta(seconds=5)
-    _quantity(actor, session, 1, later, later)
-    second, created = approve_proposal(
-        actor=reviewer, idempotency_key=key(),
-        proposal_id=ProposedStandard.objects.get(status=ProposedStandard.Status.PROPOSED).id)
+    approve_moment = timezone.now()
+    with mock.patch("apps.standards.activation.timezone.now") as activate_now:
+        activate_now.return_value = approve_moment + timedelta(seconds=10)
+        _quantity(
+            actor, session, 1, approve_moment - timedelta(seconds=30), approve_moment)
+        before_manual = activate_now.return_value
+        second, created = approve_proposal(
+            actor=reviewer, idempotency_key=key(),
+            proposal_id=ProposedStandard.objects.get(
+                status=ProposedStandard.Status.PROPOSED).id)
     assert created is True
     assert second.version_number == 2
     assert second.policy == "MANUAL"
