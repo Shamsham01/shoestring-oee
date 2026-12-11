@@ -104,7 +104,13 @@ def start_shift(*, operator, workstation, shift_id, at=None):
 
 
 def join_job(*, operator, job, workstation=None, at=None):
-    """Join a job on the shift already started. Does not start production."""
+    """Join a job on the shift already started. Does not start production.
+
+    When this operator started the current session during this shift, the job
+    interval begins at that session. The join request arrives a moment later,
+    and that gap is not an unstaffed period. The shift itself is not moved
+    earlier, and a session someone else started is not claimed.
+    """
 
     moment = _moment(at)
     job = _job(job)
@@ -125,17 +131,18 @@ def join_job(*, operator, job, workstation=None, at=None):
             raise ParticipationError(
                 "The participation time is before this shift started.",
                 code="end_before_start", status_code=400)
-        if anchor.job_id is None and moment == anchor.started_at:
+        cover_from = _joined_start(operator, anchor, job, moment)
+        if anchor.job_id is None and cover_from == anchor.started_at:
             anchor.job = job
             anchor.data_quality = _quality_at_start(anchor)
             _save(anchor)
             return anchor
         if anchor.job_id is None:
-            anchor.ended_at = moment
+            anchor.ended_at = cover_from
             anchor.data_quality = _quality(anchor)
             anchor.save(update_fields=["ended_at", "data_quality"])
         row = ParticipationInterval(
-            operator=operator, scheduled_shift=anchor.scheduled_shift, started_at=moment,
+            operator=operator, scheduled_shift=anchor.scheduled_shift, started_at=cover_from,
             workstation=anchor.workstation, job=job,
             data_quality=DataQuality.CONFIRMED)
         row.data_quality = _quality_at_start(row)
@@ -300,6 +307,24 @@ def _require_confirmation(suggestion, shift_id):
             "Confirm the shift the calendar suggested. A different shift was not stored.",
             code="shift_not_suggested", status_code=409,
             details={"suggested_shift": suggestion["shift"]})
+
+
+def _joined_start(operator, anchor, job, moment):
+    """When this operator's own session start should open the job interval."""
+
+    session = job.state.current_session
+    if session is None or session.state not in (SessionState.ACTIVE, SessionState.PAUSED):
+        return moment
+    if session.station_id != anchor.workstation_id or session.started_by_id != operator.pk:
+        return moment
+    if session.started_at >= moment or session.started_at < anchor.started_at:
+        return moment
+    already = ParticipationInterval.objects.filter(
+        operator=operator, job_id=job.id, started_at__lt=moment, ended_at__gt=session.started_at,
+    ).exists()
+    if already:
+        return moment
+    return session.started_at
 
 
 def _same_workstation(job, anchor, workstation):

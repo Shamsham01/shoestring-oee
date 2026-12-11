@@ -741,6 +741,45 @@
   font-weight: 600;
 }
 
+.op-learning-staffing {
+  margin-top: 0.65rem;
+}
+
+.op-shift-status {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.op-shift-note {
+  margin: 0;
+  color: var(--ss-text-secondary);
+}
+
+.op-shift-error {
+  margin: 0;
+  color: var(--ss-error-text);
+  font-weight: 700;
+}
+
+.op-shift-start,
+.op-shift-end {
+  min-block-size: 56px;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.op-unattended,
+.op-reconcile {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--ss-warning);
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-warning-bg);
+  color: var(--ss-warning-text);
+  font-weight: 700;
+}
+
 .op-learning progress {
   appearance: none;
   -webkit-appearance: none;
@@ -778,7 +817,10 @@
   .op-scan-field,
   .op-saved,
   .op-downtime,
-  .op-learning {
+  .op-learning,
+  .op-shift,
+  .op-unattended,
+  .op-reconcile {
     border: 1px solid CanvasText;
   }
 
