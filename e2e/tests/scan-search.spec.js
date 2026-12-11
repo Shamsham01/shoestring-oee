@@ -42,7 +42,16 @@ test('a scan selects the job and does not start it', async ({ page }) => {
 test('search pages on the server and an exact number finds the later job', async ({ page }) => {
   await asOperator(page)
   await page.getByRole('button', { name: 'Search jobs' }).click()
+  const filtered = page.waitForResponse((response) => {
+    const url = response.url()
+    return response.ok()
+      && url.includes('/api/v1/jobs/')
+      && url.includes('status=active')
+      && url.includes('search=E2E-PAGE')
+      && url.includes('page=1')
+  })
   await page.locator('#job-search').fill('E2E-PAGE')
+  await filtered
   await expect(jobCard(page, 'E2E-PAGE-001')).toBeVisible()
   await expect(jobCard(page, 'E2E-PAGE-055')).toHaveCount(0)
   const page2 = await page.request.get('/api/v1/jobs/?status=active&search=E2E-PAGE&page=2')
