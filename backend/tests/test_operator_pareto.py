@@ -5,11 +5,35 @@ from unittest import mock
 
 import pytest
 
+from apps.jobs.actor import Actor
+from apps.masterdata.models import ReasonCode, Station
 from apps.oee.operator import operator_panel
 
 from .test_interruptions import _event, _pause, _reason, _resume, _start
 from .test_oee_api import AS_OF, _days, _plan, _standard
 from .test_production_api import login
+
+
+@pytest.fixture
+def station(site):
+    return Station.objects.create(site=site, code="ST-PARETO", name="Pareto bench")
+
+
+@pytest.fixture
+def operator(make_user):
+    return Actor(make_user("op-pareto", "operator"))
+
+
+@pytest.fixture
+def reasons(site):
+    def make(code, name, classification, selectable=True):
+        return ReasonCode.objects.create(
+            site=site, kind="PAUSE", code=code, name=name, description=f"{name}.",
+            category="Example", classification=classification, operator_selectable=selectable)
+
+    return {
+        "material": make("P-MAT", "Waiting for material", "UNPLANNED_DOWNTIME"),
+    }
 
 
 @pytest.mark.django_db
