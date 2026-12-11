@@ -90,6 +90,10 @@ code {
   min-height: 44px;
 }
 
+.ss-touch {
+  min-height: 48px;
+}
+
 .btn-secondary,
 .btn-outline-primary,
 .btn-outline-secondary {

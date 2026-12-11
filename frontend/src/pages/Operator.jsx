@@ -12,6 +12,7 @@ import {
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
+import LearningStatus from '../operator/LearningStatus'
 import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
 import ScanDraft from '../operator/ScanFlow'
 import { loadStation, saveStation } from '../operator/queue'
@@ -69,6 +70,7 @@ function applyResult(queryClient, station, result) {
   if (result.quality) queryClient.setQueryData(['quality', result.job.id], result.quality)
   queryClient.invalidateQueries({ queryKey: ['quality', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['quality-events', result.job.id] })
+  queryClient.invalidateQueries({ queryKey: ['learning', result.job.id] })
 }
 
 function Modal({ open, labelledBy, children, onDismiss }) {
@@ -242,6 +244,11 @@ export default function Operator() {
     queryKey: ['quality-reasons'],
     queryFn: ({ signal }) => api.qualityReasons({}, signal),
     enabled: qualityNeeded,
+  })
+  const learningQuery = useQuery({
+    queryKey: ['learning', selectedId],
+    queryFn: ({ signal }) => api.learningJob(selectedId, signal),
+    enabled: Boolean(selectedId) && Boolean(job),
   })
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
@@ -499,9 +506,20 @@ export default function Operator() {
                 session: sessionIdFor(job, detail),
                 pauseEvent: job.open_pause?.pause_event,
               })}
+              learning={learningQuery.data}
+              onReworkTime={async (path) => {
+                const outcome = await commands.perform(path, {
+                  session: sessionIdFor(job, detail),
+                })
+                if (outcome?.ok) {
+                  queryClient.invalidateQueries({ queryKey: ['learning', job.id] })
+                  setSaved('Saved.')
+                }
+              }}
               onRefresh={() => {
                 jobQuery.refetch()
                 stationQuery.refetch()
+                learningQuery.refetch()
                 if (tab === 'quality') {
                   qualityQuery.refetch()
                   qualityEventsQuery.refetch()
@@ -924,7 +942,7 @@ function JobPanel({
   onSwitch, onReason, onRefresh,
   onRecordQuality, history, historyError, historyLoading,
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
-  qualityReasons, qualityReasonsError,
+  qualityReasons, qualityReasonsError, learning, onReworkTime,
 }) {
   const reworkAction = job.quality_policy === 'GOOD_BY_DEFAULT'
     ? QUALITY_ACTIONS.rework_completed
@@ -964,6 +982,7 @@ function JobPanel({
           <div><dt>Processed</dt><dd>{job.processed_total}</dd></div>
           <div><dt>Remaining</dt><dd>{remainingQuantity(job)}</dd></div>
         </dl>
+        <LearningStatus learning={learning} />
       </div>
       {job.status === 'SUSPENDED' && (
         <p className="op-note-block">This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it. The quantity already recorded stays with it.</p>
@@ -1037,6 +1056,16 @@ function JobPanel({
                 >
                   Record rework
                 </Button>
+                {mode === 'active' && learning && !learning.open_rework && (
+                  <Button type="button" variant="outline-primary" onClick={() => onReworkTime('/learning/rework-time/start/')} disabled={blocked}>
+                    Start rework time
+                  </Button>
+                )}
+                {sessionOpen && learning?.open_rework && (
+                  <Button type="button" variant="outline-primary" onClick={() => onReworkTime('/learning/rework-time/end/')} disabled={blocked}>
+                    End rework time
+                  </Button>
+                )}
                 {mode === 'paused' && !job.open_pause?.reason && (
                   <Button type="button" variant="outline-primary" onClick={onReason} disabled={blocked}>Choose a reason</Button>
                 )}
