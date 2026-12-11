@@ -78,7 +78,7 @@ planned-quantity revision      event history ──► corrections ──► rec
 
 ### 3.2 New projection tables (`apps.jobs`)
 
-The tables below are the structure of the engine state contract. The jobs projector writes them in the same transaction as the events they derive from, and `rebuild_projections` empties and rebuilds them by `sequence` ([§3.4](#34-event-ordering)). The runtime role gets `SELECT`, `INSERT` and `UPDATE` on `JobState` and `WorkstationState`, and ordinary DML including `DELETE` on `ProductionSession` and `PauseInterval`, through `apply_db_privileges`. It cannot `DELETE` the two state rows. A `BEFORE UPDATE` trigger on `JobState` refuses a `current_planned_quantity` that is not the job's `planned_quantity`. Milestone 3b must add a maintenance flag the runtime role cannot set before a revised plan may be stored; the trigger has no bypass until then. `reset` and the plan-lock copy write the job's own planned quantity, which the trigger allows. The reporting role gets `SELECT`.
+The tables below are the structure of the engine state contract. The jobs projector writes them in the same transaction as the events they derive from, and `rebuild_projections` empties and rebuilds them by `sequence` ([§3.4](#34-event-ordering)). The runtime role gets `SELECT`, `INSERT` and `UPDATE` on `JobState` and `WorkstationState`, and ordinary DML including `DELETE` on `ProductionSession` and `PauseInterval`, through `apply_db_privileges`. It cannot `DELETE` the two state rows. A `BEFORE UPDATE` trigger on `JobState` allows `current_planned_quantity` only when it equals the latest `PLAN_REVISED` payload, or the job's original `planned_quantity` when there is no such event. There is no setting the runtime can turn on to store a different number. A rebuild writes that authorised plan in one update. The original column stays locked once any event exists. The reporting role gets `SELECT`.
 
 `JobState` and `WorkstationState` are not created by the projector. An `AFTER INSERT` trigger creates one row for every new job (`NOT_STARTED`) and every new workstation (idle), including bulk and raw inserts, and migration `jobs 0003` creates the rows for jobs and workstations that already exist. A missing row is a fault ([§3.3](#33-engine-state-contract)).
 
@@ -328,14 +328,24 @@ Phase 3a does not assign users to sites. The database is one site. If more than 
 
 | Method and path | Role | Milestone |
 |---|---|---|
-| `POST /jobs/` | roles in `JOB_CREATION_ROLES` (default supervisor and administrator; operator not allowed in 3a, 3a-D5) | 3a |
-| `POST /jobs/{id}/planned-quantity/` `{quantity, reason}` | supervisor | 3b |
+| `POST /jobs/` | roles in `JOB_CREATION_ROLES` (default supervisor and administrator; operator not allowed in 3a, 3a-D5). Optional `order` links the new job to a production order of the same product and site. The plan counts toward that order's allocated quantity. | 3a |
+| `POST /jobs/{id}/planned-quantity/` `{quantity, reason}` | supervisor or administrator. Idempotency-Key. Stores one `PLAN_REVISED` event. The original column stays. Operators receive 403. | M3a |
+| `POST /orders/` | supervisor or administrator. Body: `order_number`, `product`, `planned_quantity`, optional `source` (`MANUAL` or `SYSTEM`), `external_reference`, `due_date`, `priority`. Idempotency-Key. | M3a |
+| `GET /orders/` | operator and above. Search by order number or external reference. Page size 50. | M3a |
+| `GET /orders/{id}/` | operator and above. The order plus its quantity summary. | M3a |
+| `GET /orders/{id}/jobs/` | operator and above. Each job's own plan and processed quantity. | M3a |
+| `GET /orders/{id}/quantity/` | operator and above. `original_ordered`, `current_ordered`, `allocated`, `processed`, `final_accepted`, `scrap`, `outstanding`, `cancelled`. | M3a |
+| `POST /orders/{id}/planned-quantity/` `{quantity, reason}` | supervisor or administrator. Idempotency-Key. Appends one revision. The original ordered quantity stays. | M3a |
 | `POST /events/{id}/void/` `{reason}` | supervisor | 3b |
 | `POST /quantity-events/{id}/shift-attribution/` `{parts, reason}` | supervisor | Phase 4 |
 | `GET /recovery/intervals/?status=UNRESOLVED` | supervisor | 3c |
 | `POST /recovery/intervals/{id}/reconcile/` | supervisor | 3c |
 
 Station settings and reason codes stay in the Django admin in Phase 3 (administrator).
+
+Order and plan-revision commands use the same session authentication and CSRF check as the other commands. A repeated `Idempotency-Key` with the same body returns the stored row and `Idempotent-Replayed: true`. A different body for that key is `409 idempotency_conflict`. More than one site returns `409 multiple_sites`.
+
+The quantity summary is not a stored second plan. `original_ordered` is the order's original quantity. `current_ordered` is the original, or the latest order revision. `allocated` is the sum of the linked jobs' current plans. `processed` is the sum of processed quantity and is not accepted quantity. `final_accepted` and `scrap` are summed from each job under that job's own policy: explicit confirmation uses first-pass good plus rework accepted, and Good by Default uses processed minus scrap. Scrap is not fulfilled demand. `cancelled` is 0. `outstanding` is `current_ordered - final_accepted - cancelled`. A job revision does not change `jobs_productionjob.planned_quantity`. It appends `PLAN_REVISED` and the projection's current plan follows that event.
 
 ### 7.4 Quality (operator records, supervisor reads the summary)
 
@@ -528,7 +538,7 @@ CI keeps all existing jobs (secret scan, backend, frontend, Compose, upgrade, ar
 6. Tests per §17 (except 3b/3c rows); the smoke test extended with one full job flow through nginx.
 7. Admin guide sections 6 (jobs), 8 (pause reasons) and the workstation part of 4 move from "planned" to "implemented".
 
-**Explicitly out of scope for 3a:** OEE, ETA, Target Learning, downtime module, quality dispositions, calendars, shifts and shift attribution, team participation and handover prompts, planned-quantity revisions, scan-to-start, parallel sessions, supervisor corrections, recovery mode, badge/PIN identification and shared-workstation sessions, MQTT and sensors.
+**Explicitly out of scope for 3a:** OEE, ETA, Target Learning, downtime module, quality dispositions, calendars, shifts and shift attribution, team participation and handover prompts, planned-quantity revisions, scan-to-start, parallel sessions, supervisor corrections, recovery mode, badge/PIN identification and shared-workstation sessions, MQTT and sensors. M3a later added the production order and the authorised plan revision. The rest of this list is unchanged.
 
 The ordered PR slices, test plan and acceptance criteria are in [11](11-phase-3a-implementation-plan.md).
 

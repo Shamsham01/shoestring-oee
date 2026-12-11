@@ -34,6 +34,12 @@ class CreateJobSerializer(serializers.Serializer):
     planned_quantity = serializers.IntegerField(
         required=False, allow_null=True, validators=[_whole_number])
     external_reference = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    order = serializers.UUIDField(required=False, allow_null=True)
+
+
+class RevisePlanSerializer(serializers.Serializer):
+    quantity = serializers.IntegerField(validators=[_whole_number])
+    reason = serializers.CharField(max_length=200)
 
 
 class StartSerializer(serializers.Serializer):
@@ -156,6 +162,7 @@ class JobSerializer(serializers.Serializer):
     quality_policy = serializers.CharField()
     quality_policy_version = serializers.CharField()
     quality_policy_effective_at = serializers.DateTimeField()
+    order = serializers.UUIDField(allow_null=True)
 
 
 class CommandResponseSerializer(serializers.Serializer):

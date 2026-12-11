@@ -225,6 +225,12 @@ The earlier plan below, including a product-to-operation table and a separate hi
 
 **Business objective.** A site can track one commercial quantity as an order, do the work as one or more jobs at one or more workstations, and still have a single processed total.
 
+**M3a status.** The order and the authorised plan revision are in one pull request. `ProductionOrder` is new. `ProductionJob.order` is nullable. Existing jobs are not given an order, and no event is rewritten. A job revision is a `PLAN_REVISED` event. An order revision is an append-only row. The original quantities stay. The current plan cannot fall below the quantity already processed, and an order's current plan cannot fall below the sum of its jobs' current plans. Two revisions of the same order lock the order row, so one does not overwrite the other. The same idempotency key stores one result.
+
+The quantity summary is computed, not stored as a second plan. `original_ordered` and `current_ordered` are the order's own columns. `allocated` is the sum of the jobs' current plans. `processed` is the sum of processed quantity and is not accepted quantity. `final_accepted` and `scrap` use each job's own quality policy (explicit confirmation or Good by Default). Scrap is not fulfilled demand. `cancelled` is 0. `outstanding` is `current_ordered - final_accepted - cancelled`. The earlier sketch that outstanding is the current plan minus processed is not the summary.
+
+Not in this pull request: schedule import, transfer, split, merge, automatic close, scan-to-start, calendars, Target Learning, and OEE. The schema leaves room for a later split of remaining plan by allowing many jobs on one order. It does not add a split command or a split column.
+
 **Definitions, matching the code that exists.**
 - A **production order** is the planned commercial quantity. It is new.
 - A **production job** is one execution of a product and operation with its own planned quantity and its own events. This is today's `ProductionJob`.

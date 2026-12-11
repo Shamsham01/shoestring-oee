@@ -68,6 +68,9 @@ class EventType(models.TextChoices):
     EVENT_VOIDED = "EVENT_VOIDED"
     SESSION_SUSPENDED = "SESSION_SUSPENDED"
     PAUSE_REASON_SET = "PAUSE_REASON_SET"
+    # Authorised job-plan revision. The quantity columns stay empty: this is not
+    # production. The new plan is payload.planned_quantity.
+    PLAN_REVISED = "PLAN_REVISED"
 
 
 class EventSource(models.TextChoices):
