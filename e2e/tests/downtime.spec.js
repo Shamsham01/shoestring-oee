@@ -8,7 +8,11 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
   await startJob(page)
   await expect(page.getByTestId('recorded-elapsed')).toBeVisible()
   await expect(page.getByTestId('recorded-net')).toBeVisible()
-  await expect(page.locator('main')).not.toContainText(/\bOEE\b/)
+  const oee = page.getByTestId('run-oee')
+  await expect(oee).toContainText('Not available')
+  await expect(oee).not.toContainText('%')
+  await expect(page.getByTestId('run-availability')).toContainText('Not available')
+  await expect(page.getByTestId('run-performance')).toContainText('Not available')
 
   await page.getByRole('button', { name: 'Report downtime' }).click()
   const reason = page.locator('dialog')

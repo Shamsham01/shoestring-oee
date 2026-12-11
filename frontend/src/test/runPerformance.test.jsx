@@ -1,0 +1,105 @@
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import RunPerformancePanel from '../operator/RunPerformancePanel'
+
+function factor(numerator, denominator, extra = {}) {
+  return { available: true, numerator, denominator, reason: null, ...extra }
+}
+
+function availableRun() {
+  return {
+    oee: factor(21, 50),
+    availability: factor(300, 400, { planned_minutes: 400, operating_minutes: 300 }),
+    performance: factor(20, 25, { ideal_minutes: 20, operating_minutes: 25 }),
+    quality: factor(7, 10),
+    unverified_downtime_seconds: 0,
+    eta_at_standard: {
+      available: true,
+      reason: null,
+      finish_at: '2026-06-02T10:45:00+00:00',
+      assumes_no_further_downtime: false,
+    },
+    eta_at_current_pace: {
+      available: true,
+      reason: null,
+      finish_at: '2026-06-02T10:50:00+00:00',
+      assumes_no_further_downtime: true,
+    },
+    progress: { done: 10, planned: 20, remaining: 10 },
+  }
+}
+
+function clock(iso) {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
+  }).format(new Date(iso))
+}
+
+describe('RunPerformancePanel', () => {
+  it('shows the three factors beside true OEE and the two ETAs', () => {
+    render(<RunPerformancePanel result={availableRun()} />)
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('42%')
+    expect(screen.getByTestId('run-availability')).toHaveTextContent('75%')
+    expect(screen.getByTestId('run-availability')).toHaveTextContent('300 of 400 min')
+    expect(screen.getByTestId('run-performance')).toHaveTextContent('80%')
+    expect(screen.getByTestId('run-performance')).toHaveTextContent('20 of 25 min')
+    expect(screen.getByTestId('run-quality')).toHaveTextContent('70%')
+    expect(screen.getByTestId('run-quality')).toHaveTextContent('7 of 10')
+    expect(screen.queryByText('Not available')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
+    expect(screen.getByTestId('eta-standard')).toHaveTextContent(clock('2026-06-02T10:45:00+00:00'))
+    expect(screen.getByTestId('eta-pace')).toHaveTextContent(clock('2026-06-02T10:50:00+00:00'))
+    expect(screen.getByText('assumes no more downtime')).toBeInTheDocument()
+    const progress = screen.getByRole('progressbar', { name: 'Progress 10 of 20' })
+    expect(progress).toHaveAttribute('value', '10')
+    expect(progress).toHaveAttribute('max', '20')
+    expect(screen.queryByText(/cost|price|labour|labor/i)).not.toBeInTheDocument()
+  })
+
+  it('shows Not available with a reason and never a zero for missing data', () => {
+    render(<RunPerformancePanel result={{
+      oee: { available: false, numerator: 0, denominator: 1, reason: 'no_approved_standard' },
+      availability: {
+        available: false, numerator: 0, denominator: 1, reason: 'no_planned_production_time',
+      },
+      performance: {
+        available: false, numerator: 0, denominator: 1, reason: 'no_approved_standard',
+      },
+      quality: { available: false, numerator: null, denominator: null, reason: 'quality_invalid' },
+      eta_at_standard: { available: false, reason: 'learning', finish_at: null },
+      eta_at_current_pace: { available: false, reason: 'no_output', finish_at: null },
+      progress: { done: 0, planned: 20, remaining: 20 },
+    }} />)
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('run-oee')).not.toHaveTextContent(/%/)
+    expect(screen.getByTestId('run-availability')).toHaveTextContent('No shift calendar')
+    expect(screen.getByTestId('run-performance')).toHaveTextContent('No approved standard')
+    expect(screen.getByTestId('run-quality')).toHaveTextContent('Quality data is not valid')
+    expect(screen.getByTestId('eta-standard')).toHaveTextContent('Learning')
+    expect(screen.getByTestId('eta-standard')).not.toHaveTextContent('Not available')
+    expect(screen.getByTestId('eta-pace')).toHaveTextContent('No output yet')
+    expect(screen.getByText('assumes no more downtime')).toBeInTheDocument()
+    expect(screen.queryByText('0%')).not.toBeInTheDocument()
+    expect(screen.queryByText('100%')).not.toBeInTheDocument()
+  })
+
+  it('shows a real full availability and recorded unverified downtime separately', () => {
+    render(<RunPerformancePanel result={{
+      ...availableRun(),
+      availability: factor(400, 400, { planned_minutes: 400, operating_minutes: 400 }),
+      unverified_downtime_seconds: 30 * 60,
+    }} />)
+    expect(screen.getByTestId('run-availability')).toHaveTextContent('100%')
+    expect(screen.getByTestId('unverified-downtime')).toHaveTextContent('Unverified')
+    expect(screen.getByTestId('unverified-downtime')).toHaveTextContent('30 min')
+  })
+
+  it('renders nothing while the result is still loading and no percent when the read fails', () => {
+    const { container, rerender } = render(<RunPerformancePanel result={null} />)
+    expect(container).toBeEmptyDOMElement()
+    rerender(<RunPerformancePanel result={null} failed />)
+    expect(screen.getByRole('region', { name: 'True OEE' })).toHaveTextContent('Not available')
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+  })
+})

@@ -820,7 +820,10 @@
   .op-learning,
   .op-shift,
   .op-unattended,
-  .op-reconcile {
+  .op-reconcile,
+  .run-factor,
+  .run-eta,
+  .run-unverified {
     border: 1px solid CanvasText;
   }
 

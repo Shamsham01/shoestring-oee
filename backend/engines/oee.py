@@ -1,0 +1,596 @@
+"""Availability, Performance, Quality, OEE, and ETA.
+
+Nothing in this module imports Django. Planned production time is an input from
+the calendar read model: this module does not invent it from job duration.
+A missing input is not-available, with a reason code. It is not 0 and it is not 1.
+
+Operating time is planned production time minus verified losses. A pause counts
+as a loss only when ``verified`` is true and the time lies inside planned
+production. ``planned_reason`` is ignored. An operator's choice of a planned
+reason does not shrink planned time and does not, by itself, remove time.
+Overlapping pauses are one interval (their union). Unverified pauses are
+reported separately and do not reduce operating time.
+
+Performance uses processed quantity times the approved standard version
+effective at that instant. A Target Learning rolling value is not a standard.
+Quality is ``FPY_V1`` from ``engines.quality``. OEE is the product of the three
+factors, and only when each one is available. The two ETAs are separate
+results. Neither is an OEE figure.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from fractions import Fraction
+
+from engines.quality import Counts, account
+
+DEFINITION = "OEE_V1"
+QUALITY_DEFINITION = "FPY_V1"
+
+NO_PLANNED_PRODUCTION_TIME = "no_planned_production_time"
+CALENDAR_CONFLICT = "calendar_conflict"
+NO_APPROVED_STANDARD = "no_approved_standard"
+NO_OPERATING_TIME = "no_operating_time"
+NO_PROCESSED_QUANTITY = "no_processed_quantity"
+QUALITY_INVALID = "quality_invalid"
+LEARNING = "learning"
+NO_OUTPUT = "no_output"
+NO_PRODUCTIVE_TIME = "no_productive_time"
+
+_BLOCKING_QUALITY = frozenset({
+    "dispositions_exceed_processed",
+    "rework_outcomes_exceed_rework_required",
+})
+_OK = "ok"
+_MISSING = "missing"
+_CONFLICT = "conflict"
+
+
+@dataclass(frozen=True)
+class Span:
+    start: datetime
+    end: datetime
+
+
+@dataclass(frozen=True)
+class Pause:
+    """One recorded pause. ``planned_reason`` does not change the calculation."""
+
+    start: datetime
+    end: datetime
+    verified: bool
+    planned_reason: bool = False
+
+
+@dataclass(frozen=True)
+class Output:
+    occurred_at: datetime
+    product_id: str
+    operation_id: str
+    quantity: int
+    cell_id: str | None = None
+    staffing: str | None = None
+
+
+@dataclass(frozen=True)
+class Standard:
+    version_id: str
+    product_id: str
+    operation_id: str
+    cycle_milliseconds: int
+    effective_from: datetime
+    cell_id: str | None = None
+    staffing: str | None = None
+
+
+@dataclass(frozen=True)
+class Remaining:
+    product_id: str
+    operation_id: str
+    quantity: int
+    cell_id: str | None = None
+    staffing: str | None = None
+
+
+@dataclass(frozen=True)
+class Scope:
+    """One workstation period or one job run. The same functions serve both."""
+
+    calendar_status: str
+    planned_production: tuple[Span, ...]
+    bounds: Span
+    pauses: tuple[Pause, ...]
+    outputs: tuple[Output, ...]
+    standards: tuple[Standard, ...]
+    quality: Counts
+    session_spans: tuple[Span, ...]
+    done: int
+    planned_quantity: int
+    remaining: tuple[Remaining, ...]
+    as_of: datetime
+    future_planned: tuple[Span, ...]
+    rolling_cycle_milliseconds: int | None = None
+
+
+@dataclass(frozen=True)
+class Factor:
+    available: bool
+    value: Fraction | None
+    reason: str | None
+    planned_seconds: int | None = None
+    operating_seconds: int | None = None
+    verified_loss_seconds: int = 0
+    unverified_downtime_seconds: int = 0
+    ideal_milliseconds: int | None = None
+    standard_version_ids: tuple[str, ...] = ()
+    coverage_numerator: int | None = None
+    coverage_denominator: int | None = None
+    final_yield: Fraction | None = None
+
+
+@dataclass(frozen=True)
+class Estimate:
+    name: str
+    available: bool
+    reason: str | None
+    finish_at: datetime | None
+    remaining_productive_seconds: int | None
+    assumes_no_further_downtime: bool
+
+
+@dataclass(frozen=True)
+class Progress:
+    done: int
+    planned: int
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.planned - self.done)
+
+
+@dataclass(frozen=True)
+class Result:
+    calendar_status: str
+    availability: Factor
+    performance: Factor
+    quality: Factor
+    oee: Factor
+    unverified_downtime_seconds: int
+    eta_at_standard: Estimate
+    eta_at_current_pace: Estimate
+    progress: Progress
+
+
+def availability(calendar_status: str, planned: tuple[Span, ...], pauses: tuple[Pause, ...],
+                 bounds: Span) -> Factor:
+    """Operating time over planned production time.
+
+    Planned spans are trusted as the calendar's planned production. This
+    function does not shrink them when a pause carries a planned reason.
+    """
+
+    unverified = _overlap_seconds(_open(pauses, verified=False), (bounds,))
+    if calendar_status == _CONFLICT:
+        return _unavailable(CALENDAR_CONFLICT, unverified_downtime_seconds=unverified)
+    if calendar_status != _OK:
+        return _unavailable(
+            NO_PLANNED_PRODUCTION_TIME, unverified_downtime_seconds=unverified)
+    inside = _clip_spans(planned, (bounds,))
+    planned_seconds = _seconds(inside)
+    if planned_seconds <= 0:
+        return _unavailable(
+            NO_PLANNED_PRODUCTION_TIME, unverified_downtime_seconds=unverified)
+    verified_loss = _overlap_seconds(_open(pauses, verified=True), inside)
+    verified_loss = min(verified_loss, planned_seconds)
+    operating = planned_seconds - verified_loss
+    return Factor(
+        available=True,
+        value=Fraction(operating, planned_seconds),
+        reason=None,
+        planned_seconds=planned_seconds,
+        operating_seconds=operating,
+        verified_loss_seconds=verified_loss,
+        unverified_downtime_seconds=unverified,
+    )
+
+
+def performance(operating: Factor, outputs: tuple[Output, ...], standards: tuple[Standard, ...],
+                rolling_cycle_milliseconds: int | None = None) -> Factor:
+    """Ideal time over operating time.
+
+    ``rolling_cycle_milliseconds`` is accepted so a caller can show that a
+    Target Learning value was in hand. It is never read. With no processed
+    quantity there is nothing to put a standard against, so the factor is
+    not-available rather than 0.
+    """
+
+    # Kept on the signature so callers can pass a rolling value and see it ignored.
+    _ = rolling_cycle_milliseconds
+    if not operating.available or operating.operating_seconds is None:
+        return _unavailable(operating.reason or NO_OPERATING_TIME)
+    if operating.operating_seconds <= 0:
+        return _unavailable(NO_OPERATING_TIME)
+    total = 0
+    covered = 0
+    ideal_ms = 0
+    version_ids: list[str] = []
+    missing = False
+    for output in outputs:
+        if output.quantity <= 0:
+            continue
+        total += output.quantity
+        version = resolve_standard(standards, output.product_id, output.operation_id,
+                                   output.occurred_at, output.cell_id, output.staffing)
+        if version is None:
+            missing = True
+            continue
+        covered += output.quantity
+        ideal_ms += output.quantity * version.cycle_milliseconds
+        if version.version_id not in version_ids:
+            version_ids.append(version.version_id)
+    if total == 0:
+        return _unavailable(NO_PROCESSED_QUANTITY)
+    if missing:
+        return Factor(
+            available=False,
+            value=None,
+            reason=NO_APPROVED_STANDARD,
+            operating_seconds=operating.operating_seconds,
+            ideal_milliseconds=None,
+            standard_version_ids=tuple(version_ids),
+            coverage_numerator=covered,
+            coverage_denominator=total,
+        )
+    return Factor(
+        available=True,
+        value=Fraction(ideal_ms, operating.operating_seconds * 1000),
+        reason=None,
+        operating_seconds=operating.operating_seconds,
+        ideal_milliseconds=ideal_ms,
+        standard_version_ids=tuple(version_ids),
+        coverage_numerator=covered,
+        coverage_denominator=total,
+    )
+
+
+def quality_factor(counts: Counts) -> Factor:
+    """First-pass good over processed, under ``FPY_V1``.
+
+    Unclassified units stay in the denominator and out of the numerator.
+    """
+
+    reported = account(counts)
+    if any(flag in _BLOCKING_QUALITY for flag in reported["flags"]):
+        return _unavailable(QUALITY_INVALID)
+    ratio = reported["first_pass_yield"]
+    if ratio is None:
+        return _unavailable(NO_PROCESSED_QUANTITY)
+    final = reported["final_yield"]
+    final_yield = None if final is None else Fraction(final["numerator"], final["denominator"])
+    return Factor(
+        available=True,
+        value=Fraction(ratio["numerator"], ratio["denominator"]),
+        reason=None,
+        final_yield=final_yield,
+    )
+
+
+def official_oee(availability_factor: Factor, performance_factor: Factor,
+                 quality: Factor) -> Factor:
+    """The product of the three factors, only when each one is available."""
+
+    factors = (availability_factor, performance_factor, quality)
+    if any(not factor.available or factor.value is None for factor in factors):
+        reasons = []
+        for factor in factors:
+            if not factor.available and factor.reason and factor.reason not in reasons:
+                reasons.append(factor.reason)
+        return _unavailable(reasons[0] if reasons else NO_OPERATING_TIME)
+    value = Fraction(1)
+    for factor in factors:
+        value *= factor.value
+    return Factor(available=True, value=value, reason=None)
+
+
+def resolve_standard(standards: tuple[Standard, ...], product_id: str, operation_id: str,
+                     at: datetime, cell_id: str | None, staffing: str | None) -> Standard | None:
+    """The approved version in force at ``at`` for this product and operation.
+
+    A later version does not apply before its ``effective_from``. A version for
+    a different cell or staffing is not a fallback. A rolling average is not
+    consulted here.
+    """
+
+    candidates = [
+        row for row in standards
+        if row.product_id == product_id
+        and row.operation_id == operation_id
+        and row.cycle_milliseconds > 0
+        and row.effective_from <= at
+    ]
+    candidates = _narrow(candidates, cell_id, "cell_id")
+    candidates = _narrow(candidates, staffing, "staffing")
+    if not candidates:
+        return None
+    return max(candidates, key=lambda row: (row.effective_from, row.version_id))
+
+
+def eta_at_standard(as_of: datetime, remaining: tuple[Remaining, ...],
+                    standards: tuple[Standard, ...],
+                    future_planned: tuple[Span, ...]) -> Estimate:
+    """Remaining quantity at the approved standard, walked onto the calendar.
+
+    Breaks are the gaps between planned-production spans. Absent with reason
+    ``learning`` when any remaining quantity has no approved standard.
+    """
+
+    pending = tuple(row for row in remaining if row.quantity > 0)
+    if not pending:
+        return Estimate("eta_at_standard", True, None, as_of, 0, False)
+    need_ms = 0
+    for row in pending:
+        version = resolve_standard(
+            standards, row.product_id, row.operation_id, as_of, row.cell_id, row.staffing)
+        if version is None:
+            return Estimate("eta_at_standard", False, LEARNING, None, None, False)
+        need_ms += row.quantity * version.cycle_milliseconds
+    finish = _project(as_of, need_ms, future_planned)
+    if finish is None:
+        return Estimate(
+            "eta_at_standard", False, NO_PLANNED_PRODUCTION_TIME, None, None, False)
+    return Estimate(
+        "eta_at_standard", True, None, finish, need_ms // 1000, False)
+
+
+def eta_at_current_pace(as_of: datetime, remaining_quantity: int, done: int,
+                        productive_seconds: int) -> Estimate:
+    """Remaining quantity at the run's average rate. Downtime is already out.
+
+    The finish is ``as_of`` plus that productive time. It assumes no further
+    downtime, and it does not consult the calendar. Absent when nothing has
+    been produced yet.
+    """
+
+    if done <= 0:
+        return Estimate("eta_at_current_pace", False, NO_OUTPUT, None, None, True)
+    if productive_seconds <= 0:
+        return Estimate("eta_at_current_pace", False, NO_PRODUCTIVE_TIME, None, None, True)
+    remaining_ms = remaining_quantity * productive_seconds * 1000 // done
+    finish = as_of + timedelta(milliseconds=remaining_ms)
+    return Estimate(
+        "eta_at_current_pace", True, None, finish, remaining_ms // 1000, True)
+
+
+def productive_seconds(session_spans: tuple[Span, ...], pauses: tuple[Pause, ...]) -> int:
+    """Session time with every recorded pause removed once (the union)."""
+
+    elapsed = _seconds(session_spans)
+    paused = _overlap_seconds(_open(pauses, verified=None), session_spans)
+    return max(0, elapsed - paused)
+
+
+def evaluate(scope: Scope) -> Result:
+    """One OEE result and two ETAs for a period or a job run."""
+
+    avail = availability(
+        scope.calendar_status, scope.planned_production, scope.pauses, scope.bounds)
+    perf = performance(
+        avail, scope.outputs, scope.standards, scope.rolling_cycle_milliseconds)
+    qual = quality_factor(scope.quality)
+    oee = official_oee(avail, perf, qual)
+    pace_seconds = productive_seconds(scope.session_spans, scope.pauses)
+    remaining_qty = sum(max(0, row.quantity) for row in scope.remaining)
+    return Result(
+        calendar_status=scope.calendar_status if scope.calendar_status in {
+            _OK, _MISSING, _CONFLICT} else _MISSING,
+        availability=avail,
+        performance=perf,
+        quality=qual,
+        oee=oee,
+        unverified_downtime_seconds=avail.unverified_downtime_seconds,
+        eta_at_standard=eta_at_standard(
+            scope.as_of, scope.remaining, scope.standards, scope.future_planned),
+        eta_at_current_pace=eta_at_current_pace(
+            scope.as_of, remaining_qty, scope.done, pace_seconds),
+        progress=Progress(done=scope.done, planned=scope.planned_quantity),
+    )
+
+
+def to_public_dict(result: Result) -> dict:
+    """JSON-ready numbers. Not-available factors have null numerators, not 0 or 1."""
+
+    return {
+        "definition": DEFINITION,
+        "calendar_status": result.calendar_status,
+        "availability": _factor_dict(result.availability, minutes=(
+            "planned_seconds", "operating_seconds")),
+        "performance": _performance_dict(result.performance),
+        "quality": _quality_dict(result.quality),
+        "oee": _ratio_dict(result.oee),
+        "unverified_downtime_seconds": result.unverified_downtime_seconds,
+        "unverified_downtime_minutes": result.unverified_downtime_seconds // 60,
+        "eta_at_standard": _estimate_dict(result.eta_at_standard),
+        "eta_at_current_pace": _estimate_dict(result.eta_at_current_pace),
+        "progress": {
+            "done": result.progress.done,
+            "planned": result.progress.planned,
+            "remaining": result.progress.remaining,
+        },
+    }
+
+
+def _unavailable(reason: str, unverified_downtime_seconds: int = 0) -> Factor:
+    return Factor(
+        available=False, value=None, reason=reason,
+        unverified_downtime_seconds=unverified_downtime_seconds)
+
+
+def _narrow(candidates: list[Standard], wanted: str | None, field: str) -> list[Standard]:
+    if wanted is None:
+        return [row for row in candidates if getattr(row, field) is None]
+    specific = [row for row in candidates if getattr(row, field) == wanted]
+    if specific:
+        return specific
+    return [row for row in candidates if getattr(row, field) is None]
+
+
+def _open(
+    pauses: tuple[Pause, ...], verified: bool | None,
+) -> tuple[tuple[datetime, datetime], ...]:
+    spans = []
+    for pause in pauses:
+        if verified is not None and pause.verified is not verified:
+            continue
+        if pause.end > pause.start:
+            spans.append((pause.start, pause.end))
+    return tuple(spans)
+
+
+def _clip_spans(spans, windows) -> tuple[tuple[datetime, datetime], ...]:
+    pieces = []
+    for span in spans:
+        start, end = _ends(span)
+        for window in windows:
+            w0, w1 = _ends(window)
+            clipped_start = max(start, w0)
+            clipped_end = min(end, w1)
+            if clipped_end > clipped_start:
+                pieces.append((clipped_start, clipped_end))
+    return tuple(_merge(pieces))
+
+
+def _overlap_seconds(spans, windows) -> int:
+    return _seconds(_clip_spans(spans, windows))
+
+
+def _seconds(spans) -> int:
+    return sum(_duration_seconds(start, end) for start, end in _merge(_pairs(spans)))
+
+
+def _pairs(spans):
+    return [_ends(span) for span in spans]
+
+
+def _ends(span) -> tuple[datetime, datetime]:
+    if isinstance(span, tuple):
+        return span
+    return span.start, span.end
+
+
+def _merge(pieces: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    ordered = [(start, end) for start, end in pieces if end > start]
+    ordered.sort()
+    if not ordered:
+        return []
+    merged = [ordered[0]]
+    for start, end in ordered[1:]:
+        last_start, last_end = merged[-1]
+        if start <= last_end:
+            if end > last_end:
+                merged[-1] = (last_start, end)
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _duration_seconds(start: datetime, end: datetime) -> int:
+    delta = end - start
+    if delta.total_seconds() <= 0:
+        return 0
+    return delta.days * 86400 + delta.seconds
+
+
+def _project(as_of: datetime, need_ms: int, spans: tuple[Span, ...]) -> datetime | None:
+    if need_ms <= 0:
+        return as_of
+    remaining = need_ms
+    cursor = as_of
+    for span in sorted(spans, key=lambda row: row.start):
+        if span.end <= cursor:
+            continue
+        begin = max(span.start, cursor)
+        room = _duration_ms(begin, span.end)
+        if room <= 0:
+            cursor = span.end
+            continue
+        if room >= remaining:
+            return begin + timedelta(milliseconds=remaining)
+        remaining -= room
+        cursor = span.end
+    return None
+
+
+def _duration_ms(start: datetime, end: datetime) -> int:
+    delta = end - start
+    if delta.total_seconds() <= 0:
+        return 0
+    return (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
+
+
+def _ratio_dict(factor: Factor) -> dict:
+    if not factor.available or factor.value is None:
+        return {"available": False, "numerator": None, "denominator": None, "reason": factor.reason}
+    return {
+        "available": True,
+        "numerator": factor.value.numerator,
+        "denominator": factor.value.denominator,
+        "reason": None,
+    }
+
+
+def _minutes(seconds: int | None) -> int | None:
+    if seconds is None:
+        return None
+    return seconds // 60
+
+
+def _factor_dict(factor: Factor, minutes: tuple[str, str]) -> dict:
+    body = _ratio_dict(factor)
+    planned_name, operating_name = minutes
+    body["planned_minutes"] = _minutes(getattr(factor, planned_name))
+    body["operating_minutes"] = _minutes(getattr(factor, operating_name))
+    body["verified_loss_minutes"] = (
+        None if not factor.available else factor.verified_loss_seconds // 60)
+    return body
+
+
+def _performance_dict(factor: Factor) -> dict:
+    body = _ratio_dict(factor)
+    body["operating_minutes"] = _minutes(factor.operating_seconds if factor.available else None)
+    body["ideal_minutes"] = (
+        None if factor.ideal_milliseconds is None or not factor.available
+        else factor.ideal_milliseconds // 60_000)
+    body["standard_version_ids"] = list(factor.standard_version_ids)
+    if factor.coverage_denominator is None:
+        body["coverage"] = None
+    else:
+        body["coverage"] = {
+            "numerator": factor.coverage_numerator,
+            "denominator": factor.coverage_denominator,
+        }
+    return body
+
+
+def _quality_dict(factor: Factor) -> dict:
+    body = _ratio_dict(factor)
+    body["definition"] = QUALITY_DEFINITION
+    if factor.final_yield is None:
+        body["final_yield"] = None
+    else:
+        body["final_yield"] = {
+            "numerator": factor.final_yield.numerator,
+            "denominator": factor.final_yield.denominator,
+        }
+    return body
+
+
+def _estimate_dict(estimate: Estimate) -> dict:
+    return {
+        "available": estimate.available,
+        "reason": estimate.reason,
+        "finish_at": None if estimate.finish_at is None else estimate.finish_at.isoformat(),
+        "remaining_productive_seconds": estimate.remaining_productive_seconds,
+        "assumes_no_further_downtime": estimate.assumes_no_further_downtime,
+    }

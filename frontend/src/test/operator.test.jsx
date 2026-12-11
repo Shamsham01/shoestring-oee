@@ -13,6 +13,28 @@ const OPERATOR = { username: 'op1', display_name: 'Op One', roles: ['operator'] 
 const SUPERVISOR = { username: 'sup', display_name: 'Sup Visor', roles: ['operator', 'supervisor'] }
 const OTHER = { username: 'op2', display_name: 'Other Person', roles: ['operator'] }
 
+function unavailableRun() {
+  const missing = (reason) => ({
+    available: false, numerator: null, denominator: null, reason,
+  })
+  return {
+    definition: 'OEE_V1',
+    calendar_status: 'missing',
+    availability: { ...missing('no_planned_production_time'), planned_minutes: null, operating_minutes: null },
+    performance: { ...missing('no_approved_standard'), ideal_minutes: null, operating_minutes: null },
+    quality: { ...missing('no_processed_quantity'), definition: 'FPY_V1' },
+    oee: missing('no_planned_production_time'),
+    unverified_downtime_seconds: 0,
+    eta_at_standard: {
+      available: false, reason: 'learning', finish_at: null, assumes_no_further_downtime: false,
+    },
+    eta_at_current_pace: {
+      available: false, reason: 'no_output', finish_at: null, assumes_no_further_downtime: true,
+    },
+    progress: { done: 0, planned: 40, remaining: 40 },
+  }
+}
+
 function json(status, body, headers = {}) {
   return new Response(body === null ? null : JSON.stringify(body), {
     status,
@@ -452,6 +474,9 @@ describe('operator screen', () => {
           learning_mode: true, valid_observations: 3, min_observations: 10, open_rework: false,
         })
       }
+      if (/^\/api\/v1\/oee\/jobs\//.test(pathname)) {
+        return json(200, world.runPerformance || unavailableRun())
+      }
       if (options.method === 'POST' && path.startsWith('/api/v1/learning/rework-time/')) {
         const body = JSON.parse(options.body)
         posts.push({ url: path, key: options.headers['Idempotency-Key'], body })
@@ -624,7 +649,14 @@ describe('operator screen', () => {
     expect(await screen.findByRole('progressbar', { name: 'Target Learning' })).toHaveAttribute('value', '3')
     expect(screen.getByText('Learning mode')).toBeInTheDocument()
     expect(screen.getByText('3 of 10 valid observations')).toBeInTheDocument()
-    expect(screen.queryByText(/performance/i)).not.toBeInTheDocument()
+    const performance = await screen.findByTestId('run-performance')
+    expect(performance).toHaveTextContent('Not available')
+    expect(performance).toHaveTextContent('No approved standard')
+    expect(performance).not.toHaveTextContent(/%/)
+    expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
+    expect(screen.getByTestId('eta-standard')).toHaveTextContent('Learning')
+    expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
+    expect(screen.getByText('assumes no more downtime')).toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
     expect(screen.getByText('Planned')).toBeInTheDocument()
     expect(screen.getByText('Remaining')).toBeInTheDocument()
@@ -1375,10 +1407,21 @@ describe('operator screen', () => {
     expect(await screen.findByText(/Joined J-100/)).toBeInTheDocument()
     expect(screen.getByText('Staffing: one operator.')).toBeInTheDocument()
     expect(screen.getByText('0 of 10 valid observations')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Target Learning' })).toHaveAttribute('value', '0')
+    const oee = screen.getByTestId('run-oee')
+    expect(oee).toHaveTextContent('Not available')
+    expect(oee).not.toHaveTextContent(/%/)
+    expect(screen.getByTestId('run-performance')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('run-performance')).toHaveTextContent('No approved standard')
+    expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
+    expect(screen.getByTestId('eta-standard')).toHaveTextContent('Learning')
+    expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
+    expect(screen.queryByText(/labour/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/cost/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start', exact: true })).toBeInTheDocument()
     expect(posts.filter((post) => String(post.url).includes('/production/'))).toHaveLength(0)
 
-    await user.click(screen.getByRole('button', { name: 'Start' }))
+    await user.click(screen.getByRole('button', { name: 'Start', exact: true }))
     await waitFor(() => expect(posts.some((post) => post.url === '/api/v1/production/start/')).toBe(true))
     expect(posts.filter((post) => post.url === '/api/v1/participation/join/')).toHaveLength(1)
 
@@ -1405,6 +1448,10 @@ describe('operator screen', () => {
     expect(await screen.findByText('Handed over. The job stays open.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'J-100' })).toBeInTheDocument()
     expect(screen.getByText(/Unattended production/)).toBeInTheDocument()
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('run-oee')).not.toHaveTextContent(/%/)
+    expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
     expect(posts.some((post) => String(post.url).includes('/production/complete/'))).toBe(false)
     expect(posts.some((post) => String(post.url).includes('/auth/logout/'))).toBe(false)
   })
@@ -1434,7 +1481,14 @@ describe('operator screen', () => {
     expect(screen.getByText(/Needs reconciliation/)).toHaveTextContent('Days')
     expect(screen.getByText(/This period was not filled in/)).toBeInTheDocument()
     expect(screen.getByText('No operator is on this job, so a new observation is not counted yet.')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Target Learning' })).toBeInTheDocument()
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('run-availability')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('run-performance')).toHaveTextContent('Not available')
+    expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
     expect(screen.queryByText(/labour/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/cost/i)).not.toBeInTheDocument()
   })
 
   it('does not end the shift when the operator logs out', async () => {

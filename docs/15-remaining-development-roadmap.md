@@ -42,12 +42,13 @@ Reviewed from the models, command services, operator screen, and the Phase 3 des
 | Raspberry Pi Docker deployment | `docker-compose.pi.yml` and [12](12-raspberry-pi-pilot.md): project `shoestring-oee-pi`, localhost nginx, memory caps, no MQTT and no Grafana |
 | Shift calendar | Administrator rows in `calendar`: shifts, assignments, breaks, holidays, overtime, temporary exceptions, and planned non-production. Local wall-clock times use `Site.time_zone`. `GET /api/v1/calendar/planned/` returns segments and `ok`, `missing`, or `conflict`. It does not calculate Availability or OEE |
 | Operator participation | `ParticipationInterval`: operator, confirmed shift, actual start and end, workstation, job when joined, and data-quality status. START MY SHIFT, join, leave, and END MY SHIFT / HANDOVER. Logout does not close an interval or a production session. Labour minutes are a separate read and are not OEE Performance. The operator screen shows the suggested shift, START MY SHIFT, joins the job when the operator starts or selects it, and END MY SHIFT / HANDOVER. Unattended production and periods that need reconciliation are labelled. Labour minutes are not on that screen |
+| OEE and ETA | `engines/oee.py`. Read-only `GET /api/v1/oee/workstations/<id>/` and `GET /api/v1/oee/jobs/<id>/`. The operator job screen shows True OEE, Availability, Performance, Quality, progress, and the two ETAs beside the shift journey and Target Learning. No period cache is stored |
 
 Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework, React, Docker Compose, transactional commands, one current session per workstation and per job, personal login, site time zone (`Site.time_zone`, IANA), departments, assembly cells, workstations, products, families, operations, and reason codes. ARM64 images are already built in CI.
 
 ### Not fully implemented
 
-Simplified operator workflows, schedule import, job splitting, a named workstation-transfer policy, the operator screen for shift handover, labour productivity, standard resolution, the OEE engine, ETA, advanced dashboards, and Power BI. Target Learning capture, a rework-time marker, a rolling cycle time, and manual approval are implemented. Ten observations do not approve a standard, and no observation resolves to one. Shift calendars and participation intervals are implemented. They are not an Availability figure, and labour minutes are not OEE Performance.
+Simplified operator workflows, schedule import, job splitting, a named workstation-transfer policy, labour productivity, standard resolution, materialised OEE period rows, advanced dashboards, and Power BI. The OEE and ETA functions and their read-only API are implemented. They do not store a cache. The operator job screen shows the shift journey, Target Learning, and True OEE together. Target Learning capture, a rework-time marker, a rolling cycle time, and manual approval are implemented. Ten observations do not approve a standard, and no observation resolves to one. Shift calendars and participation intervals are implemented. They are not an Availability figure, and labour minutes are not OEE Performance.
 
 These names exist only as reserved event types or empty apps: `DOWNTIME_STARTED`, `DOWNTIME_ENDED`, `DOWNTIME_REASON_SET`, `STANDARD_PROPOSED`, `STANDARD_APPROVED`, `STANDARD_REVISED`, `EVENT_CORRECTED`, `EVENT_VOIDED`. The audited planned-quantity revision (rule R16, decision 3a-D1) is not built. After the first production event the planned quantity is locked. There is no `ProductionOrder` table. A job has an optional `external_reference` string and nothing else that groups jobs into an order.
 
@@ -91,7 +92,7 @@ M1, M4A, M4B, M5, M6, M7, and M8 stay in that order. Two places in the code make
 
 **Participation comes before any stored Target Learning observation.** Rule R11 groups observations by staffing, and staffing comes from participation intervals (rule R7). An observation written before those intervals exist would have no staffing key. Backfilling one later would invent it. M5 may be designed earlier. It does not insert an observation row until M4B is in place, and it does not approve an observation until productive time excludes recorded pauses and identified rework time. Rework duration is stored as `REWORK_TIME_STARTED` and `REWORK_TIME_ENDED`. Those events have no production session id, add no processed quantity, and do not change quality counts. A quality disposition is still not a timed interval. Approval stays manual. Reaching the minimum number of observations proposes a standard and does not approve it. Resolution stays off.
 
-**The OEE engines stay independently testable.** Availability needs the calendar and the pause intervals. Quality for OEE is the existing `FPY_V1` ratio, which is already computed and is not itself an OEE figure. Performance needs an approved standard version. Official OEE also needs valid quality data. The product of the three is official OEE only when the calendar, an approved standard, and valid quality data all exist for that period. Availability calculation tests may land as soon as M4A is accepted, with fixtures and no screen. Official OEE still waits for approved cycle-time standards and valid quality data. The dashboard milestone still waits until the engines return an explicit "not available" result.
+**The OEE engines stay independently testable.** Availability needs the calendar and the pause intervals. Quality for OEE is the existing `FPY_V1` ratio, which is already computed and is not itself an OEE figure. Performance needs an approved standard version. Official OEE also needs valid quality data. The product of the three is official OEE only when the calendar, an approved standard, and valid quality data all exist for that period. Those functions are in `engines/oee.py`. A missing input is not-available, with a reason, and is not replaced with 0 or 1. The dashboard milestone still waits for M7.
 
 **Assembly Area is a label, not a migration, in M1.** The hierarchy Site → Department → Assembly Area → Workstation is already possible: `Department` belongs to a site, `AssemblyCell.department` is optional, and `Station.cell` is optional. Events, sessions, and jobs store `cell` as null when no area was chosen. A shared tablet is a workstation with no cell. That is a valid shape. M1 renames the words the operator and administrator see. It does not rename the `AssemblyCell` model, the `cell` columns, or the table. A Django rename would rewrite constraints and historical foreign keys without changing behaviour. It also does not insert an Assembly Area to fill a null. Site → Department → Workstation, with no area, remains valid. A workstation has no department of its own; the department is the area's department, and a workstation with no area has no department. Filters that need a department use that path and show "no department" when the path is empty.
 
@@ -352,7 +353,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 ### M5 – Target Learning
 
-**Status.** M5-1, M5-2, and M5-3 are implemented without standard resolution. The operator job screen shows Learning mode and a progress bar of valid observations. A supervisor reviews flags and approves a proposal from Dashboard → Target Learning. The R15 amendment is not approved, so an observation does not resolve to a standard, and official OEE and Performance are not calculated.
+**Status.** M5-1, M5-2, and M5-3 are implemented without standard resolution. The operator job screen shows Learning mode and a progress bar of valid observations. A supervisor reviews flags and approves a proposal from Dashboard → Target Learning. The R15 amendment is not approved, so an observation does not resolve to a standard. The learning module does not calculate official OEE or Performance.
 
 **Business objective.** The site can learn a cycle time from its own production, see it beside any approved standard, and adopt a standard only by an explicit decision.
 
@@ -370,7 +371,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 **API changes.** Read observations and their flags. Supervisor review: accept or reject a flag, audited, no delete. Propose and approve a standard version. Read the rolling value and the approved value side by side. No OEE endpoint.
 
-**Frontend changes.** A supervisor review list. Not the M7 dashboard. The operator screen does not show a Performance percentage.
+**Frontend changes.** A supervisor review list. Not the M7 dashboard. Target Learning on the operator screen shows observation progress. It does not show a Performance percentage, and a provisional value is not a standard.
 
 **Dependencies.** M4A and M4B. Rework-time marker before approval. The R15 amendment in §9 before resolution is enabled. M5-2 may store workstation and Assembly Area on an observation. It does not resolve a standard.
 
@@ -398,6 +399,10 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 ### M6 – Independently testable engines
 
+**Status.** Implemented in `engines/oee.py` as pure functions, with read-only `GET /api/v1/oee/workstations/<id>/` and `GET /api/v1/oee/jobs/<id>/`. Availability, Performance, Quality (`FPY_V1`), and OEE are one definition. A missing calendar, a calendar conflict, invalid quality, or a missing approved standard returns not-available with a reason code. The result is never 0 or 1 in place of that missing input. Provisional Target Learning values are not a standard. Only a pause whose classification is no longer `UNVERIFIED`, inside calendar-confirmed planned production, reduces operating time. Overlapping pauses are one loss. Recorded unverified downtime is returned as `unverified_downtime_minutes` and is not subtracted. The operator job screen shows True OEE, the three components, progress, and two ETAs labelled "ETA at standard" and "ETA at current pace". Materialised `oee_period` rows are not stored.
+
+**Open decision.** Whether unverified downtime should count against the operator's run-level true OEE. Przem wants true OEE to include downtime. The roadmap excludes unverified pauses from operating time, so they do not reduce official Availability. This change does not alter that rule.
+
 **Business objective.** Availability, Performance, Quality, OEE, and ETA are defined once, in pure functions, and every later screen and export calls those functions.
 
 **Technical scope.**
@@ -417,7 +422,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 **API changes.** Read-only period endpoint that returns the engine result, including not-available. No write path that "sets" OEE.
 
-**Frontend changes.** None required to finish the engines. A developer-facing fixture page is unnecessary. M7 is the screen.
+**Frontend changes.** The operator job screen shows True OEE, the three components, progress, and the two ETAs, on the same screen as the shift journey and Target Learning. A developer-facing fixture page is unnecessary. M7 is the dashboard.
 
 **Dependencies.** Calendar for Availability. Approved standards for Performance and for official OEE. Existing quality counts for the Quality component. ETA's observed-rate branch needs M5 rolling observations; the approved-standard branch needs M5 approval. M6 does not start Target Learning.
 
@@ -440,7 +445,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 **Automated tests.** Pure-Python tests in the style of `backend/tests/test_quantities.py`: shifts, breaks, mixed products, missing data, standard revisions, unverified pauses, and cross-midnight planned time. No container is required for these tests beyond the database the existing Django suite already uses in CI.
 
-**Migration risks.** A cached OEE row that omits the standard version id cannot be reproduced. The cache either stores those ids or it is not stored. Calculating Availability from the sum of job durations would contradict [04 §11](04-data-architecture.md#11-oee-calculation-principles-approved-engine-not-implemented) and decision 3a-D2.
+**Migration risks.** A cached OEE row that omits the standard version id cannot be reproduced. The cache either stores those ids or it is not stored. Calculating Availability from the sum of job durations would contradict [04 §11](04-data-architecture.md#11-oee-calculation-principles-approved) and decision 3a-D2.
 
 **Complexity.** Medium. The risk is a wrong definition, which is why the functions land before any dashboard.
 

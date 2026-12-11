@@ -13,6 +13,7 @@ import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
 import LearningStatus from '../operator/LearningStatus'
+import RunPerformancePanel from '../operator/RunPerformancePanel'
 import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
 import ShiftPanel from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
@@ -72,6 +73,7 @@ function applyResult(queryClient, station, result) {
   queryClient.invalidateQueries({ queryKey: ['quality', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['quality-events', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['learning', result.job.id] })
+  queryClient.invalidateQueries({ queryKey: ['run-performance', result.job.id] })
 }
 
 function Modal({ open, labelledBy, children, onDismiss }) {
@@ -264,6 +266,12 @@ export default function Operator() {
     queryKey: ['participation', 'coverage', station?.id],
     queryFn: ({ signal }) => api.participationCoverage(station.id, signal),
     enabled: shiftReady,
+  })
+  const performanceQuery = useQuery({
+    queryKey: ['run-performance', selectedId],
+    queryFn: ({ signal }) => api.jobRunPerformance(selectedId, signal),
+    enabled: Boolean(selectedId) && Boolean(job),
+    refetchInterval: mode === 'active' || mode === 'paused' ? 15000 : false,
   })
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
@@ -611,6 +619,8 @@ export default function Operator() {
                 pauseEvent: job.open_pause?.pause_event,
               })}
               learning={learningQuery.data}
+              performance={performanceQuery.data}
+              performanceFailed={performanceQuery.isError}
               onReworkTime={async (path) => {
                 const outcome = await commands.perform(path, {
                   session: sessionIdFor(job, detail),
@@ -626,6 +636,7 @@ export default function Operator() {
                 learningQuery.refetch()
                 suggestionQuery.refetch()
                 coverageQuery.refetch()
+                performanceQuery.refetch()
                 if (tab === 'quality') {
                   qualityQuery.refetch()
                   qualityEventsQuery.refetch()
@@ -1048,7 +1059,7 @@ function JobPanel({
   onSwitch, onReason, onRefresh,
   onRecordQuality, history, historyError, historyLoading,
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
-  qualityReasons, qualityReasonsError, learning, onReworkTime,
+  qualityReasons, qualityReasonsError, learning, onReworkTime, performance, performanceFailed,
 }) {
   const reworkAction = job.quality_policy === 'GOOD_BY_DEFAULT'
     ? QUALITY_ACTIONS.rework_completed
@@ -1089,6 +1100,7 @@ function JobPanel({
           <div><dt>Remaining</dt><dd>{remainingQuantity(job)}</dd></div>
         </dl>
         <LearningStatus learning={learning} />
+        <RunPerformancePanel result={performance} failed={performanceFailed} />
       </div>
       {job.status === 'SUSPENDED' && (
         <p className="op-note-block">This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it. The quantity already recorded stays with it.</p>
