@@ -445,8 +445,8 @@ The same paths accept `GET`, `PATCH`, and `DELETE`. `GET` on a collection return
 | Overtime | Extra planned production outside the usual shift | None | A scheduled Saturday or an extended evening | Added to planned minutes. It does not come from a job that happened to run long | Using it to describe a job that overran invents a plan the site did not make | Saturday 08:00–12:00 |
 | Planned non-production | A scheduled gap, such as a briefing | None | When the gap is on the calendar rather than a pause reason | Removed from planned minutes. An operator's pause reason still does not remove recorded time | Marking a breakdown here hides a loss once Availability exists | Briefing 10:00–10:15 |
 | Exception | Cancels a shift, or replaces its local hours, for a date range | None | Training, stocktake, or a one-off change of hours | `CANCEL` plans nothing that day. `REPLACE` uses the new local times | A cancel left open-ended removes the shift until someone notices | Stocktake cancels 2 February. Training replaces 06:00–14:00 with 08:00–12:00 |
-| Handover count prompt | Ask the incoming shift for the running total | Off | Not built. Batch work spanning shifts, when participation exists | Will make per-shift output exact instead of "reported at completion" | Extra step for operators | On for a batch-heavy cell. **Planned** |
-| Who may attribute quantities to shifts | When it is known which shift made units entered later, these roles record it; the original entry is kept ([07 Decision 2](07-manufacturing-requirements.md#decision-2--cross-shift-quantities-was-c2-r3-r8)) | Supervisors and administrators | Not built | Will remove the "provisional" mark from affected shift OEE | Giving it to operators would let output be moved between shifts without oversight | A batch of 40 counted at completion: 25 to the early shift, 15 to the late shift. **Planned** |
+| Handover count prompt | Ask the incoming shift for the running total | Off | Not built. END MY SHIFT does not ask for a count and does not change quantities | Will make per-shift output exact instead of "reported at completion" | Extra step for operators | On for a batch-heavy cell. **Planned** |
+| Who may attribute quantities to shifts | When it is known which shift made units entered later, these roles record it; the original entry is kept ([07 Decision 2](07-manufacturing-requirements.md#decision-2--cross-shift-quantities-was-c2-r3-r8)) | Supervisors and administrators | The read flag is implemented. The supervisor event that references the original quantity is not built | An unresolved shift is labelled and the original timestamp stays. Shift OEE is not calculated | A later write that replaced the original timestamp would invent history | A batch of 40 counted at completion: 25 to the early shift, 15 to the late shift. **Planned** for the write |
 
 Jobs are never closed automatically at the end of a shift.
 
@@ -554,15 +554,19 @@ Good by Default does not add a provisionally accepted column. Record Rework on t
 
 ## 10. Staffing Configuration
 
-**Planned (Phase 3 for recording who worked, Phase 6 for staffing-aware targets).** Rules R7 and R11.
+**Implemented** for recording who was on a job. **Planned** for staffing-aware targets. Rules R7 and R11. The operator screen does not show this yet. Operators do not edit the shift calendar. Building a job list for a day is job scheduling, and it is not this calendar.
 
-| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+An operator signs in, then confirms the shift the workstation calendar suggests. `GET /api/v1/participation/suggested-shift/?workstation=<id>` returns `ok` and the shift, or `missing`, `conflict`, or `none`. It does not invent a shift, and it does not return a planned-minute total. `POST /api/v1/participation/start/` with that shift id is START MY SHIFT. `POST /api/v1/participation/join/` and `POST /api/v1/participation/leave/` attach and detach the job. `POST /api/v1/participation/end/` is END MY SHIFT / HANDOVER: it stores the actual end, leaves the job unfinished, and does not change quantities, downtime, or quality. The next operator confirms their own shift and joins the same job. Signing in does not open an interval. Signing out does not close one, does not finish the job, and is not downtime.
+
+`GET /api/v1/participation/coverage/?workstation=<id>` is `unattended` when production is running (`ACTIVE`) and no operator interval is open on that job. An interval the calendar cannot place inside the confirmed shift is `needs_reconciliation`. `GET /api/v1/participation/labour/?job=<id>` returns elapsed minutes and labour minutes for closed intervals. One operator's overlaps are counted once. Two operators for 30 minutes are 30 elapsed and 60 labour. Those minutes are not OEE Performance. `GET /api/v1/participation/attribution/?job=<id>` keeps each quantity's `occurred_at` and flags `uncertain_shift_attribution` when the shift is unresolved. A supervisor cannot yet add an attribution event. The calls need a signed-in operator, supervisor, or administrator, and the CSRF token.
+
+| Setting | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
-| Record operator participation | Track who worked on each job and when | On | – | Enables labour minutes and staffing-aware targets | Off: no labour productivity | – |
-| Staffing-aware learning | Learn separate targets for different team sizes | **On** | Off only where team size truly makes no difference | Targets match the team actually present | Off where it matters: one target that is wrong for everyone | – |
-| Staffing arrangements | Group team sizes that work alike | "1 operator", "2 or more operators" | When, for example, 2 and 3 people work at the same speed | Fewer, faster-learning targets | Grouping unlike team sizes blurs targets | "1", "2–3", "4+" |
+| Record operator participation | Stores who was on a job from one actual time to another | On, once the operator confirms START MY SHIFT | Do not turn the calendar into a guess when it is missing or in conflict | Labour minutes are available. OEE Performance is not calculated from them | Treating login, or every command, as labour counts the wrong time | Example Site, two operators, 10:00–10:30: 30 minutes elapsed, 60 minutes labour |
+| Staffing-aware learning | Learn separate targets for different team sizes | **On** | Off only where team size truly makes no difference | Targets match the team actually present | Off where it matters: one target that is wrong for everyone | **Planned.** Not built |
+| Staffing arrangements | Group team sizes that work alike | "1 operator", "2 or more operators" | When, for example, 2 and 3 people work at the same speed | Fewer, faster-learning targets | Grouping unlike team sizes blurs targets | "1", "2–3", "4+". **Planned.** Not built |
 
-OEE Performance uses the job's working time, never total labour minutes; labour productivity is reported separately.
+OEE Performance uses the job's working time, never total labour minutes. Labour is reported separately. Availability and OEE are not calculated from participation.
 
 ## 11. Target Learning Configuration
 

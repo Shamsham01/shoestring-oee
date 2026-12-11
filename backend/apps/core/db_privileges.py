@@ -34,10 +34,14 @@ APPEND_ONLY_TABLES = frozenset({
 READ_ONLY_TABLES = frozenset({"django_migrations"})
 # Projection rows that must survive for the life of the job or workstation.
 # UPDATE stays, so a rebuild can still reset them. DELETE does not.
-NO_DELETE_TABLES = frozenset({"jobs_jobstate", "jobs_workstationstate"})
+# Participation intervals are source records, not a projection of events, so
+# the runtime role cannot delete them either.
+NO_DELETE_TABLES = frozenset({
+    "jobs_jobstate", "jobs_workstationstate", "participation_participationinterval",
+})
 # Apps whose tables hold production data that reporting tools may read.
-REPORTING_APP_LABELS = ("masterdata", "calendar", "orders", "jobs", "events", "downtime",
-                        "quality", "standards", "reporting")
+REPORTING_APP_LABELS = ("masterdata", "calendar", "orders", "jobs", "participation",
+                        "events", "downtime", "quality", "standards", "reporting")
 
 
 class PrivilegeError(Exception):
