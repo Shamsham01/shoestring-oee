@@ -89,6 +89,8 @@ def parse_write(body: dict, *, site, instance: AndonView | None = None) -> Andon
     if view.scope_type == "ZONE" and view.zone_id is None and "zone" not in body:
         raise ApiError("zone is required for zone scope.", code="validation_error",
                        status_code=400, details={"field": "zone"})
+    if not view.slug and view.name:
+        view.slug = view._unique_slug(slugify(view.name) or "view")
     try:
         view.full_clean()
     except ValidationError as exc:
