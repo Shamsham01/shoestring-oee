@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, saveQuantity, startJob } from '../lib/operator.js'
+import { asOperator, findJob, openJobHistory, saveQuantity, startJob } from '../lib/operator.js'
 
 test('operator records scrap and rework on the job screen', async ({ page }) => {
   await asOperator(page)
@@ -30,7 +30,7 @@ test('operator records scrap and rework on the job screen', async ({ page }) => 
   await expect(page.getByTestId('quality-first-pass')).toHaveText('2')
   await expect(page.getByTestId('quality-scrap')).toHaveText('1')
   await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'History', exact: true }).click()
+  await openJobHistory(page)
   await expect(page.locator('[data-testid="quality-history"]')).toContainText('Damaged component')
   const facts = jobFacts('E2E-QUAL-SHOW')
   expect(facts.processed).toBe(4)

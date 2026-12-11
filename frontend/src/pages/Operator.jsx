@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Alert, Button, Form } from 'react-bootstrap'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, pageRows } from '../api/client'
@@ -19,7 +20,6 @@ import Modal from '../operator/Modal'
 import ShiftPanel from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
-import ScheduleHistory from '../operator/ScheduleHistory'
 import { loadStation, saveStation } from '../operator/queue'
 import { useCommandQueue } from '../operator/useCommandQueue'
 import {
@@ -85,6 +85,7 @@ function applyResult(queryClient, station, result) {
 export default function Operator() {
   const { user } = useAuth()
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
   const canConfigure = hasAnyRole(user, SUPERVISOR)
   const operatorOnly = hasAnyRole(user, [ROLES.OPERATOR]) && !hasAnyRole(user, SUPERVISOR)
   const [station, setStation] = useState(() => loadStation(localStorage))
@@ -116,6 +117,7 @@ export default function Operator() {
   const stationRef = useRef(station)
   stationRef.current = station
   const scanSerial = useRef(0)
+  const ignoreJobUrl = useRef(false)
 
   const commands = useCommandQueue({
     username: user?.username,
@@ -147,6 +149,21 @@ export default function Operator() {
   useEffect(() => {
     setPerformanceScope('run')
   }, [selectedId])
+
+  const jobFromUrl = searchParams.get('job')
+
+  useEffect(() => {
+    if (ignoreJobUrl.current) {
+      ignoreJobUrl.current = false
+      return
+    }
+    if (!jobFromUrl || !station?.id || showPicker) return
+    if (selectedId === jobFromUrl) return
+    setSelectedId(jobFromUrl)
+    setTab('work')
+    setScanNotice('')
+    setWorkQuality(null)
+  }, [jobFromUrl, station?.id, showPicker, selectedId])
 
   const stationQuery = useQuery({
     queryKey: ['station', station?.id],
@@ -324,6 +341,11 @@ export default function Operator() {
     setSelectedId(null)
     setSearchOpen(false)
     setSearch('')
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current)
+      params.delete('job')
+      return params
+    }, { replace: true })
   }
 
   function closeSearch() {
@@ -339,6 +361,19 @@ export default function Operator() {
     setDraft(null)
     setScanNotice(notice)
     setWorkQuality(null)
+  }
+
+  function clearSelectedJob() {
+    ignoreJobUrl.current = true
+    setSelectedId(null)
+    setWorkQuality(null)
+    setScanNotice('')
+    ignoreJobUrl.current = true
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current)
+      params.delete('job')
+      return params
+    }, { replace: true })
   }
 
   async function onScan(event) {
@@ -710,7 +745,6 @@ export default function Operator() {
                 onMoveSchedule={moveSchedule}
                 onRemoveScheduled={removeScheduled}
                 lists={jobLists.filter((list) => list.key !== 'completed')}
-                completedSchedule={scheduleQuery.data?.completed_entries}
                 onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
                 onSelect={selectJob}
                 onAddJob={addListed}
@@ -734,7 +768,7 @@ export default function Operator() {
               accountFetchedAt={timeQuery.dataUpdatedAt}
               interruptions={pageRows(interruptionsQuery.data)}
               interruptionsFetchedAt={interruptionsQuery.dataUpdatedAt}
-              onBack={() => { setSelectedId(null); setWorkQuality(null); setScanNotice('') }}
+              onBack={clearSelectedJob}
               notice={scanNotice}
               onStart={() => startJob(job)}
               onAddSchedule={() => addListed(job)}
@@ -783,7 +817,7 @@ export default function Operator() {
               onReworkAccepted={() => setWorkQuality('rework_accepted')}
               onReworkScrap={() => setWorkQuality('rework_scrap')}
               onFirstPassAccepted={() => setWorkQuality('first_pass_accepted')}
-              onSwitch={() => { setSelectedId(null); setWorkQuality(null) }}
+              onSwitch={clearSelectedJob}
               onReason={() => setDialog({
                 type: 'reason',
                 session: sessionIdFor(job, detail),
@@ -1014,7 +1048,6 @@ function OperatorHome({
   scan, onScanChange, onScan, onAddScan, scanError, lists, onPage, onSelect, onAddJob, onOpenSearch,
   scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule,
   scheduleBusy, detail, onOpenScheduled, onStartNext, onMoveSchedule, onRemoveScheduled,
-  completedSchedule,
 }) {
   return (
     <div className="op-home">
@@ -1089,11 +1122,6 @@ function OperatorHome({
         onStartNext={onStartNext}
         onMove={onMoveSchedule}
         onRemove={onRemoveScheduled}
-      />
-      <ScheduleHistory
-        entries={completedSchedule}
-        busy={scheduleBusy}
-        onOpen={onOpenScheduled}
       />
       <JobBoard
         lists={lists}

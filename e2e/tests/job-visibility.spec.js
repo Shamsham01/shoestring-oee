@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, jobCard, saveQuantity, startJob } from '../lib/operator.js'
+import {
+  asOperator, findJob, jobCard, openJobHistory, saveQuantity, startJob,
+} from '../lib/operator.js'
 
 test('active, suspended and completed jobs stay searchable', async ({ page, request }) => {
   await asOperator(page)
@@ -57,7 +59,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await expect(page.getByRole('button', { name: 'Record rework' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Suspend job' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'History' }).click()
+  await openJobHistory(page)
   await expect(page.getByText(/Completed by/)).toBeVisible()
   await page.getByRole('button', { name: 'Work', exact: true }).click()
   await expect(page.getByText('This job is finished. It cannot be changed here.')).toBeVisible()

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, signIn, startJob } from '../lib/operator.js'
+import { asOperator, findJob, openJobHistory, signIn, startJob } from '../lib/operator.js'
 
 test('a pause is the recorded interruption and a supervisor can review it', async ({ page }) => {
   await asOperator(page)
@@ -26,7 +26,7 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
 
   await page.getByRole('button', { name: 'Resume production' }).click()
   await expect(page.getByTestId('last-interruption')).toContainText('Waiting for material')
-  await page.getByRole('button', { name: 'History' }).click()
+  await openJobHistory(page)
   await expect(page.getByText(/Downtime reason set to Waiting for material/)).toBeVisible()
   await expect(page.getByText(/Production resumed by/)).toBeVisible()
   const facts = jobFacts('E2E-DOWN')

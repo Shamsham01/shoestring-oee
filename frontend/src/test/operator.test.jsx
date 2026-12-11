@@ -1919,7 +1919,7 @@ describe('operator screen', () => {
     expect(screen.queryByTestId('action-saved')).not.toBeInTheDocument()
   })
 
-  it('lists finished schedule jobs under History, not on the live schedule', async () => {
+  it('lists finished schedule jobs on the history page, not inline on Operator', async () => {
     const done = job({ id: 'job-done', job_number: 'J-DONE', status: 'COMPLETED', processed_total: 40 })
     world.jobs['job-done'] = done
     world.schedule = {
@@ -1932,11 +1932,21 @@ describe('operator screen', () => {
       entries: [],
       completed_entries: [{ id: 'entry-done', done: true, job: done }],
     }
-    renderScreen()
+    const user = userEvent.setup()
+    renderApp('/operator')
+    expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'View J-DONE' })).not.toBeInTheDocument()
+    const historyLink = await screen.findByRole('link', { name: 'History (1)' })
+    expect(historyLink).toHaveAttribute('href', '/operator/history')
+    await user.click(historyLink)
     expect(await screen.findByRole('heading', { name: 'History' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'View J-DONE' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open J-DONE' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Done' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'View J-DONE' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'J-DONE' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'All jobs' })).toBeInTheDocument()
   })
 
   it('opens scan quantity entry in a centered modal', async () => {

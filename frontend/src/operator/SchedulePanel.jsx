@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { Button } from 'react-bootstrap'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
@@ -76,9 +77,19 @@ export default function SchedulePanel({
   const open = entries.filter((entry) => !entry.done && entry.job?.status !== 'COMPLETED')
   const next = nextRunnable(entries, station)
 
+  const completedCount = (schedule?.completed_entries || []).length
+
   return (
     <section className="op-panel op-schedule" aria-labelledby="schedule-heading">
-      <h2 id="schedule-heading">My schedule</h2>
+      <div className="op-schedule-head">
+        <h2 id="schedule-heading">My schedule</h2>
+        <Link
+          to="/operator/history"
+          className="btn btn-outline-secondary op-schedule-history"
+        >
+          History{completedCount > 0 ? ` (${completedCount})` : ''}
+        </Link>
+      </div>
       <p className="op-scan-lead">{scheduleWhen(schedule)}</p>
       <p className="op-scan-note">
         Your order for this workstation. Adding a job does not start it.

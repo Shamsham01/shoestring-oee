@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
 import {
-  asOperator, expectProgress, findJob, plannedQuantityLabel, saveQuantity, startJob,
+  asOperator, expectProgress, findJob, openJobHistory, plannedQuantityLabel, saveQuantity, startJob,
 } from '../lib/operator.js'
 
 test('suspend keeps quantity, downtime and quality, then the same job resumes', async ({ page }) => {
@@ -54,7 +54,7 @@ test('suspend keeps quantity, downtime and quality, then the same job resumes', 
   expect(facts.events.some((event) => event.type === 'SCRAP_RECORDED')).toBe(true)
   expect(facts.events.some((event) => String(event.type).startsWith('DOWNTIME_'))).toBe(false)
 
-  await page.getByRole('button', { name: 'History' }).click()
+  await openJobHistory(page)
   await expect(page.getByText(/Suspended: Shift handover/)).toBeVisible()
   await expect(page.getByText(/Downtime reason set to Waiting for material/)).toBeVisible()
   await page.getByRole('button', { name: 'Work', exact: true }).click()
