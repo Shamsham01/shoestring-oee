@@ -25,6 +25,7 @@ from apps.catalogue.models import CatalogueImport
 from apps.core.errors import ApiError
 from apps.jobs.services import _check_key
 from apps.masterdata.models import Product, ProductFamily, Site
+from apps.masterdata.unit_of_measure import DEFAULT_UNIT_OF_MEASURE
 
 _CHUNK = 2000
 
@@ -39,6 +40,8 @@ def _row_sample_fields(row, columns):
         fields["unit_cost"] = _money_json(row.unit_cost)
     if "selling_price" in columns:
         fields["selling_price"] = _money_json(row.selling_price)
+    if "unit_of_measure" in columns and row.unit_of_measure is not None:
+        fields["unit_of_measure"] = row.unit_of_measure
     return fields
 
 
@@ -73,9 +76,11 @@ def _load_products(site, codes):
     for chunk in _chunks(codes):
         rows = Product.objects.filter(site=site, code__in=chunk).values_list(
             "id", "code", "name", "description", "family_id", "is_active",
-            "unit_cost", "selling_price")
-        for pk, code, name, description, family_id, active, unit_cost, selling_price in rows:
-            found[code] = (pk, name, description, family_id, active, unit_cost, selling_price)
+            "unit_cost", "selling_price", "unit_of_measure")
+        for (pk, code, name, description, family_id, active, unit_cost, selling_price,
+             unit_of_measure) in rows:
+            found[code] = (
+                pk, name, description, family_id, active, unit_cost, selling_price, unit_of_measure)
     return found
 
 
@@ -221,7 +226,8 @@ _KEEP = object()
 
 
 def _changes(row, current, family_id):
-    _pk, name, description, current_family, active, unit_cost, selling_price = current
+    (_pk, name, description, current_family, active, unit_cost, selling_price,
+     current_uom) = current
     changes = []
     if description != row.description or name != short_name(row.description):
         changes.append("description")
@@ -233,6 +239,8 @@ def _changes(row, current, family_id):
         changes.append("unit_cost")
     if row.selling_price is not None and row.selling_price != selling_price:
         changes.append("selling_price")
+    if row.unit_of_measure is not None and row.unit_of_measure != current_uom:
+        changes.append("unit_of_measure")
     return changes
 
 
@@ -257,6 +265,7 @@ def _apply(site, plan, now):
             is_active=active,
             unit_cost=row.unit_cost,
             selling_price=row.selling_price,
+            unit_of_measure=row.unit_of_measure or DEFAULT_UNIT_OF_MEASURE,
             created_at=now,
             updated_at=now,
         ))
@@ -282,6 +291,9 @@ def _apply(site, plan, now):
         if "selling_price" in changes:
             product.selling_price = row.selling_price
             fields.append("selling_price")
+        if "unit_of_measure" in changes:
+            product.unit_of_measure = row.unit_of_measure
+            fields.append("unit_of_measure")
         changed.append((product, fields))
     if not changed:
         return

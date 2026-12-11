@@ -7,6 +7,7 @@ import { api, pageRows } from '../api/client'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
+import { quantityWithUnit, unitLabel } from '../lib/uom'
 import '../styles/admin.css'
 
 function statusTone(status) {
@@ -343,21 +344,29 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
                 </div>
                 <div>
                   <dt>Original planned</dt>
-                  <dd className="ss-mono">{order.planned_quantity}</dd>
+                  <dd className="ss-mono">
+                    {quantityWithUnit(order.planned_quantity, unitLabel(order))}
+                  </dd>
                 </div>
                 <div>
                   <dt>Current planned</dt>
-                  <dd className="ss-mono" data-testid="order-current-planned">{order.current_planned_quantity}</dd>
+                  <dd className="ss-mono" data-testid="order-current-planned">
+                    {quantityWithUnit(order.current_planned_quantity, unitLabel(order))}
+                  </dd>
                 </div>
                 {order.quantity && (
                   <>
                     <div>
                       <dt>Processed</dt>
-                      <dd className="ss-mono" data-testid="order-processed">{order.quantity.processed}</dd>
+                      <dd className="ss-mono" data-testid="order-processed">
+                        {quantityWithUnit(order.quantity.processed, unitLabel(order))}
+                      </dd>
                     </div>
                     <div>
                       <dt>Outstanding</dt>
-                      <dd className="ss-mono" data-testid="order-outstanding">{order.quantity.outstanding}</dd>
+                      <dd className="ss-mono" data-testid="order-outstanding">
+                        {quantityWithUnit(order.quantity.outstanding, unitLabel(order))}
+                      </dd>
                     </div>
                   </>
                 )}
@@ -388,8 +397,12 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
                               <th scope="row" className="ss-mono">{job.job_number}</th>
                               <td><StatusBadge tone="info">{job.status}</StatusBadge></td>
                               <td>{job.station_code ?? '—'}</td>
-                              <td className="ss-mono">{job.current_planned_quantity}</td>
-                              <td className="ss-mono">{job.processed_total}</td>
+                              <td className="ss-mono">
+                                {quantityWithUnit(job.current_planned_quantity, unitLabel(job))}
+                              </td>
+                              <td className="ss-mono">
+                                {quantityWithUnit(job.processed_total, unitLabel(job))}
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -492,10 +505,18 @@ export default function Orders() {
                         <td><StatusBadge tone={statusTone(order.status)}>{order.status}</StatusBadge></td>
                         <th scope="row" className="ss-mono">{order.order_number}</th>
                         <td>{formatProduct(order)}</td>
-                        <td className="ss-mono">{order.current_planned_quantity}</td>
-                        <td className="ss-mono">{order.quantity?.processed ?? '—'}</td>
+                        <td className="ss-mono">
+                          {quantityWithUnit(order.current_planned_quantity, unitLabel(order))}
+                        </td>
+                        <td className="ss-mono">
+                          {order.quantity?.processed == null
+                            ? '—'
+                            : quantityWithUnit(order.quantity.processed, unitLabel(order))}
+                        </td>
                         <td className="ss-mono" data-testid={`outstanding-${order.id}`}>
-                          {order.quantity?.outstanding ?? '—'}
+                          {order.quantity?.outstanding == null
+                            ? '—'
+                            : quantityWithUnit(order.quantity.outstanding, unitLabel(order))}
                         </td>
                         <td>
                           <Button

@@ -61,12 +61,14 @@ class StationAdmin(SiteScopedAdmin):
 
 @admin.register(models.Product)
 class ProductAdmin(SiteScopedAdmin):
-    list_display = ("code", "name", "quantity_mode", "barcode", "site", "is_active")
+    list_display = (
+        "code", "name", "unit_of_measure", "quantity_mode", "barcode", "site", "is_active",
+    )
     search_fields = ("code", "name", "barcode", "description")
     fieldsets = (
         (None, {"fields": (
             "site", "code", "name", "family", "description", "barcode",
-            "quantity_mode", "is_active",
+            "unit_of_measure", "quantity_mode", "is_active",
         )}),
         ("Costs", {"description": _COST_HELP, "fields": ("unit_cost", "selling_price")}),
     )

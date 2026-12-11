@@ -40,6 +40,7 @@ import {
   statusLabel,
   wouldExceedPlan,
 } from '../operator/words'
+import { quantityWithUnit, unitLabel } from '../lib/uom'
 import '../operator/operator.css'
 
 const SUPERVISOR = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
@@ -1267,7 +1268,11 @@ function JobButtons({ jobs, onSelect, onAdd, statusKey, searching }) {
             <span className="op-job-line"><IconActivity /> {job.operation_name}</span>
             <span className="op-job-line"><IconPin /> {job.station_name || 'No workstation'}</span>
             <span className="op-job-meta">
-              Planned {job.planned_quantity} · Processed {job.processed_total} · Remaining {remainingQuantity(job)}
+              Planned {quantityWithUnit(job.planned_quantity, unitLabel(job))}
+              {' · '}
+              Processed {quantityWithUnit(job.processed_total, unitLabel(job))}
+              {' · '}
+              Remaining {quantityWithUnit(remainingQuantity(job), unitLabel(job))}
             </span>
             <span className="op-job-view">View <IconChevron /></span>
           </button>
@@ -1344,9 +1349,9 @@ function JobPanel({
         <p className="op-progress" data-testid="progress">{progressText(job)}</p>
         {notice && <Alert variant="info">{notice}</Alert>}
         <dl className="op-figures op-figures-3">
-          <div><dt>Planned</dt><dd>{job.planned_quantity}</dd></div>
-          <div><dt>Processed</dt><dd>{job.processed_total}</dd></div>
-          <div><dt>Remaining</dt><dd>{remainingQuantity(job)}</dd></div>
+          <div><dt>Planned</dt><dd>{quantityWithUnit(job.planned_quantity, unitLabel(job))}</dd></div>
+          <div><dt>Processed</dt><dd>{quantityWithUnit(job.processed_total, unitLabel(job))}</dd></div>
+          <div><dt>Remaining</dt><dd>{quantityWithUnit(remainingQuantity(job), unitLabel(job))}</dd></div>
         </dl>
         <LearningStatus learning={learning} />
         <RunPerformancePanel
@@ -1354,6 +1359,7 @@ function JobPanel({
           failed={performanceFailed}
           scope={performanceScope}
           onScopeChange={onPerformanceScope}
+          unitOfMeasure={unitLabel(job)}
         />
       </div>
       {job.status === 'SUSPENDED' && (
@@ -1650,7 +1656,8 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       {dialog.error && <Alert variant="danger">{dialog.error}</Alert>}
       {dialog.confirm && (
         <Alert variant="warning">
-          This would go above the plan of {job.planned_quantity}. Confirm only if that quantity is right.
+          This would go above the plan of {quantityWithUnit(job.planned_quantity, unitLabel(job))}.
+          Confirm only if that quantity is right.
         </Alert>
       )}
       <div className="op-dialog-actions">
@@ -1716,12 +1723,14 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
     <Modal open={open} labelledBy={titleId} onDismiss={onDismiss}>
       <h1 id={titleId} className="h4">Complete job</h1>
       <dl className="op-figures">
-        <div><dt>Planned</dt><dd>{job.planned_quantity}</dd></div>
-        <div><dt>Already processed</dt><dd>{job.processed_total}</dd></div>
+        <div><dt>Planned</dt><dd>{quantityWithUnit(job.planned_quantity, unitLabel(job))}</dd></div>
+        <div><dt>Already processed</dt><dd>{quantityWithUnit(job.processed_total, unitLabel(job))}</dd></div>
         <div><dt>Additional quantity</dt><dd data-testid="complete-additional">{additional ?? 'None'}</dd></div>
         <div><dt>Expected final processed quantity</dt><dd data-testid="expected-final">{preview.error ? '—' : preview.total}</dd></div>
       </dl>
-      <p>Leaving the additional quantity blank keeps the {job.processed_total} already recorded. It does not remove output.</p>
+      <p>
+        Leaving the additional quantity blank keeps the {quantityWithUnit(job.processed_total, unitLabel(job))} already recorded. It does not remove output.
+      </p>
       <div role="tablist" aria-label="Final quantity" className="d-flex gap-2 mb-2">
         <Button type="button" role="tab" aria-selected={dialog.method === 'ADDITIONAL'} variant={dialog.method === 'ADDITIONAL' ? 'primary' : 'outline-primary'}
           onClick={() => onChange((current) => ({ ...current, method: 'ADDITIONAL' }))}>Add units</Button>
@@ -1745,7 +1754,10 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       )}
       {dialog.error && <Alert variant="danger">{dialog.error}</Alert>}
       {dialog.confirm && (
-        <Alert variant="warning">Finishing would go above the plan of {job.planned_quantity}. Confirm only if that is right.</Alert>
+        <Alert variant="warning">
+          Finishing would go above the plan of {quantityWithUnit(job.planned_quantity, unitLabel(job))}.
+          Confirm only if that is right.
+        </Alert>
       )}
       <div className="op-dialog-actions">
         <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
@@ -1809,7 +1821,10 @@ function SuspendDialog({ dialog, job, station, reasons, loading, error, busy, on
       <p>This job can be resumed later. Suspending it does not finish the job, and it does not remove the quantity already recorded.</p>
       <dl className="op-figures">
         <div><dt>Job number</dt><dd>{job.job_number}</dd></div>
-        <div><dt>Processed quantity</dt><dd data-testid="suspend-processed">{job.processed_total}</dd></div>
+        <div>
+          <dt>Processed quantity</dt>
+          <dd data-testid="suspend-processed">{quantityWithUnit(job.processed_total, unitLabel(job))}</dd>
+        </div>
       </dl>
       {loading && <Loading label="Loading reasons" />}
       {error && <ErrorAlert error={error} />}

@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { quantityWithUnit, runRateText } from '../lib/uom'
 import './RunPerformancePanel.css'
 
 const REASONS = {
@@ -121,7 +122,7 @@ function segmentWidth(value, total) {
   return Math.min(100, Math.round((value / total) * 1000) / 10)
 }
 
-function LossBars({ bars, view }) {
+function LossBars({ bars, view, unitOfMeasure }) {
   if (!bars) return null
   const downtime = bars.downtime || {}
   const quality = bars.quality || {}
@@ -187,7 +188,11 @@ function LossBars({ bars, view }) {
               />
             </div>
             <p className="run-bar-legend">
-              {good} good · {rework} rework · {scrap} scrap
+              {quantityWithUnit(good, unitOfMeasure)} good
+              {' · '}
+              {quantityWithUnit(rework, unitOfMeasure)} rework
+              {' · '}
+              {quantityWithUnit(scrap, unitOfMeasure)} scrap
             </p>
           </>
         ) : (
@@ -231,6 +236,7 @@ export default function RunPerformancePanel({
   failed = false,
   scope = 'run',
   onScopeChange,
+  unitOfMeasure = 'pcs',
 }) {
   const progressId = useId()
   const result = panel?.performance
@@ -253,6 +259,12 @@ export default function RunPerformancePanel({
   const progressValue = Math.min(done, progressMax)
   const unverified = Number(result.unverified_downtime_seconds) || 0
   const shiftBlocked = scope === 'shift' && panel?.shift_window?.status !== 'ok'
+  const uom = unitOfMeasure || panel?.performance?.unit_of_measure || 'pcs'
+  const paceNote = runRateText({
+    done: progress.done,
+    operatingMinutes: result.performance?.operating_minutes,
+    unit: uom,
+  })
   return (
     <section className="run-performance" data-testid="run-performance-panel" aria-labelledby="run-oee-heading">
       {onScopeChange && (
@@ -290,16 +302,23 @@ export default function RunPerformancePanel({
           title="Quality"
           factor={result.quality}
           testId="run-quality"
-          detail={countText(result.quality?.numerator, result.quality?.denominator)}
+          detail={countText(
+            result.quality?.numerator,
+            result.quality?.denominator,
+            uom,
+          )}
         />
       </div>
-      <LossBars bars={panel.bars} view={scope} />
+      <LossBars bars={panel.bars} view={scope} unitOfMeasure={uom} />
       <div className="run-etas">
         <StandardEta estimate={result.eta_at_standard} />
         <PaceEta estimate={result.eta_at_current_pace} />
       </div>
       <div className="run-progress">
-        <p id={progressId}>Progress {done} of {planned}</p>
+        <p id={progressId}>
+          Progress {quantityWithUnit(done, uom)} of {quantityWithUnit(planned, uom)}
+          {paceNote ? ` · ${paceNote}` : ''}
+        </p>
         <progress
           max={progressMax}
           value={progressValue}

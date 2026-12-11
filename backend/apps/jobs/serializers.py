@@ -173,6 +173,7 @@ class JobSerializer(serializers.Serializer):
     product = serializers.UUIDField()
     product_code = serializers.CharField()
     product_name = serializers.CharField()
+    product_unit_of_measure = serializers.CharField()
     operation = serializers.UUIDField()
     operation_code = serializers.CharField()
     operation_name = serializers.CharField()
@@ -234,6 +235,7 @@ class CatalogueSerializer(serializers.Serializer):
     site = serializers.UUIDField()
     quantity_mode = serializers.CharField(required=False)
     barcode = serializers.CharField(required=False, allow_blank=True)
+    unit_of_measure = serializers.CharField(required=False)
 
 
 class ReasonCodeSerializer(serializers.Serializer):

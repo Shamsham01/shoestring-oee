@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from apps.masterdata.item_codes import item_code_error, normalize_item_code
+from apps.masterdata.unit_of_measure import normalize_unit_of_measure, unit_of_measure_error
 
 MAX_BYTES = 32 * 1024 * 1024
 SAMPLE_LIMIT = 20
@@ -35,6 +36,7 @@ OPTIONAL = (
     "active",
     "unit_cost",
     "selling_price",
+    "unit_of_measure",
 )
 ALLOWED = REQUIRED + OPTIONAL
 MONEY_MAX = Decimal("99999999.9999")
@@ -45,9 +47,9 @@ _XLSX_MAGIC = b"PK\x03\x04"
 
 TEMPLATE = (
     "item_number,description,product_family,product_family_description,active,"
-    "unit_cost,selling_price\n"
-    "SYN-WIDGET-100,Synthetic widget 100,SYN-FAM,Synthetic family,true,2.50,4.00\n"
-    "SYN-WIDGET-101,Synthetic widget 101,,,true,,\n"
+    "unit_cost,selling_price,unit_of_measure\n"
+    "SYN-WIDGET-100,Synthetic widget 100,SYN-FAM,Synthetic family,true,2.50,4.00,pcs\n"
+    "SYN-WIDGET-101,Synthetic widget 101,,,true,,,m\n"
 )
 
 
@@ -63,6 +65,8 @@ class ParsedRow:
     active: bool | None = None
     unit_cost: Decimal | None = None
     selling_price: Decimal | None = None
+    unit_of_measure: str | None = None
+    unit_of_measure_specified: bool = False
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -415,6 +419,15 @@ def _parse_sheet(parsed, header_row, rows: Iterator):
                 row.errors.append(price_error)
             else:
                 row.selling_price = selling_price
+        if "unit_of_measure" in indexes:
+            raw_uom, specified = _cell(cells, indexes, "unit_of_measure")
+            row.unit_of_measure_specified = specified
+            if raw_uom:
+                uom_error = unit_of_measure_error(raw_uom)
+                if uom_error:
+                    row.errors.append(uom_error)
+                else:
+                    row.unit_of_measure = normalize_unit_of_measure(raw_uom)
 
         if row.family and not row.errors:
             texts = family_texts.setdefault(row.family, set())

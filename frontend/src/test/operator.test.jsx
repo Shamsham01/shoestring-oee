@@ -81,6 +81,7 @@ function job(overrides = {}) {
     product: 'p',
     product_code: 'WIDGET-A100',
     product_name: 'Widget',
+    product_unit_of_measure: 'pcs',
     operation: 'o',
     operation_code: 'OP20',
     operation_name: 'Assemble',
@@ -878,7 +879,7 @@ describe('operator screen', () => {
     expect(posts[0].body).toMatchObject({
       station: 'st-1', job: 'job-1', trigger: 'MANUAL', occurred_at: '2026-12-09T10:15:00.000Z',
     })
-    expect(screen.getByTestId('progress')).toHaveTextContent('0 of 40')
+    expect(screen.getByTestId('progress')).toHaveTextContent('0 pcs of 40 pcs')
     expect(screen.queryByTestId('action-saved')).not.toBeInTheDocument()
   })
 
@@ -915,7 +916,7 @@ describe('operator screen', () => {
     const user = await openJob()
     await user.click(await screen.findByRole('button', { name: '+1' }))
     await waitFor(() => expect(posts.some((post) => post.body.value === 1 && post.body.method === 'ADDITIONAL')).toBe(true))
-    expect(await screen.findByTestId('progress')).toHaveTextContent('2 of 3')
+    expect(await screen.findByTestId('progress')).toHaveTextContent('2 pcs of 3 pcs')
 
     await user.click(screen.getByRole('button', { name: 'Record output' }))
     await user.click(await screen.findByRole('tab', { name: 'Total so far' }))
@@ -1692,7 +1693,7 @@ describe('operator screen', () => {
     expect(screen.getByTestId('hourly-oee')).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Shift' }))
     await waitFor(() => expect(screen.getByTestId('run-oee')).toHaveTextContent('50%'))
-    expect(screen.getByRole('progressbar', { name: 'Progress 25 of 40' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: /Progress 25 pcs of 40 pcs/ })).toBeInTheDocument()
   })
 
   it('labels unattended production and a period that needs reconciliation', async () => {

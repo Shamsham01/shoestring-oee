@@ -12,6 +12,13 @@ from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.db import models
 
+from apps.masterdata.unit_of_measure import (
+    DEFAULT_UNIT_OF_MEASURE,
+    MAX_UNIT_OF_MEASURE_LENGTH,
+    normalize_unit_of_measure,
+    unit_of_measure_error,
+)
+
 
 def validate_time_zone(value):
     if value not in zoneinfo.available_timezones():
@@ -165,6 +172,11 @@ class Product(SiteScopedModel):
         default="BATCH",
         help_text="How an operator job for this item is planned. Single-unit jobs start at "
                   "quantity 1. Batch jobs ask for a quantity.")
+    unit_of_measure = models.CharField(
+        max_length=MAX_UNIT_OF_MEASURE_LENGTH,
+        default=DEFAULT_UNIT_OF_MEASURE,
+        help_text="Unit for planned and recorded quantities on the floor (e.g. pcs, kg, m).",
+    )
     unit_cost = models.DecimalField(
         max_digits=12, decimal_places=4, null=True, blank=True,
         help_text="Optional cost of one unit. Leave blank when it is not known. "
@@ -199,6 +211,10 @@ class Product(SiteScopedModel):
     def clean(self):
         super().clean()
         reject_non_positive_money(self, ("unit_cost", "selling_price"))
+        message = unit_of_measure_error(self.unit_of_measure)
+        if message:
+            raise ValidationError({"unit_of_measure": message})
+        self.unit_of_measure = normalize_unit_of_measure(self.unit_of_measure)
 
 
 class Operation(SiteScopedModel):

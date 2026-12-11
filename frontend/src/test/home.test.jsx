@@ -23,6 +23,12 @@ function row(overrides) {
     counts: {
       output: 10, scrap: 2, downtime_seconds: 90, downtime_minutes: 1,
       reason: null, reason_label: null, omitted_workstations: 0,
+      unit_of_measure: 'pcs',
+      output_mixed_units: false,
+      output_by_unit: [{ unit: 'pcs', quantity: 10 }],
+      scrap_unit_of_measure: 'pcs',
+      scrap_mixed_units: false,
+      scrap_by_unit: [{ unit: 'pcs', quantity: 2 }],
     },
     oee: MISSING,
     availability: { available: true, numerator: 4, denominator: 5, reason: null, reason_label: null },
@@ -155,7 +161,7 @@ describe('supervisor home', () => {
     renderHome()
     expect(await screen.findByRole('heading', { name: 'Site performance' })).toBeInTheDocument()
     expect(await screen.findAllByText('1 min 30 s')).not.toHaveLength(0)
-    expect(screen.getAllByText('10').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('10 pcs').length).toBeGreaterThan(0)
     expect(screen.queryByText('0%')).not.toBeInTheDocument()
     expect(await screen.findAllByText('Not available')).not.toHaveLength(0)
     expect(screen.getByText('No planned production time')).toBeInTheDocument()
