@@ -89,6 +89,15 @@ def test_good_by_default_reports_the_remainder_and_does_not_store_it_as_accepted
     assert explicit["quality_definition"] == "FPY_V1"
 
 
+def test_good_by_default_first_pass_is_not_reduced_twice_by_rework_scrap():
+    counts = Counts(processed=3, rework_required=2, rework_accepted=1, rework_scrap=1)
+    body = account_good_by_default(counts)
+    assert body["first_pass_good"] == 1
+    assert body["final_good"] == 2
+    assert body["scrap"] == 1
+    assert body["flags"] == []
+
+
 def test_good_by_default_withholds_rates_when_rework_is_still_open():
     counts = Counts(processed=4, rework_required=2, rework_accepted=1)
     body = account_good_by_default(counts)

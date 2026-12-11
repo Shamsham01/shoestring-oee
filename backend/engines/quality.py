@@ -191,7 +191,11 @@ def account_good_by_default(counts: Counts) -> dict:
     ))
     scrap = summary.scrapped
     successfully = counts.rework_accepted
-    reported_first_pass = counts.processed - scrap - counts.rework_required
+    # Rework scrap is already inside rework_required; only first-pass scrap reduces
+    # the good-by-default pool on the first pass.
+    reported_first_pass = (
+        counts.processed - counts.first_pass_scrap - counts.rework_required
+    )
     reported_final = counts.processed - scrap
     pool = first_pass_available(counts)
     flags = [
