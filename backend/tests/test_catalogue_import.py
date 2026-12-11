@@ -136,7 +136,7 @@ def test_preview_returns_every_error_with_row_context_even_among_many_valid_rows
     lines.append(",Missing item,")
     for index in range(120):
         lines.append(f"SYN-{index:03d},Valid item {index},FAM-A")
-    lines.append("bad item,Spaces not allowed,")
+    lines.append(f"{'X' * 65},Item number too long,")
     lines.append("DUP-1,Duplicate first,FAM-A")
     lines.append("DUP-1,Duplicate second,FAM-A")
     shown = preview(client, "\n".join(lines) + "\n")
