@@ -192,6 +192,18 @@ def test_a_standard_for_another_cell_is_not_used():
     assert factor.value is None
 
 
+def test_good_by_default_counts_recorded_output_as_good_until_scrap_or_rework():
+    factor = quality_factor(
+        Counts(processed=10, first_pass_scrap=1, rework_required=2, rework_accepted=2),
+        quality_definition="GOOD_BY_DEFAULT_V1",
+    )
+    assert factor.available is True
+    assert factor.value == Fraction(7, 10)
+    public = to_public_dict(_result(quality=factor, quality_definition="GOOD_BY_DEFAULT_V1"))
+    assert public["quality"]["definition"] == "GOOD_BY_DEFAULT_V1"
+    assert public["quality"]["numerator"] == 7
+
+
 def test_seven_first_pass_good_of_ten_is_quality_7_over_10_and_unclassified_stay_in():
     factor = quality_factor(Counts(processed=10, first_pass_good=7))
     assert factor.available is True
@@ -408,7 +420,7 @@ def _standard(version_id, product_id, cycle_milliseconds, effective_from, cell_i
         cycle_milliseconds=cycle_milliseconds, effective_from=effective_from, cell_id=cell_id)
 
 
-def _result(availability_factor=None, quality=None):
+def _result(availability_factor=None, quality=None, quality_definition="FPY_V1"):
     """A result shell so a single factor can be serialised."""
 
     avail = availability_factor or availability("missing", (), (), window(1))
@@ -424,4 +436,5 @@ def _result(availability_factor=None, quality=None):
         eta_at_standard=Estimate("eta_at_standard", False, "learning", None, None, False),
         eta_at_current_pace=Estimate("eta_at_current_pace", False, "no_output", None, None, True),
         progress=Progress(0, 1),
+        quality_definition=quality_definition,
     )

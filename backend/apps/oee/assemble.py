@@ -111,7 +111,8 @@ def _recorded_seconds(pauses, start, end) -> int:
 
 
 def job_run(job_id) -> dict:
-    job = (ProductionJob.objects.select_related("state").filter(pk=job_id).first())
+    job = (ProductionJob.objects.select_related("state", "quality_policy")
+           .filter(pk=job_id).first())
     if job is None:
         raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
     as_of = timezone.now()
@@ -148,6 +149,7 @@ def job_run(job_id) -> dict:
             str(job.product_id), str(job.operation_id), remaining_qty, cell_id, staffing),),
         as_of=as_of,
         future_planned=_future(station, as_of) if station is not None else (),
+        quality_definition=job.quality_policy.version,
     ))
     return _envelope("job_run", station, job, bounds, as_of, result)
 

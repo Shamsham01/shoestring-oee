@@ -7,26 +7,30 @@ import {
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back']
 
-export default function QualityPanel({
-  account, events, blocked, onRecord, reasonsByDisposition, omit = [], readOnly = false,
-}) {
-  const [actionKey, setActionKey] = useState(null)
-  const action = actionKey ? QUALITY_ACTIONS[actionKey] : null
-  const reasons = action?.disposition ? (reasonsByDisposition[action.disposition] || []) : []
-  const actions = Object.entries(QUALITY_ACTIONS).filter(([key]) => !omit.includes(key))
+export function QualitySummary({ account, compact = false }) {
   const reported = goodByDefault(account)
   const policyVersion = account.quality_policy_version || account.quality_definition
-
   return (
-    <section aria-label="Quality">
-      <p>
-        {reported
-          ? 'Recorded output is good unless scrap or successfully completed rework is reported. '
-          : 'Unclassified units are not good. Rework still waiting is not accepted and is not scrap. '}
-        These records cannot be edited or deleted. There is no correction on this screen.
-      </p>
+    <section
+      className={compact ? 'op-panel op-quality-compact' : undefined}
+      aria-label="Quality summary"
+      data-testid="quality-summary"
+    >
+      {!compact && (
+        <p>
+          {reported
+            ? 'Recorded output is good unless scrap or rework is reported. '
+            : 'Unclassified units are not good. Rework still waiting is not accepted and is not scrap. '}
+          These records cannot be edited or deleted. There is no correction on this screen.
+        </p>
+      )}
+      {compact && reported && (
+        <p className="small text-body-secondary mb-2">
+          Recorded output counts as good unless you record scrap or rework.
+        </p>
+      )}
       {policyVersion ? (
-        <p data-testid="quality-policy">
+        <p className={compact ? 'small text-body-secondary mb-2' : undefined} data-testid="quality-policy">
           {reported ? 'Good by Default' : 'Explicit confirmation'} ({policyVersion}).
         </p>
       ) : null}
@@ -59,7 +63,7 @@ export default function QualityPanel({
           </>
         )}
       </dl>
-      <p data-testid="quality-rates">
+      <p data-testid="quality-rates" className={compact ? 'small mb-0' : undefined}>
         First-pass yield {ratioLabel(account.first_pass_yield)}.
         Final yield {ratioLabel(account.final_yield)}.
         Scrap rate {ratioLabel(account.scrap_rate)}.
@@ -68,6 +72,39 @@ export default function QualityPanel({
       {account.flags?.includes('dispositions_exceed_processed') ? (
         <p role="status">The quality records do not fit the processed total, so the rates are not shown.</p>
       ) : null}
+    </section>
+  )
+}
+
+export function QualityHistory({ events, goodByDefaultPolicy = false }) {
+  if (!events.length) return <p>No quality records yet.</p>
+  return (
+    <ul className="op-history" data-testid="quality-history">
+      {events.map((event) => (
+        <li key={event.id}>
+          {goodByDefaultPolicy && (event.disposition === 'REWORK_ACCEPTED'
+            || event.quantity_category === 'REWORK_ACCEPTED')
+            ? 'Rework recorded'
+            : dispositionLabel(event.disposition || event.quantity_category)}
+          : {event.quantity}
+          {event.reason_name ? ` (${event.reason_name})` : ''}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export default function QualityPanel({
+  account, events, blocked, onRecord, reasonsByDisposition, omit = [], readOnly = false,
+}) {
+  const [actionKey, setActionKey] = useState(null)
+  const action = actionKey ? QUALITY_ACTIONS[actionKey] : null
+  const reasons = action?.disposition ? (reasonsByDisposition[action.disposition] || []) : []
+  const actions = Object.entries(QUALITY_ACTIONS).filter(([key]) => !omit.includes(key))
+
+  return (
+    <section aria-label="Quality">
+      <QualitySummary account={account} />
       {readOnly ? (
         <p>This job is finished. These figures stay as recorded. They cannot be changed here.</p>
       ) : (
@@ -86,19 +123,7 @@ export default function QualityPanel({
         </div>
       )}
       <h3 className="h6 mt-4">Quality history</h3>
-      {events.length === 0 ? <p>No quality records yet.</p> : (
-        <ul className="op-history" data-testid="quality-history">
-          {events.map((event) => (
-            <li key={event.id}>
-              {reported && (event.disposition === 'REWORK_ACCEPTED' || event.quantity_category === 'REWORK_ACCEPTED')
-                ? 'Rework recorded'
-                : dispositionLabel(event.disposition || event.quantity_category)}
-              : {event.quantity}
-              {event.reason_name ? ` (${event.reason_name})` : ''}
-            </li>
-          ))}
-        </ul>
-      )}
+      <QualityHistory events={events} goodByDefaultPolicy={goodByDefault(account)} />
       {action ? (
         <QualityDialog
           action={action}
@@ -154,13 +179,15 @@ export function QualityDialog({ action, available, reasons, onClose, onSave }) {
     onSave(action.path, fields, occurredAt)
   }
 
+  const waitingNote = action.note
+    ? `${available} ${available === 1 ? 'unit is' : 'units are'} still recorded as good. ${action.note}`
+    : `${available} ${available === 1 ? 'unit is' : 'units are'} waiting.`
+
   return (
     <dialog ref={ref} aria-labelledby="quality-title" onClose={onClose}>
       <h1 id="quality-title" className="h4">{action.title}</h1>
       <p>
-        {action.note
-          ? `${available} ${available === 1 ? 'unit is' : 'units are'} still recorded as good. ${action.note}`
-          : `${available} ${available === 1 ? 'unit is' : 'units are'} waiting.`}
+        {waitingNote}
         {action.note ? '' : action.confirm
           ? ' Confirming records scrap. It cannot be edited or deleted, and this screen has no correction.'
           : ' This record cannot be edited or deleted, and this screen has no correction.'}

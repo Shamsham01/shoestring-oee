@@ -34,6 +34,8 @@ FIRST_PASS = frozenset({"FIRST_PASS_GOOD", "REWORK_REQUIRED", "FIRST_PASS_SCRAP"
 REWORK_OUTCOMES = frozenset({"REWORK_ACCEPTED", "REWORK_SCRAP"})
 DISPOSITIONS = FIRST_PASS | REWORK_OUTCOMES
 
+GOOD_BY_DEFAULT_VERSION = "GOOD_BY_DEFAULT_V1"
+
 # Event type stored for each category. Scrap and rework reuse the types the
 # event table already reserved. First-pass good is its own type so it is not a
 # second production quantity event.
@@ -189,7 +191,7 @@ def account_good_by_default(counts: Counts) -> dict:
     ))
     scrap = summary.scrapped
     successfully = counts.rework_accepted
-    reported_first_pass = counts.processed - scrap - successfully
+    reported_first_pass = counts.processed - scrap - counts.rework_required
     reported_final = counts.processed - scrap
     pool = first_pass_available(counts)
     flags = [

@@ -94,7 +94,7 @@ def test_good_by_default_withholds_rates_when_rework_is_still_open():
     body = account_good_by_default(counts)
     assert body["first_pass_yield"] is None
     assert "rework_outcome_pending" in body["flags"]
-    assert "policy_counts_do_not_match" in body["flags"]
+    assert "policy_counts_do_not_match" not in body["flags"]
 
 
 def test_completed_rework_moves_both_counters_and_does_not_increase_processed():
@@ -519,10 +519,8 @@ def test_good_by_default_is_stamped_on_new_jobs_and_leaves_history_alone(site, m
     scrap = _reason(site, "SCRAP", "DMG2", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
     rework = _reason(site, "REWORK", "ASM2", ["REWORK_REQUIRED"])
     _record(operator, later, station, "scrap", 1, scrap)
-    _record(operator, later, station, "rework_completed", 1, rework)
-    with pytest.raises(ApiError) as wrong:
-        _record(operator, later, station, "rework_required", 1, rework)
-    assert wrong.value.get_codes() == "policy_command_not_permitted"
+    _record(operator, later, station, "rework_required", 1, rework)
+    _record(operator, later, station, "rework_accepted", 1, rework)
     with pytest.raises(ApiError) as other:
         _record(operator, explicit_job, station, "rework_completed", 1, rework)
     assert other.value.get_codes() == "policy_command_not_permitted"

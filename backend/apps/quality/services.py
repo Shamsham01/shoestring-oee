@@ -52,11 +52,11 @@ COMMANDS = {
     "scrap": ("SCRAP_RECORDED", "FIRST_PASS_SCRAP", True, "FIRST_PASS_SCRAP",
               frozenset({EXPLICIT, GOOD_BY_DEFAULT})),
     "rework_required": ("REWORK_RECORDED", "REWORK_REQUIRED", True, "REWORK_REQUIRED",
-                        frozenset({EXPLICIT})),
+                        frozenset({EXPLICIT, GOOD_BY_DEFAULT})),
     "rework_accepted": ("REWORK_RECORDED", "REWORK_ACCEPTED", False, "REWORK_ACCEPTED",
-                        frozenset({EXPLICIT})),
+                        frozenset({EXPLICIT, GOOD_BY_DEFAULT})),
     "rework_scrap": ("SCRAP_RECORDED", "REWORK_SCRAP", True, "REWORK_SCRAP",
-                     frozenset({EXPLICIT})),
+                     frozenset({EXPLICIT, GOOD_BY_DEFAULT})),
     # One event. The projector moves both rework counters. The reason list is the
     # existing rework-required list, so example reasons do not need a new row.
     "rework_completed": ("REWORK_RECORDED", "REWORK_ACCEPTED", True, "REWORK_REQUIRED",
