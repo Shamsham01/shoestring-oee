@@ -77,9 +77,10 @@ export function QualitySummary({ account, compact = false }) {
 }
 
 export function QualityHistory({ events, goodByDefaultPolicy = false }) {
-  if (!events.length) return <p>No quality records yet.</p>
   return (
-    <ul className="op-history" data-testid="quality-history">
+    <div data-testid="quality-history">
+      {!events.length ? <p>No quality records yet.</p> : (
+    <ul className="op-history">
       {events.map((event) => (
         <li key={event.id}>
           {goodByDefaultPolicy && (event.disposition === 'REWORK_ACCEPTED'
@@ -91,6 +92,8 @@ export function QualityHistory({ events, goodByDefaultPolicy = false }) {
         </li>
       ))}
     </ul>
+      )}
+    </div>
   )
 }
 

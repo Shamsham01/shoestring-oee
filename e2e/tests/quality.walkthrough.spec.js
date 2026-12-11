@@ -31,7 +31,7 @@ test('operator records scrap and rework on the job screen', async ({ page }) => 
   await expect(page.getByTestId('quality-scrap')).toHaveText('1')
   await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'History', exact: true }).click()
-  await expect(page.getByTestId('quality-history')).toContainText('Damaged component')
+  await expect(page.locator('[data-testid="quality-history"]')).toContainText('Damaged component')
   const facts = jobFacts('E2E-QUAL-SHOW')
   expect(facts.processed).toBe(4)
   expect(facts.quality.first_pass_scrap).toBe(1)

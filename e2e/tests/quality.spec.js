@@ -24,7 +24,7 @@ test('records output as good by default, then scrap and rework from the work scr
   await expect(page.getByTestId('quality-first-pass')).toHaveText('10')
   await expect(page.getByTestId('quality-final')).toHaveText('10')
   await expect(page.getByTestId('quality-rates')).toContainText('First-pass yield 10 of 10')
-  await expect(page.queryByRole('button', { name: 'First-pass accepted', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'First-pass accepted', exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
   const dialog = page.locator('dialog')
@@ -60,7 +60,7 @@ test('records output as good by default, then scrap and rework from the work scr
   await expect(page.getByTestId('run-performance')).toContainText('Not available')
 
   await page.getByRole('button', { name: 'History', exact: true }).click()
-  await expect(page.getByTestId('quality-history')).toContainText('Damaged component')
+  await expect(page.locator('[data-testid="quality-history"]')).toContainText('Damaged component')
   const facts = jobFacts('E2E-QUAL')
   expect(facts.processed).toBe(10)
   expect(facts.quality).toEqual({
@@ -108,9 +108,12 @@ test('rework scrap is confirmed and does not add processed units', async ({ page
   })
   await recordQuality(page, { button: 'Rework accepted', digits: '1', save: 'Save rework accepted' })
   await expect(page.getByTestId('quality-first-pass')).toHaveText('1')
+  await expect(page.getByTestId('quality-reworked')).toHaveText('1')
   const facts = jobFacts('E2E-QUAL-REWORK')
   expect(facts.processed).toBe(3)
   expect(facts.quality.rework_required).toBe(2)
+  expect(facts.quality.rework_scrap).toBe(1)
+  expect(facts.quality.rework_accepted).toBe(1)
 })
 
 test('quality actions stay on the work tab without a separate quality tab', async ({ page }) => {
@@ -142,22 +145,49 @@ test('leaves unaccepted units out of first-pass good until rework is resolved', 
   expect(facts.quality.rework_required).toBe(3)
 })
 
-test('rejects a duplicate quality command with the same idempotency key', async ({ page }) => {
+test('a scrap response lost after it was saved is not recorded twice', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-QUAL-RETRY')
   await startJob(page)
-  await saveQuantity(page, '6')
-  await recordQuality(page, {
-    button: 'Record scrap', heading: 'Scrap', digits: '1', reason: 'Damaged component',
-    save: 'Confirm scrap',
+  await saveQuantity(page, '2')
+  const seen = []
+  await page.route('**/api/v1/quality/scrap/', async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.continue()
+      return
+    }
+    seen.push({
+      key: route.request().headers()['idempotency-key'],
+      body: route.request().postData(),
+    })
+    if (seen.length === 1) {
+      await route.fetch()
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'unavailable', message: 'unavailable' } }),
+      })
+      return
+    }
+    await route.continue()
   })
+  await expect(page.getByRole('button', { name: 'Record scrap', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
   const dialog = page.locator('dialog')
   await dialog.getByRole('button', { name: '1', exact: true }).click()
   await dialog.getByLabel('Reason').selectOption({ label: 'Damaged component' })
   await dialog.getByRole('button', { name: 'Confirm scrap' }).click()
-  await expect(dialog).toBeHidden()
+  await expect(page.getByText('Waiting to send 1 action.')).toBeVisible()
   expect(jobFacts('E2E-QUAL-RETRY').quality.first_pass_scrap).toBe(1)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByTestId('quality-scrap')).toHaveText('1')
+  expect(seen).toHaveLength(2)
+  expect(seen[1].key).toBe(seen[0].key)
+  expect(seen[1].body).toBe(seen[0].body)
+  const facts = jobFacts('E2E-QUAL-RETRY')
+  expect(facts.processed).toBe(2)
+  expect(facts.quality.first_pass_scrap).toBe(1)
+  expect(facts.events.filter((event) => event.type === 'SCRAP_RECORDED')).toHaveLength(1)
 })
 
 test('operators cannot open the quality summary API', async ({ page }) => {
@@ -179,10 +209,8 @@ test('a supervisor sees the quality summary for one job', async ({ page }) => {
   await expect(page.getByTestId('quality-processed')).toHaveText('Processed: 10')
   await expect(page.getByTestId('quality-first-pass')).toHaveText('First-pass good: 7')
   await expect(page.getByTestId('quality-scrap-total')).toHaveText('Scrap: 1')
-  await expect(page.getByTestId('quality-rework-required')).toHaveText('Rework required: 2')
-  await expect(page.getByTestId('quality-rework-accepted')).toHaveText('Rework accepted: 2')
+  await expect(page.getByTestId('quality-reworked')).toHaveText('Successfully reworked: 2')
   await expect(page.getByTestId('quality-final')).toHaveText('Final good: 9')
-  await expect(page.getByTestId('quality-unresolved')).toHaveText('Unresolved: 0')
   await expect(page.getByTestId('quality-rates')).toContainText('7 of 10')
   await expect(page.getByRole('cell', { name: 'Damaged component' })).toBeVisible()
   await expect(page.getByText('There is no correction workflow:')).toBeVisible()
