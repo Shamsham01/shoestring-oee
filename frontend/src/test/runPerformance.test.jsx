@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
 
 function factor(numerator, denominator, extra = {}) {
@@ -29,6 +30,30 @@ function availableRun() {
   }
 }
 
+function panel(performance, overrides = {}) {
+  return {
+    view: 'run',
+    scope: 'job_run',
+    performance,
+    hourly: [{
+      label: '10:00', start: '2026-06-02T10:00:00+00:00', end: '2026-06-02T11:00:00+00:00',
+      oee: performance.oee,
+      availability: performance.availability,
+      performance: performance.performance,
+      quality: performance.quality,
+    }],
+    bars: {
+      downtime: {
+        planned_minutes: 400, operating_minutes: 300, verified_loss_minutes: 10,
+        unverified_seconds: 0, recorded_seconds: 600,
+      },
+      quality: { processed: 10, good: 7, rework: 1, scrap: 2 },
+    },
+    shift_window: null,
+    ...overrides,
+  }
+}
+
 function clock(iso) {
   return new Intl.DateTimeFormat(undefined, {
     hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
@@ -37,7 +62,7 @@ function clock(iso) {
 
 describe('RunPerformancePanel', () => {
   it('shows the three factors beside true OEE and the two ETAs', () => {
-    render(<RunPerformancePanel result={availableRun()} />)
+    render(<RunPerformancePanel panel={panel(availableRun())} />)
     expect(screen.getByTestId('run-oee')).toHaveTextContent('42%')
     expect(screen.getByTestId('run-availability')).toHaveTextContent('75%')
     expect(screen.getByTestId('run-availability')).toHaveTextContent('300 of 400 min')
@@ -45,6 +70,9 @@ describe('RunPerformancePanel', () => {
     expect(screen.getByTestId('run-performance')).toHaveTextContent('20 of 25 min')
     expect(screen.getByTestId('run-quality')).toHaveTextContent('70%')
     expect(screen.getByTestId('run-quality')).toHaveTextContent('7 of 10')
+    expect(screen.getByTestId('hourly-oee')).toHaveTextContent('10:00')
+    expect(screen.getByTestId('downtime-bar')).toHaveTextContent('300 min productive')
+    expect(screen.getByTestId('quality-bar')).toHaveTextContent('7 good')
     expect(screen.queryByText('Not available')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
@@ -58,7 +86,7 @@ describe('RunPerformancePanel', () => {
   })
 
   it('shows Not available with a reason and never a zero for missing data', () => {
-    render(<RunPerformancePanel result={{
+    render(<RunPerformancePanel panel={panel({
       oee: { available: false, numerator: 0, denominator: 1, reason: 'no_approved_standard' },
       availability: {
         available: false, numerator: 0, denominator: 1, reason: 'no_planned_production_time',
@@ -70,7 +98,7 @@ describe('RunPerformancePanel', () => {
       eta_at_standard: { available: false, reason: 'learning', finish_at: null },
       eta_at_current_pace: { available: false, reason: 'no_output', finish_at: null },
       progress: { done: 0, planned: 20, remaining: 20 },
-    }} />)
+    })} />)
     expect(screen.getByTestId('run-oee')).toHaveTextContent('Not available')
     expect(screen.getByTestId('run-oee')).not.toHaveTextContent(/%/)
     expect(screen.getByTestId('run-availability')).toHaveTextContent('No shift calendar')
@@ -85,21 +113,56 @@ describe('RunPerformancePanel', () => {
   })
 
   it('shows a real full availability and recorded unverified downtime separately', () => {
-    render(<RunPerformancePanel result={{
+    render(<RunPerformancePanel panel={panel({
       ...availableRun(),
       availability: factor(400, 400, { planned_minutes: 400, operating_minutes: 400 }),
       unverified_downtime_seconds: 30 * 60,
-    }} />)
+    })} />)
     expect(screen.getByTestId('run-availability')).toHaveTextContent('100%')
     expect(screen.getByTestId('unverified-downtime')).toHaveTextContent('Unverified')
     expect(screen.getByTestId('unverified-downtime')).toHaveTextContent('30 min')
   })
 
   it('renders nothing while the result is still loading and no percent when the read fails', () => {
-    const { container, rerender } = render(<RunPerformancePanel result={null} />)
+    const { container, rerender } = render(<RunPerformancePanel panel={null} />)
     expect(container).toBeEmptyDOMElement()
-    rerender(<RunPerformancePanel result={null} failed />)
-    expect(screen.getByRole('region', { name: 'True OEE' })).toHaveTextContent('Not available')
+    rerender(<RunPerformancePanel panel={null} failed />)
+    expect(screen.getByTestId('run-performance-panel')).toHaveTextContent('Not available')
     expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+  })
+
+  it('switches scope through the segmented toggle', async () => {
+    const user = userEvent.setup()
+    const onScopeChange = vi.fn()
+    const runData = panel(availableRun())
+    const shiftData = panel(availableRun(), {
+      view: 'shift',
+      scope: 'workstation_period',
+      performance: {
+        ...availableRun(),
+        oee: factor(10, 20),
+        progress: { done: 40, planned: 80, remaining: 40 },
+      },
+      shift_window: { status: 'ok', start: '2026-06-02T08:00:00+00:00', end: '2026-06-02T16:00:00+00:00' },
+    })
+    const { rerender } = render(
+      <RunPerformancePanel
+        panel={runData}
+        scope="run"
+        onScopeChange={onScopeChange}
+      />,
+    )
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('42%')
+    await user.click(screen.getByRole('tab', { name: 'Shift' }))
+    expect(onScopeChange).toHaveBeenCalledWith('shift')
+    rerender(
+      <RunPerformancePanel
+        panel={shiftData}
+        scope="shift"
+        onScopeChange={onScopeChange}
+      />,
+    )
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('50%')
+    expect(screen.getByRole('progressbar', { name: 'Progress 40 of 80' })).toBeInTheDocument()
   })
 })

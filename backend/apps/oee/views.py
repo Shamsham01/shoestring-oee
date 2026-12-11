@@ -12,6 +12,7 @@ from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.oee.assemble import job_run, workstation_period
 from apps.oee.dashboard import PERIODS, charts, home, live
+from apps.oee.operator import operator_panel
 
 _MAX_INTERVAL = timedelta(days=366)
 
@@ -41,6 +42,21 @@ class WorkstationPeriodView(_Read):
 class JobRunView(_Read):
     def get(self, request, job_id):
         return Response(job_run(job_id))
+
+
+class OperatorPanelView(_Read):
+    def get(self, request):
+        _known(request, {"job", "workstation", "scope"})
+        job_id = request.query_params.get("job")
+        station_id = request.query_params.get("workstation")
+        if not job_id:
+            raise ApiError("job is required.", code="validation_error", status_code=400,
+                           details={"field": "job"})
+        if not station_id:
+            raise ApiError("workstation is required.", code="validation_error",
+                           status_code=400, details={"field": "workstation"})
+        scope = request.query_params.get("scope") or "run"
+        return Response(operator_panel(job_id=job_id, station_id=station_id, scope=scope))
 
 
 class _SupervisorRead(APIView):
