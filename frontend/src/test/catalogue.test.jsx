@@ -26,7 +26,15 @@ function previewOf(overrides) {
     committable: true,
     replayed: false,
     samples: {
-      new: [{ row: 2, item_number: 'SYN-1', description: 'Synthetic one', family: null, active: true }],
+      new: [{
+        row: 2,
+        item_number: 'SYN-1',
+        description: 'Synthetic one',
+        family: null,
+        active: true,
+        unit_cost: '2.5000',
+        selling_price: '4.0000',
+      }],
       updates: [],
       unchanged: [],
       new_families: [],
@@ -67,6 +75,8 @@ describe('product catalogue import', () => {
     })
     renderImport()
     expect(screen.getByText(/Choose a \.csv or \.xlsx catalogue file\./)).toBeInTheDocument()
+    expect(screen.getByText(/unit_cost/)).toBeInTheDocument()
+    expect(screen.getByText(/selling_price/)).toBeInTheDocument()
     const user = userEvent.setup()
     const input = await screen.findByLabelText('Catalogue file')
     const file = new File(['item_number,description\nSYN-1,Synthetic one\n'], 'synthetic.csv', { type: 'text/csv' })
@@ -75,7 +85,11 @@ describe('product catalogue import', () => {
     expect(await screen.findByTestId('import-counts')).toHaveTextContent('New products')
     expect(screen.getByRole('columnheader', { name: 'Item number' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Description' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Unit cost' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Selling price' })).toBeInTheDocument()
     expect(screen.getByText('New product')).toBeInTheDocument()
+    expect(screen.getByText('2.5000')).toBeInTheDocument()
+    expect(screen.getByText('4.0000')).toBeInTheDocument()
     expect(screen.getByText('Synthetic one')).toBeInTheDocument()
     expect(screen.getByText('Unassigned')).toBeInTheDocument()
     expect(screen.getByText('Row 2: SYN-1 — Synthetic one')).toBeInTheDocument()

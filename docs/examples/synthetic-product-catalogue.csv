@@ -1,3 +1,4 @@
-item_number,description,product_family,product_family_description,active
-SYN-WIDGET-100,Synthetic widget 100,SYN-FAM,Synthetic family,true
-SYN-WIDGET-101,Synthetic widget 101,,,true
+item_number,description,product_family,product_family_description,active,unit_cost,selling_price
+SYN-WIDGET-100,Synthetic widget 100,SYN-FAM,Synthetic family,true,2.5000,4.7500
+SYN-WIDGET-101,Synthetic widget 101,,,true,,
+SYN-WIDGET-102,Synthetic widget 102,SYN-FAM,,true,1.25,
