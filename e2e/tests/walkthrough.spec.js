@@ -21,7 +21,11 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await expect(page.getByText('Running')).toBeVisible()
   await expect(page.getByTestId('recorded-elapsed')).toBeVisible()
   await expect(page.getByText('not a confirmed availability loss')).toBeVisible()
-  await expect(page.locator('main')).not.toContainText(/\bOEE\b/)
+  const oee = page.getByTestId('run-oee')
+  await expect(oee).toContainText('Not available')
+  await expect(oee).not.toContainText('%')
+  await expect(page.getByTestId('run-availability')).toContainText('Not available')
+  await expect(page.getByTestId('run-performance')).toContainText('Not available')
   await page.screenshot({ path: join(shots, 'm1a-running.png') })
 
   await page.getByRole('button', { name: 'Report downtime' }).click()
