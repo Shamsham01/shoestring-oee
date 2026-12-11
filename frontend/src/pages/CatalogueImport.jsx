@@ -276,7 +276,9 @@ function PreviewTable({ rows, id, caption, emphasizeErrors = false }) {
               <td data-label="Family">
                 {!item.familyKnown && <Missing />}
                 {item.familyKnown && !item.family && 'Unassigned'}
-                {item.familyKnown && item.family && <span className="ss-mono">{item.family}</span>}
+                {item.familyKnown && item.family && (
+                  <span className="ss-mono adm-family-cell">{item.family}</span>
+                )}
               </td>
               <td className="ss-mono" data-label="Unit cost">
                 {!item.unitCostKnown && <Missing />}

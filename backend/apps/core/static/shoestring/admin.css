@@ -626,6 +626,13 @@ body {
   white-space: nowrap;
 }
 
+body.app-masterdata.model-productfamily #result_list .field-code,
+body.app-masterdata.model-productfamily #result_list .field-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-inline-size: 28rem;
+}
+
 #result_list tbody th {
   font-family: var(--font-family-monospace);
 }

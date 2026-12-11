@@ -26,6 +26,24 @@ def test_time_zone_must_be_iana(db):
         md.Site(code="x", name="X", time_zone="Mars/Olympus").full_clean()
 
 
+LONG_PRODUCT_FAMILY_CODE = (
+    "BP BioPure High Purity Gaskets BP BioPure High Purity Gaskets Viton "
+    "BP BioPure High Purity Gaskets Viton Extended Catalogue Label"
+)
+
+
+def test_product_family_accepts_long_code_and_name(site):
+    assert len(LONG_PRODUCT_FAMILY_CODE) > 120
+    family = md.ProductFamily.objects.create(
+        site=site,
+        code=LONG_PRODUCT_FAMILY_CODE,
+        name=LONG_PRODUCT_FAMILY_CODE,
+    )
+    family.refresh_from_db()
+    assert family.code == LONG_PRODUCT_FAMILY_CODE
+    assert family.name == LONG_PRODUCT_FAMILY_CODE
+
+
 def test_codes_unique_per_site_not_globally(db):
     a = md.Site.objects.create(code="a", name="A")
     b = md.Site.objects.create(code="b", name="B")

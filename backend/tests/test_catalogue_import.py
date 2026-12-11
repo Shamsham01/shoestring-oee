@@ -27,6 +27,11 @@ from tests.conftest import TEST_PASSWORD
 
 pytestmark = pytest.mark.django_db
 
+LONG_PRODUCT_FAMILY = (
+    "BP BioPure High Purity Gaskets BP BioPure High Purity Gaskets Viton "
+    "BP BioPure High Purity Gaskets Viton Extended Catalogue Label"
+)
+
 
 def login(client, user):
     assert client.login(username=user.username, password=TEST_PASSWORD)
@@ -395,6 +400,28 @@ def test_product_family_accepts_spaces_and_punctuation_round_trip(make_user, sit
     lookup = client.get("/api/v1/products/item/", {"code": "FIT-1"})
     assert lookup.status_code == 200, lookup.content
     assert lookup.json()["product"]["family"]["code"] == "Tubing & Fittings"
+
+
+def test_product_family_accepts_long_erp_names_in_preview_and_commit(make_user, site):
+    assert len(LONG_PRODUCT_FAMILY) > 120
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = (
+        "item_number,description,product_family\n"
+        f"LONG-1,Long family widget,{LONG_PRODUCT_FAMILY}\n"
+    )
+    shown = preview(client, text)
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["committable"] is True
+    assert body["errors"] == 0
+    assert body["families_created"] == 1
+    assert body["samples"]["new"][0]["family"] == LONG_PRODUCT_FAMILY
+    stored = commit(client, text, key="catalogue-long-family")
+    assert stored.status_code == 201, stored.content
+    family = ProductFamily.objects.get(code=LONG_PRODUCT_FAMILY)
+    assert family.name == LONG_PRODUCT_FAMILY
+    assert Product.objects.get(code="LONG-1").family_id == family.id
 
 
 def test_xlsx_preview_commit_and_cell_typing(make_user, site):
