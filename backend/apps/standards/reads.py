@@ -6,13 +6,13 @@ from django.conf import settings
 
 from apps.jobs.models import ProductionJob, ProductionSession
 from apps.participation.models import ParticipationInterval
-from apps.standards.capture import observation_is_valid, rolling_for, valid_count
 from apps.standards.models import (
     CycleTimeObservation,
     ProposedStandard,
     ReworkInterval,
     StandardVersion,
 )
+from apps.standards.validity import observation_is_valid, rolling_for, valid_count
 from engines.learning import ONE, TWO_OR_MORE, UNSTAFFED
 
 

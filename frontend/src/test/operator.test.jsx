@@ -750,6 +750,7 @@ describe('operator screen', () => {
     expect(secondary).toHaveTextContent('Switch job')
     expect(await screen.findByRole('progressbar', { name: 'Target Learning' })).toHaveAttribute('value', '3')
     expect(screen.getByText('Learning mode')).toBeInTheDocument()
+    expect(screen.getByText(/activates automatically/i)).toBeInTheDocument()
     expect(screen.getByText('3 of 10 valid observations')).toBeInTheDocument()
     const performance = await screen.findByTestId('run-performance')
     expect(performance).toHaveTextContent('Not available')

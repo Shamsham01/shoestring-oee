@@ -153,8 +153,9 @@ def job_creation_roles(value):
 JOB_CREATION_ROLES = job_creation_roles(
     env("JOB_CREATION_ROLES", "operator,supervisor,administrator"))
 
-# Target Learning (docs/04 section 4.4, docs/15 M5). Approval is manual.
-# Automatic approval is refused at startup. These numbers do not calculate OEE.
+# Target Learning (docs/04 section 4.4, docs/15 M5). The first standard for a
+# scope activates automatically at LEARNING_MIN_OBSERVATIONS valid observations.
+# Later recalibration proposals use manual supervisor approval.
 _LEARNING_STATISTICS = ("median", "mean")
 LEARNING_STATISTIC = env("LEARNING_STATISTIC", "median")
 if LEARNING_STATISTIC not in _LEARNING_STATISTICS:

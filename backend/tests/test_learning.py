@@ -1,8 +1,9 @@
 """Rework-time markers and Target Learning capture.
 
 A quantity confirmation closes one window. A pause or a completed session with
-no new quantity does not. Ten valid observations can propose a standard. They
-do not approve one, and nothing here resolves a standard.
+no new quantity does not. Ten valid observations propose a standard and
+automatically activate the first version. Later recalibration stays on manual
+supervisor approval.
 """
 
 import json
@@ -322,7 +323,25 @@ def test_an_outlier_is_kept(job, station, actor):
 
 
 @pytest.mark.django_db
-def test_ten_observations_propose_and_do_not_approve(job, station, actor, reviewer):
+def test_observations_before_ten_stay_in_learning_mode(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=600)
+    _plan(job)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    for index in range(9):
+        _quantity(actor, session, 1, start + timedelta(seconds=60 * (index + 1)), now)
+    assert CycleTimeObservation.objects.filter(engine_valid=True).count() == 9
+    assert ProposedStandard.objects.filter(status=ProposedStandard.Status.PROPOSED).count() == 0
+    assert StandardVersion.objects.count() == 0
+    status = job_status(job)
+    assert status["learning_mode"] is True
+    assert status["valid_observations"] == 9
+    assert_no_rates(status)
+
+
+@pytest.mark.django_db
+def test_ten_observations_auto_activate_standard_and_oee(job, station, actor, reviewer):
     now = timezone.now()
     start = now - timedelta(seconds=700)
     _plan(job)
@@ -331,31 +350,27 @@ def test_ten_observations_propose_and_do_not_approve(job, station, actor, review
     for index in range(10):
         _quantity(actor, session, 1, start + timedelta(seconds=60 * (index + 1)), now)
     assert CycleTimeObservation.objects.filter(engine_valid=True).count() == 10
-    assert ProposedStandard.objects.filter(status=ProposedStandard.Status.PROPOSED).count() == 1
-    assert StandardVersion.objects.count() == 0
+    assert ProposedStandard.objects.filter(status=ProposedStandard.Status.PROPOSED).count() == 0
+    assert StandardVersion.objects.count() == 1
     status = job_status(job)
-    assert status["learning_mode"] is True
+    assert status["learning_mode"] is False
     assert status["valid_observations"] == 10
-    proposal = ProposedStandard.objects.get()
-    version, created = approve_proposal(
-        actor=reviewer, idempotency_key=key(), proposal_id=proposal.id)
-    assert created is True
+    version = StandardVersion.objects.get()
     assert version.version_number == 1
-    assert version.policy == "MANUAL"
+    assert version.policy == "AUTO"
     assert version.cycle_milliseconds == learning_engine.rolling_milliseconds(
         [row.cycle_milliseconds for row in CycleTimeObservation.objects.order_by("occurred_at")],
         sample_size=20, statistic="median")
     first_value = version.cycle_milliseconds
-    proposal.refresh_from_db()
-    assert proposal.status == ProposedStandard.Status.SUPERSEDED
-    assert job_status(job)["learning_mode"] is False
-    assert StandardVersion.objects.count() == 1
+    assert version.proposal.status == ProposedStandard.Status.SUPERSEDED
     later = timezone.now()
     _quantity(actor, session, 1, later, later)
     assert ProposedStandard.objects.filter(status=ProposedStandard.Status.PROPOSED).count() == 1
     second, _created = approve_proposal(
         actor=reviewer, idempotency_key=key(),
         proposal_id=ProposedStandard.objects.get(status=ProposedStandard.Status.PROPOSED).id)
+    assert _created is True
+    assert second.policy == "MANUAL"
     assert second.version_number == 2
     version.refresh_from_db()
     assert version.cycle_milliseconds == first_value
@@ -368,6 +383,22 @@ def test_ten_observations_propose_and_do_not_approve(job, station, actor, review
     assert_no_rates(board)
     assert any(row["approved_version"] == 2 for row in board["standards"])
     assert any(row["rolling_cycle_seconds"] for row in board["standards"])
+
+
+@pytest.mark.django_db
+def test_auto_activation_is_idempotent_after_ten(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=800)
+    _plan(job)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    for index in range(12):
+        _quantity(actor, session, 1, start + timedelta(seconds=60 * (index + 1)), now)
+    assert StandardVersion.objects.filter(version_number=1).count() == 1
+    report = rebuild_projections()
+    assert report.trusted is True
+    assert StandardVersion.objects.filter(version_number=1).count() == 1
+    assert job_status(job)["learning_mode"] is False
 
 
 @pytest.mark.django_db

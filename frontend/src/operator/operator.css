@@ -814,6 +814,16 @@
   margin: 0 0 0.5rem;
 }
 
+.op-learning-auto,
+.op-learning-active {
+  font-size: 0.875rem;
+  margin: 0.35rem 0 0;
+}
+
+.op-learning-active {
+  color: var(--ss-ink-muted, #4a5568);
+}
+
 .op-learning-mode {
   color: var(--ss-text);
   font-weight: 600;

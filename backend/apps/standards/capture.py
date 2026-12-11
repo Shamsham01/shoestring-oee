@@ -8,7 +8,7 @@ next window starts at that event's time, so a second is not shared.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from django.conf import settings
@@ -25,13 +25,14 @@ from apps.jobs.models import PauseInterval, ProductionSession
 from apps.jobs.projector import ProjectionInconsistent, is_service_event
 from apps.masterdata.models import Product
 from apps.participation.models import DataQuality, ParticipationInterval
+from apps.standards.activation import try_auto_activate_initial_standard
 from apps.standards.models import (
     CycleTimeObservation,
-    ObservationReview,
     ProposedStandard,
     ReworkInterval,
     StandardVersion,
 )
+from apps.standards.validity import valid_rows
 from engines import learning as engine
 
 OBSERVATION_NAMESPACE = uuid.UUID("6f1c0a2e-7b54-4c1d-9a2e-0d5c8b7a4e11")
@@ -145,33 +146,15 @@ def capture_quantity(event) -> None:
         _ensure_proposal(row)
 
 
-def observation_is_valid(row: CycleTimeObservation) -> bool:
-    accepted = set(ObservationReview.objects.filter(
-        observation_id=row.id, decision=ObservationReview.Decision.ACCEPTED,
-    ).values_list("flag", flat=True))
-    flags = [flag for flag in (row.flags or []) if flag not in accepted]
-    return engine.is_valid(row.completed_quantity, row.productive_seconds, flags)
-
-
-def rolling_for(product_id, operation_id, cell_id, staffing, *, as_of=None):
-    samples = _valid_cycles(product_id, operation_id, cell_id, staffing, as_of=as_of)
-    return engine.rolling_milliseconds(
-        samples, sample_size=settings.LEARNING_ROLLING_SAMPLE_SIZE,
-        statistic=settings.LEARNING_STATISTIC)
-
-
-def valid_count(product_id, operation_id, cell_id, staffing) -> int:
-    return len(_valid_rows(product_id, operation_id, cell_id, staffing))
-
-
 def _ensure_proposal(row: CycleTimeObservation) -> None:
-    """Open one proposal when the sample is ready. Approval stays a separate action.
+    """Open one proposal when the sample is ready, then auto-activate the first version.
 
     The id is the key plus how many versions already exist, so a rebuild finds
     the same row. A later version does not open a new proposal for an
-    observation that was already in the approved sample.
+    observation that was already in the approved sample. Recalibration stays on
+    the manual supervisor path once a version exists.
     """
-    rows = _valid_rows(row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)
+    rows = valid_rows(row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)
     if len(rows) < settings.LEARNING_MIN_OBSERVATIONS:
         return
     cycles = [item.cycle_milliseconds for item in rows if item.cycle_milliseconds is not None]
@@ -181,6 +164,12 @@ def _ensure_proposal(row: CycleTimeObservation) -> None:
             product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id,
             staffing_arrangement=row.staffing_arrangement,
             status=ProposedStandard.Status.PROPOSED).exists():
+        try_auto_activate_initial_standard(
+            product_id=row.product_id,
+            operation_id=row.operation_id,
+            cell_id=row.cell_id,
+            staffing=row.staffing_arrangement,
+        )
         return
     version_count = StandardVersion.objects.filter(
         product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id,
@@ -205,22 +194,12 @@ def _ensure_proposal(row: CycleTimeObservation) -> None:
         status=ProposedStandard.Status.PROPOSED,
         opened_at=row.occurred_at,
     )
-
-
-def _valid_rows(product_id, operation_id, cell_id, staffing):
-    rows = CycleTimeObservation.objects.filter(
-        product_id=product_id, operation_id=operation_id, cell_id=cell_id,
-        staffing_arrangement=staffing,
-    ).order_by("occurred_at", "slice_index")
-    return [row for row in rows if observation_is_valid(row)]
-
-
-def _valid_cycles(product_id, operation_id, cell_id, staffing, *, as_of):
-    rows = _valid_rows(product_id, operation_id, cell_id, staffing)
-    if settings.LEARNING_WINDOW_DAYS and as_of is not None:
-        cutoff = as_of - timedelta(days=settings.LEARNING_WINDOW_DAYS)
-        rows = [row for row in rows if row.occurred_at >= cutoff]
-    return [row.cycle_milliseconds for row in rows if row.cycle_milliseconds is not None]
+    try_auto_activate_initial_standard(
+        product_id=row.product_id,
+        operation_id=row.operation_id,
+        cell_id=row.cell_id,
+        staffing=row.staffing_arrangement,
+    )
 
 
 def _prior_cycles(product_id, operation_id, cell_id, staffing, occurred_at):
