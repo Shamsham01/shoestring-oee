@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator } from '../lib/operator.js'
+import { asOperator, expectProgress } from '../lib/operator.js'
 
 test('scanning an item barcode accepts a planned quantity before start', async ({ page }) => {
   await asOperator(page)
@@ -17,7 +17,7 @@ test('scanning an item barcode accepts a planned quantity before start', async (
   const response = await created
   const body = await response.json()
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
-  await expect(page.getByTestId('progress')).toHaveText('0 of 25')
+  await expectProgress(page, 0, 25)
   expect(body.job.planned_quantity).toBe(25)
   const facts = jobFacts(body.job.job_number)
   expect(facts.planned).toBe(25)

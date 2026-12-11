@@ -1,13 +1,15 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, saveQuantity, startJob } from '../lib/operator.js'
+import {
+  asOperator, expectProgress, findJob, plannedQuantityLabel, saveQuantity, startJob,
+} from '../lib/operator.js'
 
 test('suspend keeps quantity, downtime and quality, then the same job resumes', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-SUSP')
   await startJob(page)
   await saveQuantity(page, '3')
-  await expect(page.getByTestId('progress')).toHaveText('3 of 12')
+  await expectProgress(page, 3, 12)
 
   await page.getByRole('button', { name: 'Report downtime' }).click()
   await page.locator('dialog').getByRole('button', { name: 'Waiting for material' }).click()
@@ -25,7 +27,7 @@ test('suspend keeps quantity, downtime and quality, then the same job resumes', 
   await page.getByRole('button', { name: 'Suspend job' }).click()
   const dialog = page.locator('dialog')
   await expect(dialog.getByRole('heading', { name: 'Suspend job' })).toBeVisible()
-  await expect(dialog.getByTestId('suspend-processed')).toHaveText('3')
+  await expect(dialog.getByTestId('suspend-processed')).toHaveText(plannedQuantityLabel(3))
   await expect(dialog.getByText('This job can be resumed later.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toBeHidden()
@@ -58,7 +60,7 @@ test('suspend keeps quantity, downtime and quality, then the same job resumes', 
   await page.getByRole('button', { name: 'Work', exact: true }).click()
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
-  await expect(page.getByTestId('progress')).toHaveText('3 of 12')
+  await expectProgress(page, 3, 12)
 
   facts = jobFacts('E2E-SUSP')
   expect(facts.status).toBe('IN_PROGRESS')

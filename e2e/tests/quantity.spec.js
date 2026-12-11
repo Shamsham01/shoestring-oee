@@ -1,20 +1,24 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, saveQuantity, startJob } from '../lib/operator.js'
+import {
+  asOperator, expectProgress, findJob, plannedQuantityLabel, progressLabel, saveQuantity, startJob,
+} from '../lib/operator.js'
 
 test('single-unit plus one, and a fourth unit asks before saving', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-UNIT')
   await startJob(page)
-  for (const total of ['1 of 3', '2 of 3', '3 of 3']) {
+  for (const [processed, planned] of [[1, 3], [2, 3], [3, 3]]) {
     await page.getByRole('button', { name: '+1' }).click()
-    await expect(page.getByTestId('progress')).toHaveText(total)
+    await expect(page.getByTestId('progress')).toHaveText(progressLabel(processed, planned))
   }
   await page.getByRole('button', { name: '+1' }).click()
   const dialog = page.locator('dialog')
-  await expect(dialog.getByText('This would go above the plan of 3.')).toBeVisible()
+  await expect(dialog.getByText(
+    `This would go above the plan of ${plannedQuantityLabel(3)}.`,
+  )).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(page.getByTestId('progress')).toHaveText('3 of 3')
+  await expectProgress(page, 3, 3)
   const facts = jobFacts('E2E-UNIT')
   expect(facts.processed).toBe(3)
   expect(facts.events.filter((event) => event.type === 'QUANTITY_RECORDED')).toHaveLength(3)
@@ -39,7 +43,7 @@ test('additional, cumulative and an invalid total', async ({ page }) => {
   await expect(dialog.getByText('Enter a total higher than 3.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await saveQuantity(page, '6', { method: 'CUMULATIVE' })
-  await expect(page.getByTestId('progress')).toHaveText('6 of 20')
+  await expectProgress(page, 6, 20)
   const facts = jobFacts('E2E-INCR')
   const quantities = facts.events.filter((event) => event.type === 'QUANTITY_RECORDED')
   expect(quantities.map((event) => event.quantity)).toEqual([1, 2, 3])
@@ -58,7 +62,7 @@ test('completion with only a final quantity', async ({ page }) => {
   await dialog.locator('#final-quantity').fill('4')
   await dialog.getByRole('button', { name: 'Complete', exact: true }).click()
   await expect(page.getByText('Completed', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('progress')).toHaveText('4 of 4')
+  await expectProgress(page, 4, 4)
   const facts = jobFacts('E2E-ONLY')
   expect(facts.processed).toBe(4)
   expect(facts.short).toBe(false)
@@ -90,7 +94,7 @@ test('over-production needs confirmation and does not change the plan', async ({
   await findJob(page, 'E2E-OVER')
   await startJob(page)
   await saveQuantity(page, '6', { confirm: true })
-  await expect(page.getByTestId('progress')).toHaveText('6 of 5')
+  await expectProgress(page, 6, 5)
   await page.getByRole('button', { name: 'Complete job' }).click()
   const dialog = page.locator('dialog')
   await dialog.getByRole('button', { name: 'Complete', exact: true }).click()

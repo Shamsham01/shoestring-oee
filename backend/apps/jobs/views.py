@@ -234,6 +234,7 @@ def _job_data(job):
         "product": job.product_id,
         "product_code": job.product.code,
         "product_name": job.product.name,
+        "product_unit_of_measure": job.product.unit_of_measure,
         "operation": job.operation_id,
         "operation_code": job.operation.code,
         "operation_name": job.operation.name,
@@ -523,6 +524,7 @@ def _product_brief(product):
     return {
         "id": product.id, "code": product.code, "name": product.name,
         "barcode": product.barcode, "quantity_mode": product.quantity_mode,
+        "unit_of_measure": product.unit_of_measure,
     }
 
 
@@ -535,6 +537,7 @@ def _order_brief(order):
         "product": order.product_id,
         "product_code": order.product.code,
         "product_name": order.product.name,
+        "product_unit_of_measure": order.product.unit_of_measure,
         "quantity_mode": order.product.quantity_mode,
         "current_planned_quantity": order.current_planned_quantity,
         "outstanding_plan": order.current_planned_quantity - allocated,
@@ -639,6 +642,7 @@ def _catalogue_row(row):
     if isinstance(row, Product):
         body["quantity_mode"] = row.quantity_mode
         body["barcode"] = row.barcode
+        body["unit_of_measure"] = row.unit_of_measure
     return body
 
 

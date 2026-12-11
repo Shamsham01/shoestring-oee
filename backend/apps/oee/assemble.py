@@ -118,7 +118,7 @@ def job_run(job_id) -> dict:
 
 
 def job_parts(job_id) -> dict:
-    job = (ProductionJob.objects.select_related("state", "quality_policy")
+    job = (ProductionJob.objects.select_related("state", "quality_policy", "product")
            .filter(pk=job_id).first())
     if job is None:
         raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
@@ -138,7 +138,7 @@ def job_parts(job_id) -> dict:
 def job_period_parts(job_id, start, end) -> dict:
     """OEE inputs for one job clipped to a time window (e.g. hourly trend buckets)."""
 
-    job = (ProductionJob.objects.select_related("state", "quality_policy")
+    job = (ProductionJob.objects.select_related("state", "quality_policy", "product")
            .filter(pk=job_id).first())
     if job is None:
         raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
@@ -554,6 +554,8 @@ def _envelope(scope_name, station, job, bounds: Span, as_of, result) -> dict:
     body["workstation"] = None if station is None else {
         "id": str(station.id), "code": station.code, "name": station.name}
     body["job"] = None if job is None else {"id": str(job.id), "job_number": job.job_number}
+    if job is not None:
+        body["unit_of_measure"] = job.product.unit_of_measure
     body["interval"] = {"start": bounds.start.isoformat(), "end": bounds.end.isoformat()}
     body["as_of"] = as_of.isoformat()
     return body

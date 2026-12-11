@@ -7,7 +7,8 @@ import StatusBadge from '../components/StatusBadge'
 import { saveStation } from '../operator/queue'
 import { LossChart, TrendChart } from './Charts'
 import Figure from './Figure'
-import { costText, countText, durationText, ratioText } from './format'
+import { countWithUnit } from '../lib/uom'
+import { costText, durationText, ratioText } from './format'
 import './home.css'
 
 const PERIODS = [
@@ -276,8 +277,8 @@ function columnsFor(measure) {
     ].map(([key, label, figure]) => ({ key, label, figure }))
   }
   return [
-    ['output', 'Output', (row) => countText(row.counts?.output, row.counts?.reason_label)],
-    ['scrap', 'Scrap', (row) => countText(row.counts?.scrap, row.counts?.reason_label)],
+    ['output', 'Output', (row) => countWithUnit(row.counts, 'output')],
+    ['scrap', 'Scrap', (row) => countWithUnit(row.counts, 'scrap')],
     ['downtime', 'Downtime', (row) => durationText(row.counts?.downtime_seconds, row.counts?.reason_label)],
   ].map(([key, label, figure]) => ({ key, label, figure }))
 }
@@ -320,7 +321,11 @@ function LiveState({ row }) {
     <span className="home-live-state">
       <StatusBadge tone="good">Running</StatusBadge>
       <span className="ss-mono">{row.job_number}</span>
-      <span>{row.processed == null ? 'Quantity not recorded' : `${row.processed} processed`}</span>
+      <span>
+        {row.processed == null
+          ? 'Quantity not recorded'
+          : `${row.processed} ${row.unit_of_measure || 'pcs'} processed`}
+      </span>
     </span>
   )
 }

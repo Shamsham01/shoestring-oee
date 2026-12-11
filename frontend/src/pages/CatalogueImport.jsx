@@ -103,6 +103,8 @@ function previewRows(preview, categories = [...SAMPLE_CATEGORIES, 'errors', 'war
         unitCost: null,
         sellingPriceKnown: false,
         sellingPrice: null,
+        unitOfMeasureKnown: false,
+        unitOfMeasure: null,
         results: [],
         legacy: [],
       }
@@ -124,6 +126,10 @@ function previewRows(preview, categories = [...SAMPLE_CATEGORIES, 'errors', 'war
       if ('selling_price' in sample) {
         item.sellingPriceKnown = true
         item.sellingPrice = sample.selling_price ?? null
+      }
+      if ('unit_of_measure' in sample) {
+        item.unitOfMeasureKnown = true
+        item.unitOfMeasure = sample.unit_of_measure ?? null
       }
       item.results.push({ tone: 'good', label: 'New product' })
       if (sample.active === false) item.results.push({ tone: 'idle', label: 'Inactive' })
@@ -255,6 +261,7 @@ function PreviewTable({ rows, id, caption, emphasizeErrors = false }) {
             <th scope="col">Family</th>
             <th scope="col">Unit cost</th>
             <th scope="col">Selling price</th>
+            <th scope="col">Unit</th>
             <th scope="col">Result</th>
           </tr>
         </thead>
@@ -280,6 +287,10 @@ function PreviewTable({ rows, id, caption, emphasizeErrors = false }) {
                 {!item.sellingPriceKnown && <Missing />}
                 {item.sellingPriceKnown && !item.sellingPrice && '—'}
                 {item.sellingPriceKnown && item.sellingPrice && formatMoney(item.sellingPrice)}
+              </td>
+              <td className="ss-mono" data-label="Unit">
+                {!item.unitOfMeasureKnown && <Missing />}
+                {item.unitOfMeasureKnown && (item.unitOfMeasure || 'pcs')}
               </td>
               <td data-label="Result">
                 <div className="adm-results">

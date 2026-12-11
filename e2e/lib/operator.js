@@ -3,6 +3,26 @@ import { expect } from '@playwright/test'
 export const ST01 = 'Line A1 bench (ST-01)'
 export const ST02 = 'Line A2 bench (ST-02)'
 export const ST03 = 'Shared tablet (ST-03)'
+export const DEFAULT_UOM = 'pcs'
+
+/** Matches `[data-testid=progress]` on the operator job panel. */
+export function progressLabel(processed, planned, unit = DEFAULT_UOM) {
+  return `${processed} ${unit} of ${planned} ${unit}`
+}
+
+export async function expectProgress(page, processed, planned, unit = DEFAULT_UOM) {
+  await expect(page.getByTestId('progress')).toHaveText(progressLabel(processed, planned, unit))
+}
+
+/** A single quantity with its unit (e.g. "3 pcs"). */
+export function quantityLabel(quantity, unit = DEFAULT_UOM) {
+  return `${quantity} ${unit}`
+}
+
+/** @deprecated use quantityLabel */
+export function plannedQuantityLabel(quantity, unit = DEFAULT_UOM) {
+  return quantityLabel(quantity, unit)
+}
 
 export function password() {
   const value = process.env.E2E_PASSWORD

@@ -1,3 +1,5 @@
+import { quantityWithUnit, unitLabel } from '../lib/uom'
+
 const QUALITY_WORDS = {
   FIRST_PASS_GOOD: 'First-pass accepted',
   REWORK_REQUIRED: 'Rework required',
@@ -120,7 +122,8 @@ export function statusLabel(job) {
 }
 
 export function progressText(job) {
-  return `${job.processed_total} of ${job.planned_quantity}`
+  const unit = unitLabel(job)
+  return `${quantityWithUnit(job.processed_total, unit)} of ${quantityWithUnit(job.planned_quantity, unit)}`
 }
 
 /** Units still to record. Over-plan output leaves none remaining. */

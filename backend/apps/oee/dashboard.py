@@ -24,6 +24,7 @@ from apps.calendar.services import (
 from apps.events.models import ProductionEvent, QuantityCategory
 from apps.jobs.models import JobState, PauseInterval, WorkstationState
 from apps.masterdata.models import AssemblyCell, Department, Product, Site, Station
+from apps.masterdata.unit_of_measure import DEFAULT_UNIT_OF_MEASURE
 from apps.oee.assemble import workstation_parts
 from apps.oee.costs import downtime_cost, price_lines
 from engines.oee import (
@@ -128,7 +129,7 @@ def live() -> dict:
     stations = Station.objects.filter(is_active=True).select_related("cell").order_by("code")
     for station in stations:
         state = (WorkstationState.objects.filter(station=station)
-                 .select_related("current_session__job").first())
+                 .select_related("current_session__job__product").first())
         session = None if state is None else state.current_session
         job = None if session is None else session.job
         job_state = None if job is None else JobState.objects.filter(job_id=job.id).first()
@@ -149,6 +150,7 @@ def live() -> dict:
             "job_status": None if job_state is None else job_state.status,
             "session_state": None if session is None else session.state,
             "processed": None if job_state is None else job_state.processed_total,
+            "unit_of_measure": None if job is None else job.product.unit_of_measure,
             "open_interruption": pause,
         })
     return {"rows": rows}
@@ -452,17 +454,26 @@ def _counts(facts) -> dict:
     if not defined:
         reason = _withheld_reason(facts)
         return _withheld_counts(reason)
-    output = 0
-    scrap = 0
+    output_by_product: dict[str, int] = {}
+    scrap_by_product: dict[str, int] = {}
     downtime = 0
     for fact in defined:
-        output += fact.parts["result"].progress.done
-        quality = fact.parts["quality"]
-        scrap += quality.first_pass_scrap + quality.rework_scrap
+        for product_id, quantity in _output_by_product([fact]).items():
+            output_by_product[product_id] = output_by_product.get(product_id, 0) + quantity
+        for product_id, quantity in _scrap_by_product([fact]).items():
+            scrap_by_product[product_id] = scrap_by_product.get(product_id, 0) + quantity
         downtime += fact.parts["recorded_downtime_seconds"] or 0
+    output_info = _quantity_count(output_by_product)
+    scrap_info = _quantity_count(scrap_by_product)
     body = {
-        "output": output,
-        "scrap": scrap,
+        "output": output_info["quantity"],
+        "scrap": scrap_info["quantity"],
+        "unit_of_measure": output_info["unit_of_measure"],
+        "output_mixed_units": output_info["mixed_units"],
+        "output_by_unit": output_info["by_unit"],
+        "scrap_unit_of_measure": scrap_info["unit_of_measure"],
+        "scrap_mixed_units": scrap_info["mixed_units"],
+        "scrap_by_unit": scrap_info["by_unit"],
         "downtime_seconds": downtime,
         "downtime_minutes": downtime // 60,
         "reason": None,
@@ -472,10 +483,60 @@ def _counts(facts) -> dict:
     return body
 
 
+def _product_uoms(product_ids):
+    if not product_ids:
+        return {}
+    rows = Product.objects.filter(id__in=product_ids).values_list("id", "unit_of_measure")
+    return {str(pk): unit for pk, unit in rows}
+
+
+def _sum_by_uom(product_quantities: dict[str, int], uoms: dict[str, str]) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for product_id, quantity in product_quantities.items():
+        if quantity <= 0:
+            continue
+        unit = uoms.get(product_id, DEFAULT_UNIT_OF_MEASURE)
+        totals[unit] = totals.get(unit, 0) + quantity
+    return totals
+
+
+def _quantity_count(product_quantities: dict[str, int]) -> dict:
+    if not product_quantities:
+        return {
+            "quantity": 0,
+            "unit_of_measure": DEFAULT_UNIT_OF_MEASURE,
+            "mixed_units": False,
+            "by_unit": [],
+        }
+    uoms = _product_uoms(product_quantities.keys())
+    by_unit_map = _sum_by_uom(product_quantities, uoms)
+    by_unit = [{"unit": unit, "quantity": qty} for unit, qty in sorted(by_unit_map.items())]
+    if len(by_unit_map) == 1:
+        only = by_unit[0]
+        return {
+            "quantity": only["quantity"],
+            "unit_of_measure": only["unit"],
+            "mixed_units": False,
+            "by_unit": by_unit,
+        }
+    return {
+        "quantity": None,
+        "unit_of_measure": None,
+        "mixed_units": True,
+        "by_unit": by_unit,
+    }
+
+
 def _withheld_counts(reason) -> dict:
     return {
         "output": None,
         "scrap": None,
+        "unit_of_measure": None,
+        "output_mixed_units": False,
+        "output_by_unit": [],
+        "scrap_unit_of_measure": None,
+        "scrap_mixed_units": False,
+        "scrap_by_unit": [],
         "downtime_seconds": None,
         "downtime_minutes": None,
         "reason": reason,
