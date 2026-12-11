@@ -1430,7 +1430,7 @@ describe('operator screen', () => {
     }
     renderScreen()
     await openJob()
-    expect(screen.getByText(/Unattended production/)).toHaveTextContent('J-100 is running and no operator has joined it.')
+    expect(screen.getByText(/Unattended production/)).toHaveTextContent('No operator has joined J-100.')
     expect(screen.getByText(/Needs reconciliation/)).toHaveTextContent('Days')
     expect(screen.getByText(/This period was not filled in/)).toBeInTheDocument()
     expect(screen.getByText('No operator is on this job, so a new observation is not counted yet.')).toBeInTheDocument()

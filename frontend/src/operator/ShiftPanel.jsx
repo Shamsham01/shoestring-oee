@@ -57,9 +57,8 @@ export default function ShiftPanel({
 
   useEffect(() => {
     const dialog = dialogRef.current
-    if (!dialog) return undefined
-    if (confirming && !dialog.open) dialog.showModal()
-    else if (!confirming && dialog.open) dialog.close()
+    if (!confirming || !dialog || dialog.open) return undefined
+    dialog.showModal()
     return undefined
   }, [confirming])
 
@@ -102,11 +101,10 @@ export default function ShiftPanel({
       )}
       {coverage?.unattended && (
         <p className="op-unattended" role="status">
-          Unattended production.
+          Unattended production. No operator has joined
           {' '}
-          {coverage.job?.job_number ? `${coverage.job.job_number} is running` : 'A job is running'}
-          {' '}
-          and no operator has joined it.
+          {coverage.job?.job_number || 'this job'}
+          .
         </p>
       )}
       {uncertain.map((row) => (
@@ -119,29 +117,31 @@ export default function ShiftPanel({
       ))}
       {notice && <p className="op-shift-note" role="status">{notice}</p>}
       {error && <p className="op-shift-error" role="alert">{error}</p>}
-      <dialog ref={dialogRef} className="op-dialog" aria-labelledby="handover-title" onClose={() => setConfirming(false)}>
-        <h2 id="handover-title">End my shift / Handover</h2>
-        <p>
-          The job stays open for the next operator. They join the same job.
-          This is not downtime. Signing out does not end the shift.
-        </p>
-        <div className="op-dialog-actions">
-          <Button type="button" variant="outline-secondary" onClick={() => setConfirming(false)} disabled={busy}>
-            Keep working
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => {
-              setConfirming(false)
-              onHandover()
-            }}
-            disabled={busy}
-          >
-            End my shift
-          </Button>
-        </div>
-      </dialog>
+      {confirming && (
+        <dialog ref={dialogRef} className="op-dialog" aria-labelledby="handover-title" onClose={() => setConfirming(false)}>
+          <h2 id="handover-title">End my shift / Handover</h2>
+          <p>
+            The job stays open for the next operator. They join the same job.
+            This is not downtime. Signing out does not end the shift.
+          </p>
+          <div className="op-dialog-actions">
+            <Button type="button" variant="outline-secondary" onClick={() => dialogRef.current?.close()} disabled={busy}>
+              Keep working
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                dialogRef.current?.close()
+                onHandover()
+              }}
+              disabled={busy}
+            >
+              End my shift
+            </Button>
+          </div>
+        </dialog>
+      )}
     </section>
   )
 }
