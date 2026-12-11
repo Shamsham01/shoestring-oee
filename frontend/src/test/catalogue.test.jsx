@@ -66,6 +66,7 @@ describe('product catalogue import', () => {
       return json(404, { error: { code: 'not_found', message: 'Not found.' } })
     })
     renderImport()
+    expect(screen.getByText(/Choose a \.csv or \.xlsx catalogue file\./)).toBeInTheDocument()
     const user = userEvent.setup()
     const input = await screen.findByLabelText('Catalogue file')
     const file = new File(['item_number,description\nSYN-1,Synthetic one\n'], 'synthetic.csv', { type: 'text/csv' })

@@ -330,11 +330,11 @@ An **item number** identifies the product. It is stored as the product code, whi
 |---|---|---|
 | `item_number` | Yes | The product code. 1–64 characters: letters, digits, and `.` `_` `-` `/`. It must start with a letter or digit. It is never changed by a later import. |
 | `description` | Yes | Up to 500 characters. The short name shown on the operator screen is the first 160 characters. A longer description is a warning, not an error. |
-| `product_family` | No | A commercial family code, same character rules as the item number. A missing column, or a blank cell, leaves a new product unassigned and does not change a family already stored on a product. |
+| `product_family` | No | A commercial family label (up to 64 characters, with spaces and common punctuation such as `&` and parentheses). A missing column, or a blank cell, leaves a new product unassigned and does not change a family already stored on a product. |
 | `product_family_description` | No | Used only when this file creates that family. An existing family's name is not rewritten. A description with no family code is ignored. |
 | `active` | No | `true`, `false`, `yes`, `no`, `y`, `n`, `1`, or `0`. Blank means active for a new product, and leaves the current flag alone for a product that already exists. |
 
-A file with only `item_number` and `description` is valid. The header names must match exactly. The file is UTF-8 (a byte-order mark is accepted), at most 32 MB. Unknown columns, a missing required column, a repeated item number, and two different descriptions for one family code in the same file are errors. Empty lines are skipped. The header is row 1. The preview shows the row number of each error and warning, and up to 20 examples of new products, updates, unchanged products, and new families. The browser does not load the rest of the file into the page.
+A file with only `item_number` and `description` is valid. The header names must match exactly. Upload a `.csv` (UTF-8 with optional BOM, or Windows-encoded CSV from Excel) or an `.xlsx` workbook, at most 32 MB. Unknown columns, a missing required column, a repeated item number, and two different descriptions for one family code in the same file are errors. Empty lines are skipped. The header is row 1. The preview shows the row number of each error and warning, and up to 20 examples of new products, updates, unchanged products, and new families. The browser does not load the rest of the file into the page.
 
 **Update behaviour.** Preview writes nothing. **Import this file** commits the whole file in one transaction, or commits nothing. A product that already has that item number keeps its identifier. Its description, family, and active flag are the only fields this import changes, and the family changes only when the file names one. Products missing from the file stay. Events and completed jobs are not touched. Changing a family does not rewrite historical calculations. A future cycle-time standard has to use the family that was in force when the event happened, not whatever family the product has now. This import does not write that version. Unit cost and selling price are not columns in this file, and an import leaves them as they are.
 
@@ -361,7 +361,7 @@ Each size was run. 70,000 rows completed in one transaction, in 13.878 seconds, 
 |---|---|
 | The file is missing required columns | Use the template. `item_number` and `description` must both be in the header. |
 | Item number is repeated | One item number, one row. Fix the file and preview again. Nothing was written. |
-| The file must be UTF-8 | Save the spreadsheet as CSV UTF-8. Excel `.xlsx` is not accepted. |
+| The file is not readable as text | Save as CSV UTF-8, Windows CSV, or upload the original `.xlsx` workbook. |
 | The file is larger than 32 MB | Split is not available. Reduce the file. A catalogue of 70,000 short rows is about 2–3 MB and fits. |
 | Family already exists and its description was not changed | Expected. Edit the family in the Django admin if the name itself should change. |
 | This file was already imported | The browser retried a commit that had already succeeded. The catalogue was not written twice. |

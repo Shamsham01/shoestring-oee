@@ -1,9 +1,9 @@
-"""Parse a product-catalogue CSV. This module does not touch the database.
+"""Parse a product-catalogue upload (.csv or .xlsx). This module does not touch the database.
 
 Columns, in order they may appear: item_number and description are required.
 product_family, product_family_description and active are optional. A file that
-has only the two required columns is valid. Headers are exact. The file is
-UTF-8. A leading byte-order mark is accepted.
+has only the two required columns is valid. Headers are exact. CSV files are
+read as UTF-8 (with optional BOM) or, when that fails, Windows-1252 (cp1252).
 """
 
 from __future__ import annotations
@@ -11,7 +11,10 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import math
 import re
+import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -26,6 +29,7 @@ ALLOWED = REQUIRED + OPTIONAL
 CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$")
 TRUE_VALUES = {"true", "yes", "y", "1"}
 FALSE_VALUES = {"false", "no", "n", "0"}
+_XLSX_MAGIC = b"PK\x03\x04"
 
 TEMPLATE = (
     "item_number,description,product_family,product_family_description,active\n"
@@ -101,6 +105,24 @@ def _code(value, label):
     return ""
 
 
+def _normalize_spaces(value):
+    return re.sub(r"\s+", " ", value.strip())
+
+
+def _family_label(value, label):
+    if not value:
+        return "", ""
+    normalized = _normalize_spaces(value)
+    if not normalized:
+        return "", ""
+    if _control(normalized):
+        return normalized, (
+            f"{label} cannot contain a line break or other control character.")
+    if len(normalized) > CODE_MAX:
+        return normalized, f"{label} must be {CODE_MAX} characters or fewer."
+    return normalized, ""
+
+
 def _cell(row, header, name):
     if name not in header:
         return "", False
@@ -110,13 +132,76 @@ def _cell(row, header, name):
     return row[index].strip(), True
 
 
+def _parse_active_value(raw):
+    """Parse active from a string cell or an Excel-native value."""
+    if raw is None:
+        return None, None
+    if isinstance(raw, bool):
+        return raw, None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        if raw in (0, 0.0):
+            return False, None
+        if raw in (1, 1.0):
+            return True, None
+    text = str(raw).strip()
+    if not text:
+        return None, None
+    token = text.casefold()
+    if token in TRUE_VALUES:
+        return True, None
+    if token in FALSE_VALUES:
+        return False, None
+    return None, "Active must be true, false, yes, no, y, n, 1, 0, or blank."
+
+
+def _cell_string(value):
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if math.isfinite(value) and value == int(value):
+            return str(int(value))
+        return str(value)
+    return str(value).strip()
+
+
+def _decode_csv_text(raw):
+    if not raw.strip():
+        return None, "The file is empty."
+    try:
+        return raw.decode("utf-8-sig"), None
+    except UnicodeDecodeError:
+        try:
+            return raw.decode("cp1252"), None
+        except UnicodeDecodeError:
+            return None, (
+                "The file is not readable as UTF-8 or Windows CSV text. "
+                "Save the spreadsheet as CSV UTF-8 or upload an .xlsx workbook."
+            )
+
+
+def _is_xlsx(raw, file_name):
+    if file_name.lower().endswith(".xlsx"):
+        return True
+    return raw[:4] == _XLSX_MAGIC
+
+
+def parse_catalogue(raw, file_name):
+    """Parse a catalogue upload as CSV or Excel (.xlsx)."""
+    if _is_xlsx(raw, file_name):
+        return parse_xlsx(raw, file_name)
+    return parse_csv(raw, file_name)
+
+
 def parse_csv(raw, file_name):
     checksum = hashlib.sha256(raw).hexdigest()
     parsed = ParsedFile(checksum=checksum, file_name=file_name)
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        parsed.file_errors.append("The file must be UTF-8.")
+    text, error = _decode_csv_text(raw)
+    if error:
+        parsed.file_errors.append(error)
         return parsed
     if "\x00" in text:
         parsed.file_errors.append("The file must be a CSV, not a binary file.")
@@ -128,6 +213,77 @@ def parse_csv(raw, file_name):
     except StopIteration:
         parsed.file_errors.append("The file has no header row.")
         return parsed
+    return _parse_sheet(parsed, header_row, _csv_rows(reader, start_line=2))
+
+
+def parse_xlsx(raw, file_name):
+    checksum = hashlib.sha256(raw).hexdigest()
+    parsed = ParsedFile(checksum=checksum, file_name=file_name)
+    try:
+        from openpyxl import load_workbook
+        from openpyxl.utils.exceptions import InvalidFileException
+    except ImportError:
+        parsed.file_errors.append("Excel import is not available on this server.")
+        return parsed
+
+    if not raw:
+        parsed.file_errors.append("The file is empty.")
+        return parsed
+    if raw[:4] != _XLSX_MAGIC:
+        parsed.file_errors.append("The file is not a valid .xlsx workbook.")
+        return parsed
+
+    try:
+        workbook = load_workbook(
+            filename=io.BytesIO(raw),
+            read_only=True,
+            data_only=True,
+        )
+    except (InvalidFileException, zipfile.BadZipFile, KeyError, OSError):
+        parsed.file_errors.append(
+            "The file is not a valid .xlsx workbook. "
+            "If it is password-protected, remove the password and try again.")
+        return parsed
+
+    try:
+        sheet = workbook.active
+        row_iter = sheet.iter_rows(values_only=True)
+        try:
+            header_row = next(row_iter)
+        except StopIteration:
+            parsed.file_errors.append("The file has no header row.")
+            return parsed
+        header = [_cell_string(cell) for cell in header_row]
+        active_index = header.index("active") if "active" in header else None
+        return _parse_sheet(
+            parsed,
+            header,
+            _xlsx_rows(row_iter, start_line=2, active_index=active_index),
+        )
+    finally:
+        workbook.close()
+
+
+def _csv_rows(reader, start_line):
+    for offset, cells in enumerate(reader, start=start_line):
+        yield offset, list(cells), {}
+
+
+def _xlsx_rows(row_iter, start_line, active_index):
+    line = start_line
+    for cells in row_iter:
+        if not any(cell is not None and str(cell).strip() for cell in cells):
+            continue
+        if active_index is not None and active_index < len(cells):
+            raw_active = cells[active_index]
+        else:
+            raw_active = None
+        str_cells = [_cell_string(cell) for cell in cells]
+        yield line, str_cells, {"active_raw": raw_active}
+        line += 1
+
+
+def _parse_sheet(parsed, header_row, rows: Iterator):
     header = [cell.strip() for cell in header_row]
     if any(not cell for cell in header):
         parsed.file_errors.append("The header has an empty column name.")
@@ -150,7 +306,7 @@ def parse_csv(raw, file_name):
     family_texts = {}
     seen = {}
     data_rows = 0
-    for offset, cells in enumerate(reader, start=2):
+    for offset, cells, extras in rows:
         if not any(cell.strip() for cell in cells):
             continue
         data_rows += 1
@@ -175,32 +331,31 @@ def parse_csv(raw, file_name):
         if "product_family" in indexes:
             family, specified = _cell(cells, indexes, "product_family")
             row.family_specified = specified
-            row.family = family
-            if family:
-                family_error = _code(family, "Product family")
-                if family_error:
-                    row.errors.append(family_error)
+            normalized, family_error = _family_label(family, "Product family")
+            row.family = normalized
+            if family_error:
+                row.errors.append(family_error)
         if "product_family_description" in indexes:
             family_description, specified = _cell(cells, indexes, "product_family_description")
             row.family_description_specified = specified
-            row.family_description = family_description
+            if family_description:
+                row.family_description = _normalize_spaces(family_description)
+            else:
+                row.family_description = ""
             if family_description and not row.family:
                 row.warnings.append(
                     "The family description was ignored because the row names no family.")
-            elif len(family_description) > FAMILY_NAME_MAX:
+            elif len(row.family_description) > FAMILY_NAME_MAX:
                 row.errors.append(
                     f"Product family description must be {FAMILY_NAME_MAX} characters or fewer.")
         if "active" in indexes:
             active_text, _specified = _cell(cells, indexes, "active")
-            if active_text:
-                token = active_text.casefold()
-                if token in TRUE_VALUES:
-                    row.active = True
-                elif token in FALSE_VALUES:
-                    row.active = False
-                else:
-                    row.errors.append(
-                        "Active must be true, false, yes, no, y, n, 1, 0, or blank.")
+            raw_active = extras["active_raw"] if "active_raw" in extras else active_text
+            active, active_error = _parse_active_value(raw_active)
+            if active_error:
+                row.errors.append(active_error)
+            else:
+                row.active = active
 
         if row.family and not row.errors:
             texts = family_texts.setdefault(row.family, set())
