@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { django, jobFacts } from '../lib/stack.js'
 import {
-  asOperator, expectProgress, findJob, saveQuantity, signIn, startJob,
+  asOperator, expectProgress, findJob, openJobHistory, saveQuantity, signIn, startJob,
 } from '../lib/operator.js'
 
 async function recordQuality(page, { button, digits, reason, save, heading }) {
@@ -61,7 +61,7 @@ test('records output as good by default, then scrap and rework from the work scr
   await expect(page.getByTestId('run-availability')).toContainText('Not available')
   await expect(page.getByTestId('run-performance')).toContainText('Not available')
 
-  await page.getByRole('button', { name: 'History', exact: true }).click()
+  await openJobHistory(page)
   await expect(page.locator('[data-testid="quality-history"]')).toContainText('Damaged component')
   const facts = jobFacts('E2E-QUAL')
   expect(facts.processed).toBe(10)

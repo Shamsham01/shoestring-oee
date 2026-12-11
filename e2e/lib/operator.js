@@ -81,6 +81,11 @@ export async function findJob(page, number) {
   await expect(page.getByRole('heading', { level: 2, name: number })).toBeVisible()
 }
 
+/** Job panel event history tab (not the schedule History page link). */
+export async function openJobHistory(page) {
+  await page.locator('.op-tablist').getByRole('button', { name: 'History', exact: true }).click()
+}
+
 export async function startJob(page) {
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })

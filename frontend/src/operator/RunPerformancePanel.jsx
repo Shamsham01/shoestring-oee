@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { quantityWithUnit, runRateText } from '../lib/uom'
+import { computeRaceMetrics, formatRacePct } from './runPerformanceRace'
 import './RunPerformancePanel.css'
 
 const REASONS = {
@@ -90,6 +91,153 @@ function PaceEta({ estimate }) {
       <p className="run-factor-note">assumes no more downtime</p>
     </article>
   )
+}
+
+function RaceCarIcon({ color }) {
+  return (
+    <svg className="eta-race-car" viewBox="0 0 48 20" width="48" height="20" aria-hidden="true">
+      <path
+        fill={color}
+        d="M6 12h2.2l1.4-2.2 3.4-.6 1.8-2.4h5.6l1.2 2h6.2l1 2.2H40l1.2 1.6v2.2H38l-.8-1.4H11.4l-.8 1.4H8.6V14L6 12zm4.4-1.2 1-.8h4.6l.8 1.2H10.4zm21.4-.6h4.2l.6 1.2h-3.4l-1.4-1.2zm-13.2.4h7.4l.6 1.2H18l-1.4-1.2z"
+      />
+      <circle cx="13" cy="14.6" r="2.4" fill="var(--eta-race-wheel, #1e293b)" />
+      <circle cx="34" cy="14.6" r="2.4" fill="var(--eta-race-wheel, #1e293b)" />
+      <circle cx="13" cy="14.6" r="1" fill="color-mix(in srgb, #fff 35%, transparent)" />
+      <circle cx="34" cy="14.6" r="1" fill="color-mix(in srgb, #fff 35%, transparent)" />
+    </svg>
+  )
+}
+
+function CheckeredFlagIcon() {
+  return (
+    <svg className="eta-race-flag" viewBox="0 0 12 16" width="12" height="16" aria-hidden="true">
+      <path fill="var(--ss-border)" d="M0 0v16l1.2-.9V1.2L0 0zm10.8 0L0 7.2v2.4l12-8.4V0z" opacity="0.45" />
+      <path fill="var(--ss-text)" d="M0 0h6v2H2v2h4v2H2v2h4v2H0V0zm6 0h6l-6 4.2V0z" />
+    </svg>
+  )
+}
+
+function EtaRaceTrack({ result, liveRefreshing = false }) {
+  const race = computeRaceMetrics(result)
+  const {
+    actualPct, standardPct, standardAvailable, learning, status, deltaLabel,
+  } = race
+  const stdEtaText = race.stdEta?.available ? finishText(race.stdEta.finish_at) : ''
+  const paceEtaText = race.paceEta?.available ? finishText(race.paceEta.finish_at) : ''
+  const actualStatus = status === 'behind' ? 'behind' : (status === 'ahead' || status === 'on-pace' ? status : 'neutral')
+  const actualColor = actualStatus === 'behind' ? '#dc2626' : '#16a34a'
+  const trackMuted = !standardAvailable || plannedZero(race.planned)
+  const showActual = actualPct != null
+  const pillTone = actualStatus === 'behind' ? 'behind' : 'ahead'
+
+  return (
+    <div
+      className="eta-race"
+      data-testid="eta-race-track"
+      data-state={trackMuted ? 'muted' : 'ready'}
+    >
+      <div className="eta-race-header">
+        <p className="eta-race-title">
+          Standard vs actual
+          {liveRefreshing && (
+            <span className="eta-race-live" data-testid="performance-live">
+              <span className="eta-race-live-dot" aria-hidden="true" />
+              Live
+            </span>
+          )}
+        </p>
+        {deltaLabel && !trackMuted && (
+          <span className={`eta-race-pill eta-race-pill-${pillTone}`}>{deltaLabel}</span>
+        )}
+      </div>
+      <div className="eta-race-lanes" aria-hidden={!showActual}>
+        <div className="eta-race-lane eta-race-lane-standard">
+          <span className="eta-race-lane-label">Std</span>
+          <div className={`eta-race-track${trackMuted ? ' eta-race-track-muted' : ''}`}>
+            <span className="eta-race-tick" style={{ left: '25%' }} />
+            <span className="eta-race-tick" style={{ left: '50%' }} />
+            <span className="eta-race-tick" style={{ left: '75%' }} />
+            {standardAvailable && standardPct != null && (
+              <RaceCarMarker
+                pct={standardPct}
+                color="#2563eb"
+                dataCar="standard"
+                dataStatus="standard"
+              />
+            )}
+          </div>
+        </div>
+        <div className="eta-race-lane eta-race-lane-actual">
+          <span className="eta-race-lane-label">Act</span>
+          <div className={`eta-race-track${trackMuted ? ' eta-race-track-muted' : ''}`}>
+            <span className="eta-race-tick" style={{ left: '25%' }} />
+            <span className="eta-race-tick" style={{ left: '50%' }} />
+            <span className="eta-race-tick" style={{ left: '75%' }} />
+            {showActual && (
+              <RaceCarMarker
+                pct={race.done > 0 ? actualPct : 0}
+                color={actualColor}
+                dataCar="actual"
+                dataStatus={race.done > 0 && actualStatus !== 'neutral' ? actualStatus : undefined}
+              />
+            )}
+          </div>
+        </div>
+        <div className="eta-race-finish">
+          <CheckeredFlagIcon />
+        </div>
+      </div>
+      <footer className="eta-race-legend">
+        <span className="eta-race-legend-item">
+          <span className="eta-race-swatch eta-race-swatch-standard" />
+          Standard
+          {' '}
+          <span className="eta-race-legend-meta">
+            {standardAvailable ? formatRacePct(standardPct) : '—'}
+            {stdEtaText && ` · ${stdEtaText}`}
+          </span>
+        </span>
+        <span className="eta-race-legend-item">
+          <span
+            className={`eta-race-swatch eta-race-swatch-actual eta-race-swatch-${actualStatus === 'behind' ? 'behind' : 'ahead'}`}
+          />
+          Actual
+          {' '}
+          <span className="eta-race-legend-meta">
+            {showActual && race.done > 0 ? formatRacePct(actualPct) : '—'}
+            {paceEtaText && ` · ${paceEtaText}`}
+          </span>
+        </span>
+      </footer>
+      {trackMuted && (
+        <p className="eta-race-fallback">
+          {learning
+            ? 'Standard pace available once a standard is set'
+            : plannedZero(race.planned)
+              ? 'Set a planned quantity to compare progress'
+              : 'Standard pace not available for this run'}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function RaceCarMarker({ pct, color, dataCar, dataStatus }) {
+  const safe = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0
+  return (
+    <span
+      className="eta-race-car-wrap"
+      style={{ left: `calc(${safe}% - 1.5rem)` }}
+      data-car={dataCar}
+      {...(dataStatus ? { 'data-status': dataStatus } : {})}
+    >
+      <RaceCarIcon color={color} />
+    </span>
+  )
+}
+
+function plannedZero(planned) {
+  return !Number.isFinite(planned) || planned <= 0
 }
 
 function hourlyLabel(bucket) {
@@ -237,6 +385,7 @@ export default function RunPerformancePanel({
   scope = 'run',
   onScopeChange,
   unitOfMeasure = 'pcs',
+  liveRefreshing = false,
 }) {
   const progressId = useId()
   const result = panel?.performance
@@ -310,6 +459,7 @@ export default function RunPerformancePanel({
         />
       </div>
       <LossBars bars={panel.bars} view={scope} unitOfMeasure={uom} />
+      <EtaRaceTrack result={result} liveRefreshing={liveRefreshing} />
       <div className="run-etas">
         <StandardEta estimate={result.eta_at_standard} />
         <PaceEta estimate={result.eta_at_current_pace} />

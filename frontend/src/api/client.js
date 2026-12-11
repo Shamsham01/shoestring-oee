@@ -173,6 +173,10 @@ export const api = {
   }),
   leaveJob: (job) => request('/participation/leave/', { method: 'POST', body: { job } }),
   endShift: () => request('/participation/end/', { method: 'POST', body: {} }),
+  reconcileParticipationInterval: ({ interval_id, ended_at } = {}) => request(
+    '/participation/reconcile/',
+    { method: 'POST', body: { interval_id, ...(ended_at ? { ended_at } : {}) } },
+  ),
   jobRunPerformance: (id, signal) => request(`/oee/jobs/${id}/`, { signal }),
   operatorPanel: (job, workstation, scope, signal) => request(
     query('/oee/operator-panel/', { job, workstation, scope }), { signal },

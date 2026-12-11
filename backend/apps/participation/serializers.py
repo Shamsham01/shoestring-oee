@@ -19,3 +19,8 @@ class JoinSerializer(serializers.Serializer):
 
 class LeaveSerializer(serializers.Serializer):
     job = serializers.UUIDField()
+
+
+class ReconcileSerializer(serializers.Serializer):
+    interval_id = serializers.UUIDField()
+    ended_at = serializers.DateTimeField(required=False)

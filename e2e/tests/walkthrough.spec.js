@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { jobFacts, repoRoot } from '../lib/stack.js'
 import {
-  asOperator, expectProgress, findJob, jobCard, saveQuantity, startJob,
+  asOperator, expectProgress, findJob, jobCard, openJobHistory, saveQuantity, startJob,
 } from '../lib/operator.js'
 
 const shots = join(repoRoot, 'docs/images/operator')
@@ -106,7 +106,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await expect(page.getByText('Completed short')).toBeVisible()
   await expect(page.getByText('This job is finished. It cannot be changed here.')).toBeVisible()
 
-  await page.getByRole('button', { name: 'History' }).click()
+  await openJobHistory(page)
   await expect(page.getByText(/Quantity recorded: added 5/)).toBeVisible()
   await expect(page.getByText(/Quantity recorded: total so far 12/)).toBeVisible()
   await expect(page.getByText(/Downtime reason set to Waiting for material/)).toBeVisible()

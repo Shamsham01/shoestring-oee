@@ -511,6 +511,24 @@ describe('operator screen', () => {
         }
         return json(200, { intervals: [] })
       }
+      if (pathname === '/api/v1/participation/reconcile/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, body })
+        const session = world.station.current_session
+        const running = session?.state === 'ACTIVE'
+        world.coverage = {
+          ...(world.coverage || {}),
+          production_running: running,
+          uncertain_intervals: (world.coverage?.uncertain_intervals || [])
+            .filter((row) => row.id !== body.interval_id),
+        }
+        return json(200, {
+          id: body.interval_id,
+          data_quality: 'CONFIRMED',
+          reconciliation: 'confirmed',
+          ended_at: body.ended_at || '2026-01-13T14:00:00.000Z',
+        })
+      }
       if (/^\/api\/v1\/learning\/jobs\//.test(pathname)) {
         return json(200, world.learning || {
           learning_mode: true, valid_observations: 3, min_observations: 10, open_rework: false,
@@ -1729,6 +1747,43 @@ describe('operator screen', () => {
     expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
     expect(screen.queryByText(/labour/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/cost/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reconcile' })).not.toBeInTheDocument()
+  })
+
+  it('lets a supervisor reconcile an uncertain interval from the banner', async () => {
+    currentUser = SUPERVISOR
+    running()
+    world.coverage = {
+      production_running: true,
+      unattended: true,
+      session_state: 'ACTIVE',
+      job: { id: 'job-1', job_number: 'J-100' },
+      intervals: [],
+      uncertain_intervals: [{
+        id: 'unc-1',
+        reconciliation: 'needs_reconciliation',
+        scheduled_shift: { id: 'shift-1', name: 'Days' },
+        operator: { id: 2, username: 'op2', display_name: 'Other Person' },
+        started_at: '2026-01-13T13:00:00.000Z',
+        suggested_end_at: '2026-01-13T14:00:00.000Z',
+      }],
+    }
+    renderScreen()
+    await openJob()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Reconcile' }))
+    expect(await screen.findByRole('heading', { name: 'Reconcile participation' })).toBeInTheDocument()
+    expect(screen.getByLabelText('End time')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Confirm & clear' }))
+    await waitFor(() => {
+      expect(posts.some((row) => row.url === '/api/v1/participation/reconcile/')).toBe(true)
+    })
+    const reconcile = posts.find((row) => row.url === '/api/v1/participation/reconcile/')
+    expect(reconcile.body.interval_id).toBe('unc-1')
+    expect(reconcile.body.ended_at).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.queryByText(/Needs reconciliation/)).not.toBeInTheDocument()
+    })
   })
 
   it('does not end the shift when the operator logs out', async () => {
@@ -1919,7 +1974,7 @@ describe('operator screen', () => {
     expect(screen.queryByTestId('action-saved')).not.toBeInTheDocument()
   })
 
-  it('lists finished schedule jobs under History, not on the live schedule', async () => {
+  it('lists finished schedule jobs on the history page, not inline on Operator', async () => {
     const done = job({ id: 'job-done', job_number: 'J-DONE', status: 'COMPLETED', processed_total: 40 })
     world.jobs['job-done'] = done
     world.schedule = {
@@ -1932,11 +1987,21 @@ describe('operator screen', () => {
       entries: [],
       completed_entries: [{ id: 'entry-done', done: true, job: done }],
     }
-    renderScreen()
+    const user = userEvent.setup()
+    renderApp('/operator')
+    expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'View J-DONE' })).not.toBeInTheDocument()
+    const historyLink = await screen.findByRole('link', { name: 'History (1)' })
+    expect(historyLink).toHaveAttribute('href', '/operator/history')
+    await user.click(historyLink)
     expect(await screen.findByRole('heading', { name: 'History' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'View J-DONE' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open J-DONE' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Done' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'View J-DONE' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'J-DONE' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'All jobs' })).toBeInTheDocument()
   })
 
   it('selects the workstation named in the address', async () => {

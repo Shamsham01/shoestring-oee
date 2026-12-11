@@ -20,7 +20,6 @@ import Modal from '../operator/Modal'
 import ShiftPanel from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
-import ScheduleHistory from '../operator/ScheduleHistory'
 import { loadStation, saveStation } from '../operator/queue'
 import { useCommandQueue } from '../operator/useCommandQueue'
 import {
@@ -45,6 +44,11 @@ import { quantityWithUnit, unitLabel } from '../lib/uom'
 import '../operator/operator.css'
 
 const SUPERVISOR = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
+const OPERATOR_LIVE_MS = 12_000
+
+function operatorLiveInterval(mode) {
+  return mode === 'active' || mode === 'paused' ? OPERATOR_LIVE_MS : false
+}
 
 function applyResult(queryClient, station, result) {
   if (!result?.job) return
@@ -86,7 +90,7 @@ function applyResult(queryClient, station, result) {
 export default function Operator() {
   const { user } = useAuth()
   const queryClient = useQueryClient()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const requestedId = searchParams.get('workstation') || ''
   const canConfigure = hasAnyRole(user, SUPERVISOR)
   const operatorOnly = hasAnyRole(user, [ROLES.OPERATOR]) && !hasAnyRole(user, SUPERVISOR)
@@ -125,6 +129,7 @@ export default function Operator() {
   const stationRef = useRef(station)
   stationRef.current = station
   const scanSerial = useRef(0)
+  const ignoreJobUrl = useRef(false)
 
   const commands = useCommandQueue({
     username: user?.username,
@@ -171,10 +176,34 @@ export default function Operator() {
     setPicking(false)
   }, [requestedId, requestedStation.data])
 
+  const jobFromUrl = searchParams.get('job')
+
+  useEffect(() => {
+    if (ignoreJobUrl.current) {
+      ignoreJobUrl.current = false
+      return
+    }
+    if (!jobFromUrl || !station?.id || showPicker) return
+    if (requestedId && station.id !== requestedId) return
+    if (selectedId === jobFromUrl) return
+    setSelectedId(jobFromUrl)
+    setTab('work')
+    setScanNotice('')
+    setWorkQuality(null)
+  }, [jobFromUrl, station?.id, showPicker, selectedId, requestedId])
+
   const stationQuery = useQuery({
     queryKey: ['station', station?.id],
     queryFn: ({ signal }) => api.station(station.id, signal),
     enabled: Boolean(station?.id) && !showPicker,
+    refetchInterval: (q) => {
+      const detailRow = q.state.data
+      const session = detailRow?.current_session
+      if (!session || session.job !== selectedId) return false
+      const live = session.state === 'PAUSED' || session.state === 'ACTIVE'
+      return live ? OPERATOR_LIVE_MS : false
+    },
+    refetchIntervalInBackground: false,
   })
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
@@ -207,6 +236,12 @@ export default function Operator() {
     queryKey: ['job', selectedId],
     queryFn: ({ signal }) => api.job(selectedId, signal),
     enabled: Boolean(selectedId),
+    refetchInterval: (q) => {
+      const j = q.state.data
+      if (!j || !station?.id) return false
+      return operatorLiveInterval(panelMode(j, stationQuery.data))
+    },
+    refetchIntervalInBackground: false,
   })
   const historyQuery = useQuery({
     queryKey: ['events', selectedId],
@@ -243,7 +278,8 @@ export default function Operator() {
     queryKey: ['job-time', selectedId],
     queryFn: ({ signal }) => api.jobTime(selectedId, signal),
     enabled: Boolean(selectedId) && Boolean(job) && job.status !== 'NOT_STARTED',
-    refetchInterval: mode === 'active' || mode === 'paused' ? 5000 : false,
+    refetchInterval: operatorLiveInterval(mode) || false,
+    refetchIntervalInBackground: false,
   })
   const interruptionsQuery = useQuery({
     queryKey: ['interruptions', selectedId],
@@ -271,6 +307,8 @@ export default function Operator() {
     queryKey: ['learning', selectedId],
     queryFn: ({ signal }) => api.learningJob(selectedId, signal),
     enabled: Boolean(selectedId) && Boolean(job),
+    refetchInterval: operatorLiveInterval(mode),
+    refetchIntervalInBackground: false,
   })
   const shiftReady = Boolean(station?.id) && !showPicker
   const suggestionQuery = useQuery({
@@ -295,8 +333,12 @@ export default function Operator() {
       selectedId, station.id, performanceScope, signal,
     ),
     enabled: Boolean(selectedId) && Boolean(job) && Boolean(station?.id),
-    refetchInterval: mode === 'active' || mode === 'paused' ? 15000 : false,
+    refetchInterval: operatorLiveInterval(mode),
+    refetchIntervalInBackground: false,
   })
+
+  const performanceLiveRefreshing = (mode === 'active' || mode === 'paused')
+    && performanceQuery.isFetching
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
   const waiting = commands.items.length
@@ -347,6 +389,11 @@ export default function Operator() {
     setSelectedId(null)
     setSearchOpen(false)
     setSearch('')
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current)
+      params.delete('job')
+      return params
+    }, { replace: true })
   }
 
   function closeSearch() {
@@ -362,6 +409,19 @@ export default function Operator() {
     setDraft(null)
     setScanNotice(notice)
     setWorkQuality(null)
+  }
+
+  function clearSelectedJob() {
+    ignoreJobUrl.current = true
+    setSelectedId(null)
+    setWorkQuality(null)
+    setScanNotice('')
+    ignoreJobUrl.current = true
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current)
+      params.delete('job')
+      return params
+    }, { replace: true })
   }
 
   async function onScan(event) {
@@ -631,6 +691,21 @@ export default function Operator() {
     }
   }
 
+  async function reconcileParticipation({ interval_id, ended_at }) {
+    if (shiftBusy || !station?.id) return
+    setShiftBusy(true)
+    try {
+      await api.reconcileParticipationInterval({ interval_id, ended_at })
+      await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
+      setShiftNotice('Participation reconciled.')
+      setShiftError('')
+    } catch (error) {
+      throw error
+    } finally {
+      setShiftBusy(false)
+    }
+  }
+
   if (!user) return <Loading label="Checking your session" />
 
   const stationName = detail?.name || station?.name
@@ -683,6 +758,7 @@ export default function Operator() {
           <ShiftPanel
             displayName={user.display_name}
             username={user.username}
+            canReconcile={canConfigure}
             suggestion={suggestionQuery.data}
             suggestionLoading={suggestionQuery.isPending}
             suggestionError={suggestionQuery.error}
@@ -694,6 +770,7 @@ export default function Operator() {
             error={shiftError}
             onStart={confirmShift}
             onHandover={handover}
+            onReconcile={reconcileParticipation}
             onRetrySuggestion={() => suggestionQuery.refetch()}
             onRetryCoverage={() => coverageQuery.refetch()}
           />
@@ -737,7 +814,6 @@ export default function Operator() {
                 onMoveSchedule={moveSchedule}
                 onRemoveScheduled={removeScheduled}
                 lists={jobLists.filter((list) => list.key !== 'completed')}
-                completedSchedule={scheduleQuery.data?.completed_entries}
                 onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
                 onSelect={selectJob}
                 onAddJob={addListed}
@@ -761,7 +837,7 @@ export default function Operator() {
               accountFetchedAt={timeQuery.dataUpdatedAt}
               interruptions={pageRows(interruptionsQuery.data)}
               interruptionsFetchedAt={interruptionsQuery.dataUpdatedAt}
-              onBack={() => { setSelectedId(null); setWorkQuality(null); setScanNotice('') }}
+              onBack={clearSelectedJob}
               notice={scanNotice}
               onStart={() => startJob(job)}
               onAddSchedule={() => addListed(job)}
@@ -810,7 +886,7 @@ export default function Operator() {
               onReworkAccepted={() => setWorkQuality('rework_accepted')}
               onReworkScrap={() => setWorkQuality('rework_scrap')}
               onFirstPassAccepted={() => setWorkQuality('first_pass_accepted')}
-              onSwitch={() => { setSelectedId(null); setWorkQuality(null) }}
+              onSwitch={clearSelectedJob}
               onReason={() => setDialog({
                 type: 'reason',
                 session: sessionIdFor(job, detail),
@@ -819,6 +895,7 @@ export default function Operator() {
               learning={learningQuery.data}
               performancePanel={performanceQuery.data}
               performanceFailed={performanceQuery.isError}
+              performanceLiveRefreshing={performanceLiveRefreshing}
               performanceScope={performanceScope}
               onPerformanceScope={setPerformanceScope}
               onReworkTime={async (path) => {
@@ -1041,7 +1118,6 @@ function OperatorHome({
   scan, onScanChange, onScan, onAddScan, scanError, lists, onPage, onSelect, onAddJob, onOpenSearch,
   scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule,
   scheduleBusy, detail, onOpenScheduled, onStartNext, onMoveSchedule, onRemoveScheduled,
-  completedSchedule,
 }) {
   return (
     <div className="op-home">
@@ -1116,11 +1192,6 @@ function OperatorHome({
         onStartNext={onStartNext}
         onMove={onMoveSchedule}
         onRemove={onRemoveScheduled}
-      />
-      <ScheduleHistory
-        entries={completedSchedule}
-        busy={scheduleBusy}
-        onOpen={onOpenScheduled}
       />
       <JobBoard
         lists={lists}
@@ -1336,7 +1407,7 @@ function JobPanel({
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
   qualityEventsLoading,
   qualityReasons, qualityReasonsError, learning, onReworkTime,
-  performancePanel, performanceFailed, performanceScope, onPerformanceScope,
+  performancePanel, performanceFailed, performanceLiveRefreshing, performanceScope, onPerformanceScope,
 }) {
   const reworkAction = QUALITY_ACTIONS.rework_required
   const explicitPolicy = quality && !goodByDefault(quality)
@@ -1384,6 +1455,7 @@ function JobPanel({
         <RunPerformancePanel
           panel={performancePanel}
           failed={performanceFailed}
+          liveRefreshing={performanceLiveRefreshing}
           scope={performanceScope}
           onScopeChange={onPerformanceScope}
           unitOfMeasure={unitLabel(job)}

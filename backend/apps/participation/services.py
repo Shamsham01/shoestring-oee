@@ -186,6 +186,31 @@ def end_shift(*, operator, at=None):
     return open_rows
 
 
+def reconcile_interval(*, interval_id, ended_at=None, actor=None):
+    """Confirm an uncertain participation interval after supervisor review.
+
+    ``actor`` is accepted for symmetry with job commands; it is not stored yet.
+    """
+
+    del actor
+    moment = _moment(None)
+    with transaction.atomic():
+        row = _rows().select_for_update(of=("self",)).filter(pk=interval_id).first()
+        if row is None:
+            raise ParticipationError(
+                "Unknown participation interval.", code="not_found", status_code=404,
+                details={"field": "interval_id"})
+        end = _moment(ended_at) if ended_at is not None else _default_reconcile_end(row, moment)
+        if end <= row.started_at:
+            raise ParticipationError(
+                "The participation end is not after the start.",
+                code="end_before_start", status_code=400)
+        row.ended_at = end
+        row.data_quality = DataQuality.CONFIRMED
+        row.save(update_fields=["ended_at", "data_quality"])
+    return present(row)
+
+
 def coverage(*, workstation, at=None):
     """Tell the operator screen when production is running with nobody on it.
 
@@ -213,7 +238,7 @@ def coverage(*, workstation, at=None):
     for row in open_rows + uncertain_rows:
         label = _label(row, moment)
         if label == NEEDS_RECONCILIATION:
-            uncertain.append(_interval_payload(row, label))
+            uncertain.append(_interval_payload(row, label, at=moment))
     return {
         "workstation": {"id": str(station.id), "code": station.code, "name": station.name},
         "at": _iso(moment),
@@ -223,7 +248,8 @@ def coverage(*, workstation, at=None):
         "job": job_payload,
         "open_interval_count": open_on_job,
         "unattended": production_running and open_on_job == 0,
-        "intervals": [_interval_payload(row, _label(row, moment)) for row in open_rows],
+        "intervals": [
+            _interval_payload(row, _label(row, moment), at=moment) for row in open_rows],
         "uncertain_intervals": uncertain,
     }
 
@@ -484,11 +510,48 @@ def _operator_name(user):
     return user.get_full_name() or user.get_username()
 
 
-def _interval_payload(row, label):
+def _default_reconcile_end(row, moment):
+    scheduled_end = _scheduled_shift_occurrence_end(row)
+    end = scheduled_end if scheduled_end is not None else moment
+    if end > moment:
+        end = moment
+    if end < row.started_at:
+        end = row.started_at + timedelta(microseconds=1)
+    return end
+
+
+def _scheduled_shift_occurrence_end(row):
+    """Return the UTC end of the scheduled shift window that contains ``started_at``."""
+
+    search_end = row.started_at + timedelta(days=2)
+    try:
+        result = planned_time(
+            workstation=row.workstation_id, start=row.started_at, end=search_end)
+    except CalendarError:
+        return None
+    if result["status"] != "ok":
+        return None
+    started = row.started_at.astimezone(UTC)
+    wanted = str(row.scheduled_shift_id)
+    best = None
+    for segment in result["segments"]:
+        shift = segment.get("shift") or {}
+        if shift.get("id") != wanted:
+            continue
+        seg_start = _parse(segment["start"])
+        seg_end = _parse(segment["end"])
+        if seg_start <= started < seg_end:
+            return seg_end
+        if seg_start <= started and (best is None or seg_end > best):
+            best = seg_end
+    return best
+
+
+def _interval_payload(row, label, *, at=None):
     job = None
     if row.job_id is not None:
         job = {"id": str(row.job_id), "job_number": row.job.job_number}
-    return {
+    payload = {
         "id": str(row.id),
         "operator": {
             "id": row.operator_id,
@@ -505,6 +568,10 @@ def _interval_payload(row, label):
         "data_quality": row.data_quality,
         "reconciliation": label,
     }
+    if label == NEEDS_RECONCILIATION:
+        suggested = _default_reconcile_end(row, _moment(at))
+        payload["suggested_end_at"] = _iso(suggested)
+    return payload
 
 
 def present(row, *, at=None):
