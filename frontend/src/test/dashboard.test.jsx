@@ -160,7 +160,7 @@ describe('recorded interruptions', () => {
     expect(screen.getByTestId('summary-open')).toHaveTextContent('1 still open')
     expect(screen.getAllByRole('cell', { name: 'Waiting for material' }).length).toBeGreaterThan(0)
     expect(screen.getByRole('cell', { name: 'J-100' })).toBeInTheDocument()
-    expect(screen.getByText(/not confirmed availability losses/)).toBeInTheDocument()
+    expect(screen.getByText(/counts against availability immediately/)).toBeInTheDocument()
     expect(screen.queryByText(/\bOEE\b/)).not.toBeInTheDocument()
   })
 

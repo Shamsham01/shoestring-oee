@@ -120,9 +120,10 @@ class PauseClassification(StrEnum):
 
 
 class ClassificationStatus(StrEnum):
-    # Verification against a production calendar arrives with calendars (Phase 4);
-    # until then nothing may treat a pause as confirmed planned or unplanned time.
+    # Planned pauses stay UNVERIFIED until a calendar confirms scheduled non-production.
+    # Operator-coded unplanned downtime is OPERATOR_RECORDED and counts in Availability.
     UNVERIFIED = "UNVERIFIED"
+    OPERATOR_RECORDED = "OPERATOR_RECORDED"
 
 
 class EventType(StrEnum):
@@ -424,11 +425,14 @@ def _set_pause_reason(state: ProductionState, c: SetPauseReason, limits: Quantit
     if pause.reason_id is not None:
         raise Rejected("reason_already_set", "A reason has already been set for this pause.")
     classification = _enum(PauseClassification, c.classification, "classification")
+    status = (ClassificationStatus.UNVERIFIED
+              if classification is PauseClassification.PLANNED_NON_PRODUCTION
+              else ClassificationStatus.OPERATOR_RECORDED)
     _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
     yield Event(EventType.PAUSE_REASON_SET, c.at, session.job_id, session.station_id, session.id,
                 {"pause_event_id": pause.pause_event_id,
                  "classification": str(classification),
-                 "classification_status": str(ClassificationStatus.UNVERIFIED)},
+                 "classification_status": str(status)},
                 reason_id=c.reason_id)
 
 

@@ -15,6 +15,7 @@ from django.utils.dateparse import parse_datetime
 from apps.calendar.services import KIND_OVERTIME, KIND_PRODUCTION, CalendarError, planned_time
 from apps.core.errors import ApiError
 from apps.events.models import EventType, ProductionEvent, QuantityCategory
+from apps.jobs.interruptions import counts_as_immediate_availability_loss
 from apps.jobs.models import JobState, PauseInterval, ProductionJob, ProductionSession
 from apps.jobs.projector import SERVICE_ACTOR
 from apps.masterdata.models import Station
@@ -315,7 +316,8 @@ def _pauses(rows, as_of) -> tuple[Pause, ...]:
         pauses.append(Pause(
             start=row.started_at,
             end=end,
-            verified=row.classification_status != "UNVERIFIED",
+            verified=counts_as_immediate_availability_loss(
+                reason_id=row.reason_id, classification=row.classification),
             planned_reason=row.classification == "PLANNED_NON_PRODUCTION",
         ))
     return tuple(pauses)

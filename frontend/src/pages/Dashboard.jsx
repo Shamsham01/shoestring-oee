@@ -134,8 +134,8 @@ export default function Dashboard() {
     <>
       <h1>Recorded interruptions</h1>
       <p>
-        These are pauses recorded with pause and resume. They are not confirmed availability losses.
-        Classification stays unverified until a calendar exists. Choosing a planned reason does not remove the time.
+        Operator-coded unplanned downtime counts against availability immediately.
+        Uncoded pauses and planned reasons stay unverified until confirmed; a planned reason does not remove time by itself.
       </p>
       <Form onSubmit={applyFilters} className="row g-3 mb-4">
         <Form.Group className="col-md-4" controlId="filter-workstation">

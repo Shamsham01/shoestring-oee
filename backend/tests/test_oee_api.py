@@ -235,6 +235,38 @@ def test_no_approved_standard_is_not_available_even_after_output(
 
 
 @pytest.mark.django_db
+def test_operator_coded_unplanned_downtime_reduces_availability_immediately(
+        api_client, operator, job, station):
+    _days(job.site)
+    fault = ReasonCode.objects.create(
+        site=job.site, kind="PAUSE", code="P-EQ", name="Equipment fault",
+        classification="UNPLANNED_DOWNTIME", operator_selectable=True)
+    as_of = datetime(2026, 6, 2, 9, 0, tzinfo=UTC)
+    started = start_job(
+        actor=operator, idempotency_key=key(), job_id=job.id, station_id=station.id,
+        occurred_at=datetime(2026, 6, 2, 8, 0, tzinfo=UTC), now=as_of)
+    paused = pause_job(
+        actor=operator, idempotency_key=key(), session_id=started.session.id,
+        occurred_at=datetime(2026, 6, 2, 8, 10, tzinfo=UTC), now=as_of)
+    set_pause_reason(
+        actor=operator, idempotency_key=key(), session_id=started.session.id,
+        pause_event_id=paused.events[0].pk, reason_id=fault.pk,
+        occurred_at=datetime(2026, 6, 2, 8, 11, tzinfo=UTC), now=as_of)
+    resume_job(
+        actor=operator, idempotency_key=key(), session_id=started.session.id,
+        occurred_at=datetime(2026, 6, 2, 8, 40, tzinfo=UTC), now=as_of)
+    login(api_client, operator.user)
+    body = _get(api_client, f"/api/v1/oee/jobs/{job.id}/", as_of=as_of).json()
+    assert body["availability"]["planned_minutes"] == 60
+    assert body["availability"]["operating_minutes"] == 30
+    assert body["availability"]["verified_loss_minutes"] == 30
+    assert body["unverified_downtime_minutes"] == 0
+    assert body["unverified_downtime_seconds"] == 0
+    assert body["availability"]["numerator"] == 1
+    assert body["availability"]["denominator"] == 2
+
+
+@pytest.mark.django_db
 def test_planned_reason_without_a_calendar_confirmation_does_not_shrink_planned_time(
         api_client, operator, job, station):
     _days(job.site)
