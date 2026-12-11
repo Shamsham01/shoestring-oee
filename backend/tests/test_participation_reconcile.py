@@ -114,8 +114,9 @@ def test_reconcile_open_interval_past_shift_default_end(site, job, make_user):
 @pytest.mark.django_db
 def test_reconcile_api_permissions_and_errors(api_client, site, job, make_user):
     station = _station(site, code="ST-api")
-    _days(site, station)
-    _, row, _ = _uncertain_interval(site, job, make_user, tag="-api", station=station)
+    shift = _days(site, station)
+    _, row, _ = _uncertain_interval(
+        site, job, make_user, tag="-api", station=station, shift=shift)
     operator = ParticipationInterval.objects.get(pk=row.id).operator
     supervisor = make_user("sup-reconcile", "supervisor")
     admin = make_user("adm-reconcile", "administrator")
@@ -132,11 +133,13 @@ def test_reconcile_api_permissions_and_errors(api_client, site, job, make_user):
     assert ok.status_code == 200, ok.content
     assert ok.json()["data_quality"] == "CONFIRMED"
 
-    _, row2, _ = _uncertain_interval(site, job, make_user, tag="-2", station=station)
+    _, row2, _ = _uncertain_interval(
+        site, job, make_user, tag="-2", station=station, shift=shift)
     api_client.force_login(admin)
     assert api_client.post(url, {"interval_id": str(row2.id)}, format="json").status_code == 200
 
-    _, row3, _ = _uncertain_interval(site, job, make_user, tag="-3", station=station)
+    _, row3, _ = _uncertain_interval(
+        site, job, make_user, tag="-3", station=station, shift=shift)
     bad_time = api_client.post(
         url,
         {"interval_id": str(row3.id), "ended_at": row3.started_at.isoformat()},
