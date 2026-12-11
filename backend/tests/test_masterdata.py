@@ -16,6 +16,11 @@ def test_example_site_loads_idempotently(db):
     assert ProductionJob.objects.filter(site=site).count() == 2
 
 
+def test_new_products_default_to_batch_quantity_mode(site):
+    product = md.Product.objects.create(site=site, code="BATCH-DEFAULT", name="Batch default")
+    assert product.quantity_mode == "BATCH"
+
+
 def test_time_zone_must_be_iana(db):
     with pytest.raises(ValidationError):
         md.Site(code="x", name="X", time_zone="Mars/Olympus").full_clean()

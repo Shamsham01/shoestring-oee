@@ -131,12 +131,12 @@ def create_from_scan(*, actor, code: str, station_id, target: str,
     product, order = _checked_target(
         station.site_id, text, target, product_id, order_id)
     mode = product.quantity_mode
-    if mode == "SINGLE_UNIT":
-        quantity = None
-    else:
+    if mode == "BATCH":
         if type(planned_quantity) is not int:
             raise _invalid("Enter the batch quantity.", field="planned_quantity")
         quantity = planned_quantity
+    else:
+        quantity = planned_quantity if type(planned_quantity) is int else None
     operation = _chosen_operation(station, product, operation_id)
     kind = "order" if order is not None else "item"
     target_id = order.pk if order is not None else product.pk
@@ -194,6 +194,8 @@ def _item_scan(code, station, product, order):
             suggested = 1
         elif remaining is not None and remaining > 0:
             suggested = remaining
+        elif mode == "BATCH":
+            suggested = 1
     if existing is not None:
         return ResolvedScan(
             outcome="already_open", message=_open_message(existing, station), code=code,

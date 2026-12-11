@@ -14,11 +14,18 @@ function press(digits, key) {
   return `${digits}${key}`
 }
 
+function initialDigits(draft) {
+  if (draft.suggested_quantity != null && draft.suggested_quantity >= 1) {
+    return String(draft.suggested_quantity)
+  }
+  return '1'
+}
+
 export default function ScanDraft({
   draft, creating, adding, error, runningNumber, onDismiss, onCreate, onAdd,
 }) {
   const [selection, setSelection] = useState(null)
-  const [digits, setDigits] = useState('')
+  const [digits, setDigits] = useState('1')
   const [operationId, setOperationId] = useState('')
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
@@ -28,9 +35,7 @@ export default function ScanDraft({
     setOperationId('')
     setSearch('')
     setDebounced('')
-    const suggested = draft.quantity_mode === 'BATCH' && draft.suggested_quantity
-      ? String(draft.suggested_quantity) : ''
-    setDigits(suggested)
+    setDigits(initialDigits(draft))
   }, [draft.code, draft.outcome, draft.quantity_mode, draft.suggested_quantity])
 
   useEffect(() => {
@@ -50,11 +55,10 @@ export default function ScanDraft({
   })
 
   const chosen = selection || ((draft.outcome === 'item' || draft.outcome === 'order') ? draft : null)
-  const mode = chosen?.quantity_mode
   const operations = chosen?.operations?.length ? chosen.operations : (draft.operations || [])
   const operation = chosen?.operation || draft.operation
   const needsOperation = Boolean(chosen) && !operation && operations.length > 0 && !operationId
-  const quantityReady = mode === 'SINGLE_UNIT' || (mode === 'BATCH' && /^[1-9]\d*$/.test(digits))
+  const quantityReady = /^[1-9]\d*$/.test(digits)
   const ready = Boolean(chosen) && chosen.can_create !== false && !needsOperation && quantityReady && !creating && !adding
 
   function chooseProduct(product) {
@@ -62,13 +66,13 @@ export default function ScanDraft({
       outcome: 'item',
       product,
       order: null,
-      quantity_mode: product.quantity_mode || 'SINGLE_UNIT',
+      quantity_mode: product.quantity_mode || 'BATCH',
       operation: draft.operation,
       operations: draft.operations || [],
-      suggested_quantity: null,
+      suggested_quantity: 1,
       can_create: true,
     })
-    setDigits('')
+    setDigits('1')
     setOperationId('')
   }
 
@@ -97,7 +101,7 @@ export default function ScanDraft({
       })
       return
     }
-    setDigits('')
+    setDigits('1')
     setOperationId('')
   }
 
@@ -109,7 +113,7 @@ export default function ScanDraft({
       target: chosen.outcome === 'order' ? 'order' : 'item',
       product: product?.id,
       order: order?.id,
-      planned_quantity: mode === 'BATCH' ? Number(digits) : 1,
+      planned_quantity: Number(digits),
       operation: operationId || operation?.id,
     }
   }
@@ -124,6 +128,8 @@ export default function ScanDraft({
     onAdd(payload())
   }
 
+  const productCode = chosen?.product?.code
+    || (chosen?.outcome === 'order' ? chosen.order?.order_number : null)
   const title = chosen?.outcome === 'order'
     ? (chosen.order?.order_number || draft.code)
     : (chosen?.product?.code || draft.code)
@@ -204,8 +210,15 @@ export default function ScanDraft({
 
       {chosen && (
         <>
+          {productCode && chosen.outcome !== 'order' && (
+            <p className="op-scan-item">
+              <span className="op-scan-item-label">Item number</span>
+              <span className="ss-mono">{productCode}</span>
+            </p>
+          )}
           <p className="op-work-product">
-            {chosen.product?.name || chosen.order?.product_name}
+            <span className="op-scan-item-label">Description</span>
+            <span>{chosen.product?.name || chosen.order?.product_name}</span>
             {chosen.outcome === 'order' ? ` · Order ${chosen.order?.order_number}` : ''}
           </p>
           {operation && !needsOperation && (
@@ -230,27 +243,40 @@ export default function ScanDraft({
               Operation {operations.find((row) => row.id === operationId)?.name}
             </p>
           )}
-          {mode === 'SINGLE_UNIT' && (
-            <p className="op-qty" data-testid="planned-quantity">Quantity 1</p>
-          )}
-          {mode === 'BATCH' && (
-            <>
-              <p className="op-scan-note">Enter the batch quantity.</p>
-              <p className="op-qty" data-testid="planned-quantity" aria-live="polite">{digits || '0'}</p>
-              <div className="op-pad op-scan-pad" role="group" aria-label="Batch quantity">
-                {KEYS.map((key) => (
-                  <Button
-                    key={key}
-                    type="button"
-                    variant="outline-dark"
-                    onClick={() => setDigits((current) => press(current, key))}
-                  >
-                    {key === 'clear' ? 'Clear' : key === 'back' ? 'Delete' : key}
-                  </Button>
-                ))}
-              </div>
-            </>
-          )}
+          <Form.Group className="op-field" controlId="scan-planned-quantity">
+            <Form.Label>Planned quantity</Form.Label>
+            <Form.Control
+              type="number"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              value={digits}
+              data-testid="planned-quantity"
+              aria-live="polite"
+              onChange={(event) => {
+                const next = event.target.value.replace(/\D/g, '').slice(0, 7)
+                setDigits(next)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && ready) {
+                  event.preventDefault()
+                  submit()
+                }
+              }}
+            />
+          </Form.Group>
+          <div className="op-pad op-scan-pad" role="group" aria-label="Planned quantity keypad">
+            {KEYS.map((key) => (
+              <Button
+                key={key}
+                type="button"
+                variant="outline-dark"
+                onClick={() => setDigits((current) => press(current, key))}
+              >
+                {key === 'clear' ? 'Clear' : key === 'back' ? 'Delete' : key}
+              </Button>
+            ))}
+          </div>
           {chosen.can_create === false && draft.message && null}
           {error && <Alert variant="danger">{error}</Alert>}
           <p className="op-scan-note">Create and add puts the job on your schedule and does not start it.</p>
