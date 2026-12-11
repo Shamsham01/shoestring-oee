@@ -17,6 +17,8 @@ import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from apps.masterdata.item_codes import item_code_error, normalize_item_code
+
 MAX_BYTES = 32 * 1024 * 1024
 SAMPLE_LIMIT = 20
 ERROR_SAMPLE_LIMIT = 100
@@ -27,7 +29,6 @@ FAMILY_NAME_MAX = 160
 REQUIRED = ("item_number", "description")
 OPTIONAL = ("product_family", "product_family_description", "active")
 ALLOWED = REQUIRED + OPTIONAL
-CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$")
 TRUE_VALUES = {"true", "yes", "y", "1"}
 FALSE_VALUES = {"false", "no", "n", "0"}
 _XLSX_MAGIC = b"PK\x03\x04"
@@ -93,17 +94,6 @@ def read_upload(uploaded):
 
 def _control(value):
     return any(ord(char) < 32 for char in value)
-
-
-def _code(value, label):
-    if not value:
-        return f"{label} is required."
-    if _control(value) or not CODE_RE.fullmatch(value):
-        return (
-            f"{label} must be 1–64 letters, digits, or . _ - /, "
-            "and must start with a letter or digit."
-        )
-    return ""
 
 
 def _normalize_spaces(value):
@@ -314,9 +304,9 @@ def _parse_sheet(parsed, header_row, rows: Iterator):
         row = ParsedRow(line=offset)
         item, _present = _cell(cells, indexes, "item_number")
         description, _present = _cell(cells, indexes, "description")
-        row.item_number = item
+        row.item_number = normalize_item_code(item)
         row.description = description
-        item_error = _code(item, "Item number")
+        item_error = item_code_error(item, "Item number")
         if item_error:
             row.errors.append(item_error)
         if not description:

@@ -643,10 +643,9 @@ def _catalogue(view, request, model):
 
 
 def _catalogue_lookup(model, request, label):
-    code = request.query_params.get("code", "").strip()
-    if not code or len(code) > 64:
-        raise ApiError("code is required.", code="validation_error", status_code=400,
-                       details={"field": "code"})
+    from apps.masterdata.item_codes import require_item_code
+
+    code = require_item_code(request.query_params.get("code", ""), field="code")
     matches = list(model.objects.filter(code=code, is_active=True).order_by("pk")[:2])
     if not matches:
         raise ApiError(f"Unknown {label}.", code="not_found", status_code=404,

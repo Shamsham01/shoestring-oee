@@ -107,8 +107,10 @@ class ItemLookupView(APIView):
         parameters=[OpenApiParameter(name="code", required=True, type=str)],
     )
     def get(self, request):
+        from apps.masterdata.item_codes import require_item_code
+
         site = installation_site()
-        code = request.query_params.get("code", "")
+        code = require_item_code(request.query_params.get("code", ""), field="code")
         product = product_for_item(site, code)
         if product is None:
             raise ApiError("Unknown item number.", code="not_found", status_code=404,

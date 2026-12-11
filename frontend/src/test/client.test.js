@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { api, ApiError, request } from '../api/client'
+import { api, ApiError, query, request } from '../api/client'
 
 function jsonResponse(status, body) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -9,6 +9,13 @@ function jsonResponse(status, body) {
 }
 
 describe('API client', () => {
+  it('encodes special characters in query parameters', () => {
+    expect(query('/jobs/scan/', { code: 'WM+100', station: 'st-1' }))
+      .toBe('/jobs/scan/?code=WM%2B100&station=st-1')
+    expect(query('/products/lookup/', { code: 'A/B&C' }))
+      .toBe('/products/lookup/?code=A%2FB%26C')
+  })
+
   it('returns parsed JSON for successful requests', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, { username: 'op1' }))
     await expect(api.me()).resolves.toEqual({ username: 'op1' })

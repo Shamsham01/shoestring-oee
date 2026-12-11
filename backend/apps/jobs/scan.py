@@ -376,14 +376,9 @@ def _choice(row):
 
 
 def _code(value):
-    if not isinstance(value, str):
-        raise ApiError("code is required.", code="validation_error", status_code=400,
-                       details={"field": "code"})
-    text = value.strip()
-    if not text or len(text) > 64 or any(ord(char) < 32 for char in text):
-        raise ApiError("code is required.", code="validation_error", status_code=400,
-                       details={"field": "code"})
-    return text
+    from apps.masterdata.item_codes import require_item_code
+
+    return require_item_code(value, field="code")
 
 
 def _station(station_id):
