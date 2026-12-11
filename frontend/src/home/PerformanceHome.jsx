@@ -110,6 +110,12 @@ export default function PerformanceHome() {
             ))}
           </div>
         </fieldset>
+        <div className="home-export">
+          <a className="home-download" href={api.exportPath('home', { period, department, area })} download>
+            Download CSV
+          </a>
+          <p className="home-note">Same filter and the same OEE definition as the table.</p>
+        </div>
       </div>
       <nav className="home-crumb" aria-label="Drill down">
         <button type="button" onClick={() => {

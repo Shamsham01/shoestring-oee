@@ -262,17 +262,25 @@ function TrendsBoard() {
     <>
       <h1>Trends and losses</h1>
       <p>OEE for each slice comes from the engine. Recorded downtime and scrap are counts, not an Availability figure.</p>
-      <fieldset className="home-controls">
-        <legend>Period</legend>
-        <div className="home-switch">
-          {[['today', 'Today'], ['current_shift', 'Current shift'], ['last_7_days', 'Last 7 days']].map(([key, label]) => (
-            <label key={key}>
-              <input type="radio" name="dash-period" value={key} checked={period === key} onChange={() => setPeriod(key)} />
-              {label}
-            </label>
-          ))}
+      <div className="home-controls">
+        <fieldset>
+          <legend>Period</legend>
+          <div className="home-switch">
+            {[['today', 'Today'], ['current_shift', 'Current shift'], ['last_7_days', 'Last 7 days']].map(([key, label]) => (
+              <label key={key}>
+                <input type="radio" name="dash-period" value={key} checked={period === key} onChange={() => setPeriod(key)} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="home-export">
+          <a className="home-download" href={api.exportPath('charts', { period, workstation: station })} download>
+            Download CSV
+          </a>
+          <p className="home-note">Same filter. Each row is the OEE engine for that slice.</p>
         </div>
-      </fieldset>
+      </div>
       <label className="home-focus">
         Workstation
         <select value={station} onChange={(event) => setStation(event.target.value)}>

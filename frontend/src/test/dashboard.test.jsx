@@ -106,6 +106,21 @@ describe('recorded interruptions', () => {
           },
         })
       }
+      if (parsed.pathname === '/api/v1/dashboards/charts/') {
+        return json(200, {
+          scope: { kind: 'site', id: null, name: 'Site' },
+          period: { label: 'Today' },
+          trend: [],
+          losses: {
+            note: 'Downtime by reason is recorded interruption time. It is not an Availability loss.',
+            downtime_by_reason: [],
+            scrap_by_reason: [],
+          },
+        })
+      }
+      if (parsed.pathname === '/api/v1/dashboards/live/') {
+        return json(200, { rows: [] })
+      }
       if (parsed.pathname === '/api/v1/quality/summary/') {
         return json(200, {
           processed: 10, first_pass_good: 7, rework_required: 2, rework_accepted: 2,
@@ -202,5 +217,21 @@ describe('recorded interruptions', () => {
         expect.objectContaining({ method: 'POST' }),
       )
     })
+  })
+
+  it('offers a CSV download for the trend filter', async () => {
+    renderDashboard()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'Trends and losses' }))
+    const link = await screen.findByRole('link', { name: 'Download CSV' })
+    expect(link.getAttribute('href')).toContain('/api/v1/export/charts/')
+    expect(link.getAttribute('href')).toContain('format=csv')
+    expect(link.getAttribute('href')).toContain('period=today')
+    await user.click(screen.getByRole('radio', { name: 'Last 7 days' }))
+    expect(screen.getByRole('link', { name: 'Download CSV' }).getAttribute('href'))
+      .toContain('period=last_7_days')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Workstation' }), 'st-1')
+    expect(screen.getByRole('link', { name: 'Download CSV' }).getAttribute('href'))
+      .toContain('workstation=st-1')
   })
 })

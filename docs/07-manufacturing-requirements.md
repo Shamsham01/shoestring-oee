@@ -449,7 +449,7 @@ These apply to every rule and every phase.
 | E | Data quality: missing or uncertain information must not silently produce valid-looking KPIs. | Quantity engine flags; unknown interruptions (R12); provisional OEE (R13); "no standard means no Performance" (R15). |
 | F | OEE definitions: Availability, Performance and Quality use documented definitions. | [04 §11](04-data-architecture.md#11-oee-calculation-principles-approved); quality definition versioned (R6). |
 | G | Historical consistency: standard revisions must not silently rewrite historical performance. | Versioned standards and calendars with effective dates (R10). |
-| H | Reporting consistency: Power BI and the Shoestring dashboard use consistent calculation definitions. | Both read the same `reporting` views and engine outputs (Phase 10); no separate calculation in Power BI. |
+| H | Reporting consistency: Power BI and the Shoestring dashboard use consistent calculation definitions. | Home and `GET /api/v1/export/` both call `engines.oee` (`OEE_V1`). Power BI reads that extract ([16](16-power-bi.md)). |
 
 ## 3. Traceability: rules to phases
 

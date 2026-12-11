@@ -4,11 +4,10 @@ Open-source production tracking and OEE (Overall Equipment Effectiveness) for
 small manufacturers, designed for a Raspberry Pi (64-bit) on the factory network
 and for the [Digital Shoestring](https://www.digitalshoestring.net/) ecosystem.
 
-> **Status: production tracking is in place; OEE is not.** The platform runs with
-> least-privilege database roles, secret scanning, optional HTTPS and verified backups.
-> Operators can select a job, record quantity, pause, scrap and rework, and supervisors
-> can read those records. Shift calendars, Target Learning, OEE, ETA and Power BI are
-> planned in [docs/15](docs/15-remaining-development-roadmap.md). The requirements
+> **Status.** Production tracking, shift calendars, Target Learning, OEE, and the
+> supervisor Home are in place. A supervisor downloads the current Home filter as CSV.
+> Power BI uses that same extract ([docs/16](docs/16-power-bi.md)). The database port
+> is not published. MQTT and Grafana are not in this Compose file. The requirements
 > baseline remains [docs/07](docs/07-manufacturing-requirements.md).
 
 ## What is here
@@ -52,6 +51,10 @@ the database volume is kept.
 HTTPS: optional, with a certificate you provide; see
 [docs/10 §3](docs/10-phase-2-1-security.md#3-tls-and-https).
 
+A supervisor can download the current Home filter as CSV. The same read is
+`manage.py export` for a USB copy. Power BI uses that file and the OEE definition
+already on the screen. See [docs/16](docs/16-power-bi.md).
+
 Backups: `scripts/backup.sh [DEST] [--keep N]` writes a checksummed dump,
 `scripts/verify-backup.sh <file> [--full]` checks it, and
 `scripts/restore.sh <file> --yes` restores one. Keep backups off the Pi's SD card.
@@ -79,6 +82,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
 13. [Operator guide](docs/13-operator-guide.md)
 14. [Phase 3c pilot readiness](docs/14-phase-3c-pilot.md)
 15. [Remaining development roadmap](docs/15-remaining-development-roadmap.md) (planning)
+16. [Reporting extract and Power BI](docs/16-power-bi.md)
 
 ## Licence
 

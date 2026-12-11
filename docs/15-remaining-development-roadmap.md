@@ -110,7 +110,7 @@ M4B operator journey: START MY SHIFT, participation, handover, labour time
 M5  Target Learning, approval last. Resolution stays off until the R15 amendment
 M6  Availability, Performance, Quality, OEE, ETA
 M7  React dashboards
-M8  reporting views, export, community release docs
+M8  versioned API export, CSV, community release docs
 ```
 
 M2a may be reviewed in parallel with the later M1 pull requests. It must not be merged in a way that writes jobs. M6 Availability tests may start after M4A, before M5 finishes. Official Performance waits for an approved standard. Official OEE also waits for valid quality data.
@@ -490,6 +490,8 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 ### M8 – Reporting, export, and the community release
 
+**Status.** Implemented as the versioned API, not as SQL views. `engines.oee` (`OEE_V1`) is the only OEE definition. `GET /api/v1/export/home/`, `GET /api/v1/export/charts/`, and `GET /api/v1/export/events/` call the dashboard reads and `apps/reporting/watermark.py`. CSV uses the same functions. The reporting role stays read-only. The Power BI guide is [16](16-power-bi.md). There is no `reporting` schema.
+
 **Business objective.** A site can analyse its own database, or hand a read-only extract to Power BI, without a subscription and without opening the factory network. A new site can install and operate the system from the docs.
 
 **Technical scope.**
@@ -617,6 +619,7 @@ M8 collects the operator-facing and administrator-facing set. Pieces that alread
 | OEE | New section, written with M6, with the four formulas and the not-available cases |
 | Import templates | Synthetic CSV headers for catalogue and schedule, written with M2 |
 | Examples | Example Site and further synthetic fixtures. No real plant data |
+| Power BI | [16](16-power-bi.md). The versioned API. Synthetic examples only |
 | Backup and restore | [10](10-phase-2-1-security.md) and the existing scripts |
 | Security | [10](10-phase-2-1-security.md) and `SECURITY.md` |
 | Open-source attribution | `LICENSE`, `NOTICE.md`, and [05](05-open-source-strategy.md). No company branding |
