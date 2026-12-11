@@ -20,9 +20,8 @@ from apps.jobs.interruptions import (
     session_time,
     status_when_operator_sets_reason,
 )
-from apps.masterdata.models import PauseClassification
 from apps.jobs.models import PauseInterval, ProductionJob
-from apps.masterdata.models import ReasonCode, Station
+from apps.masterdata.models import PauseClassification, ReasonCode, Station
 
 from .test_api_auth import assert_error
 from .test_production_api import _roles, key, login, post
