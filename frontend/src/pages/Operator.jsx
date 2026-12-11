@@ -323,7 +323,7 @@ export default function Operator() {
         <>
           <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <p className="mb-0">
-              Workstation {detail?.name || station.name} ({detail?.code || station.code})
+              Workstation {detail?.name || station.name} (<span className="ss-mono">{detail?.code || station.code}</span>)
             </p>
             {canConfigure && (
               <Button type="button" variant="outline-secondary" onClick={() => setPicking(true)}>
@@ -655,12 +655,12 @@ function JobPager({ label, data, page, onPage }) {
 }
 
 function JobButtons({ jobs, onSelect, empty }) {
-  if (!jobs.length) return empty ? <p>{empty}</p> : null
+  if (!jobs.length) return empty ? <p className="ss-empty">{empty}</p> : null
   return (
     <div className="op-actions">
       {jobs.map((job) => (
         <Button key={job.id} type="button" variant="outline-primary" className="op-job text-start" onClick={() => onSelect(job)}>
-          <span className="d-block fw-semibold">{job.job_number}</span>
+          <span className="d-block fw-semibold ss-mono">{job.job_number}</span>
           <span className="d-block small">{job.product_name} · {job.operation_name}</span>
           <span className="d-block small">{job.station_name || 'No workstation'}</span>
           <span className="d-block small">
@@ -709,7 +709,7 @@ function JobPanel({
   return (
     <section>
       <Button type="button" variant="link" className="px-0" onClick={onBack}>All jobs</Button>
-      <h2 className="h3">{job.job_number}</h2>
+      <h2 className="h3 ss-mono">{job.job_number}</h2>
       <p className="mb-1">{job.product_name} · {job.operation_name}</p>
       <p className="op-progress mb-1" data-testid="progress">{progressText(job)}</p>
       {mode !== 'paused' && (

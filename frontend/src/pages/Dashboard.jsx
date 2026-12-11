@@ -202,7 +202,7 @@ export default function Dashboard() {
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
-                <td>{row.job_number}</td>
+                <td className="ss-mono">{row.job_number}</td>
                 <td>{row.workstation_code}</td>
                 <td>{formatWhen(row.started_at)}</td>
                 <td>{row.ended_at ? formatWhen(row.ended_at) : 'Open'}</td>

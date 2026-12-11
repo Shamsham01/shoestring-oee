@@ -222,7 +222,7 @@ export default function CatalogueImport() {
             )}
             {rows.map((row) => (
               <tr key={row.id}>
-                <td>{row.file_name}</td>
+                <td className="ss-mono">{row.file_name}</td>
                 <td>{row.status}</td>
                 <td>{row.created}</td>
                 <td>{row.updated}</td>

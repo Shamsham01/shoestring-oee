@@ -51,3 +51,9 @@ drf-spectacular (BSD-3-Clause), gunicorn (MIT), psycopg (LGPL-3.0), WhiteNoise
 (MIT), React (MIT), React Router (MIT), TanStack Query (MIT), Bootstrap and
 React-Bootstrap (MIT). Container base images: PostgreSQL (PostgreSQL Licence),
 Python (PSF), nginx (BSD-2-Clause), Node.js (MIT, build stage only).
+
+Self-hosted font files (Latin subsets only, not loaded from a network at
+runtime): Inter by The Inter Project Authors (SIL Open Font License 1.1,
+`frontend/src/assets/fonts/inter-OFL.txt`) and Geist Mono by Vercel in
+collaboration with basement.studio (SIL Open Font License 1.1,
+`frontend/src/assets/fonts/geist-OFL.txt`).

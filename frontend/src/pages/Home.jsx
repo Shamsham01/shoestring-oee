@@ -1,11 +1,12 @@
-import { Badge, Card, Col, Row } from 'react-bootstrap'
+import { Card, Col, Row } from 'react-bootstrap'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { AREA_ROLES, hasAnyRole } from '../auth/roles'
-import Loading from '../components/Loading'
 import ErrorAlert from '../components/ErrorAlert'
+import Loading from '../components/Loading'
+import StatusBadge from '../components/StatusBadge'
 
 const AREAS = [
   { to: '/operator', title: 'Operator', roles: AREA_ROLES.operator,
@@ -23,8 +24,8 @@ function HealthBadge() {
   const ok = health.data.status === 'ok'
   return (
     <p data-testid="health">
-      Server <Badge bg={ok ? 'success' : 'danger'}>{health.data.status}</Badge>{' '}
-      database <Badge bg={health.data.database === 'ok' ? 'success' : 'danger'}>{health.data.database}</Badge>{' '}
+      Server <StatusBadge tone={ok ? 'good' : 'error'}>{health.data.status}</StatusBadge>{' '}
+      database <StatusBadge tone={health.data.database === 'ok' ? 'good' : 'error'}>{health.data.database}</StatusBadge>{' '}
       <span className="text-secondary small">version {health.data.version}</span>
     </p>
   )
