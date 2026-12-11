@@ -643,6 +643,21 @@ export default function Operator() {
     }
   }
 
+  async function reconcileParticipation({ interval_id, ended_at }) {
+    if (shiftBusy || !station?.id) return
+    setShiftBusy(true)
+    try {
+      await api.reconcileParticipationInterval({ interval_id, ended_at })
+      await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
+      setShiftNotice('Participation reconciled.')
+      setShiftError('')
+    } catch (error) {
+      throw error
+    } finally {
+      setShiftBusy(false)
+    }
+  }
+
   if (!user) return <Loading label="Checking your session" />
 
   const stationName = detail?.name || station?.name
@@ -691,6 +706,7 @@ export default function Operator() {
           <ShiftPanel
             displayName={user.display_name}
             username={user.username}
+            canReconcile={canConfigure}
             suggestion={suggestionQuery.data}
             suggestionLoading={suggestionQuery.isPending}
             suggestionError={suggestionQuery.error}
@@ -702,6 +718,7 @@ export default function Operator() {
             error={shiftError}
             onStart={confirmShift}
             onHandover={handover}
+            onReconcile={reconcileParticipation}
             onRetrySuggestion={() => suggestionQuery.refetch()}
             onRetryCoverage={() => coverageQuery.refetch()}
           />
