@@ -1,0 +1,154 @@
+"""Versioned reporting extract. Same login as the supervisor dashboard.
+
+OEE rows are the Home and chart payloads. Event rows are the watermark extract.
+Anonymous calls stay 401.
+"""
+
+from django.http import HttpResponse
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.accounts.permissions import IsSupervisor
+from apps.core.errors import ApiError
+from apps.jobs.views import _require_single_site
+from apps.reporting.contract import CONTRACT
+from apps.reporting.datasets import (
+    CHART_COLUMNS,
+    EVENT_COLUMNS,
+    HOME_COLUMNS,
+    chart_rows,
+    charts_dataset,
+    events_dataset,
+    home_dataset,
+    home_rows,
+    to_csv,
+)
+from apps.reporting.watermark import WatermarkEpochChanged
+
+_FORMAT = OpenApiParameter(
+    name="format", type=str, required=False,
+    description="json (default) or csv. csv is a download of the same read.")
+_PERIOD = OpenApiParameter(
+    name="period", type=str, required=False,
+    description="today, current_shift, or last_7_days. The default is today.")
+_DEPARTMENT = OpenApiParameter(name="department", type=str, required=False)
+_AREA = OpenApiParameter(name="area", type=str, required=False)
+
+
+class _Export(APIView):
+    permission_classes = [IsAuthenticated, IsSupervisor]
+    http_method_names = ["get", "head", "options"]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        _require_single_site()
+        chosen = getattr(request, "export_format", "json")
+        if chosen not in {"json", "csv"}:
+            raise ApiError("format must be json or csv.", code="validation_error",
+                           status_code=400, details={"field": "format"})
+
+    def perform_content_negotiation(self, request, force=False):
+        # ``format`` chooses json or csv. It is not a DRF renderer suffix.
+        chosen = request._request.GET.get("format", "json")
+        request.export_format = chosen
+        if "format" in request._request.GET:
+            query = request._request.GET.copy()
+            query.pop("format")
+            request._request.GET = query
+        return super().perform_content_negotiation(request, force=force)
+
+    def _respond(self, body, *, filename, columns, rows, watermark=None):
+        chosen = getattr(self.request, "export_format", "json")
+        if chosen not in {"json", "csv"}:
+            raise ApiError("format must be json or csv.", code="validation_error",
+                           status_code=400, details={"field": "format"})
+        if chosen == "csv":
+            response = HttpResponse(to_csv(columns, rows), content_type="text/csv; charset=utf-8")
+            response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        else:
+            response = Response(body)
+        response["X-Export-Contract"] = CONTRACT
+        if body.get("definition"):
+            response["X-Export-Definition"] = body["definition"]
+        if watermark:
+            response["X-Export-Watermark"] = watermark
+            response["X-Export-Upsert-Key"] = "id"
+        return response
+
+
+def _unknown(request, allowed):
+    unknown = set(request.query_params) - allowed
+    if unknown:
+        raise ApiError("Unknown filter.", code="validation_error", status_code=400,
+                       details={"fields": sorted(unknown)})
+
+
+def _optional(request, name):
+    value = request.query_params.get(name)
+    return value or None
+
+
+class HomeExportView(_Export):
+    @extend_schema(
+        summary="Export the Home dashboard for the same filters",
+        parameters=[_FORMAT, _PERIOD, _DEPARTMENT, _AREA],
+    )
+    def get(self, request):
+        _unknown(request, {"period", "department", "area"})
+        body = home_dataset(
+            period=_optional(request, "period"),
+            department=_optional(request, "department"),
+            area=_optional(request, "area"),
+        )
+        return self._respond(
+            body, filename="shoestring-oee-home.csv", columns=HOME_COLUMNS, rows=home_rows(body))
+
+
+class ChartsExportView(_Export):
+    @extend_schema(
+        summary="Export the trend slices for the same filters",
+        parameters=[
+            _FORMAT, _PERIOD, _DEPARTMENT, _AREA,
+            OpenApiParameter(name="workstation", type=str, required=False),
+        ],
+    )
+    def get(self, request):
+        _unknown(request, {"period", "department", "area", "workstation"})
+        body = charts_dataset(
+            period=_optional(request, "period"),
+            department=_optional(request, "department"),
+            area=_optional(request, "area"),
+            workstation=_optional(request, "workstation"),
+        )
+        return self._respond(
+            body, filename="shoestring-oee-charts.csv",
+            columns=CHART_COLUMNS, rows=chart_rows(body))
+
+
+class EventsExportView(_Export):
+    @extend_schema(
+        summary="Incremental event extract using the transaction-id watermark",
+        parameters=[
+            _FORMAT,
+            OpenApiParameter(
+                name="since", type=str, required=False,
+                description="Previous watermark token. Omit it for a full extract."),
+        ],
+    )
+    def get(self, request):
+        _unknown(request, {"since"})
+        since = _optional(request, "since")
+        try:
+            body = events_dataset(since)
+        except WatermarkEpochChanged:
+            raise ApiError(
+                "The database was restored. Reload the full extract with no since token.",
+                code="watermark_epoch_changed", status_code=409) from None
+        except ValueError:
+            raise ApiError("since is not a watermark token.", code="validation_error",
+                           status_code=400, details={"field": "since"}) from None
+        return self._respond(
+            body, filename="shoestring-oee-events.csv", columns=EVENT_COLUMNS,
+            rows=body["events"], watermark=body["watermark"])

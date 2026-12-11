@@ -23,7 +23,8 @@ before the restore then raises WatermarkEpochChanged and the consumer reloads in
 full, dropping events that the restored database no longer contains. Event ``id``
 values are stable UUIDs, so consumers can de-duplicate after a reload.
 
-Phase 2 provides only this mechanism; the reporting export API is a later phase.
+The public extract is ``GET /api/v1/export/events/`` and ``manage.py export
+--dataset events``. Both call ``extract_events``. Consumers upsert by event id.
 """
 
 from __future__ import annotations

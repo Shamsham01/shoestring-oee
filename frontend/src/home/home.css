@@ -67,6 +67,30 @@
   accent-color: var(--ss-primary);
 }
 
+.home-export {
+  display: grid;
+  align-content: end;
+  gap: 0.35rem;
+}
+
+.home-download {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-pill);
+  background: var(--ss-card);
+  color: var(--ss-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.home-download:hover {
+  border-color: var(--ss-accent);
+  color: var(--ss-text);
+}
+
 .home-crumb {
   display: flex;
   flex-wrap: wrap;

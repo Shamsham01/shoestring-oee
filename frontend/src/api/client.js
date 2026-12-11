@@ -170,6 +170,9 @@ export const api = {
   dashboardHome: (params, signal) => request(query('/dashboards/home/', params), { signal }),
   dashboardCharts: (params, signal) => request(query('/dashboards/charts/', params), { signal }),
   dashboardLive: (signal) => request('/dashboards/live/', { signal }),
+  exportPath: (dataset, params) => `${API_ROOT}${query(`/export/${dataset}/`, {
+    format: 'csv', ...params,
+  })}`,
   learningReview: (signal) => request('/learning/review/', { signal }),
   reviewObservation: (id, body, idempotencyKey) => request(
     `/learning/observations/${id}/review/`,

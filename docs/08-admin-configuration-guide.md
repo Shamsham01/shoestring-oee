@@ -120,7 +120,7 @@ Change a setting by editing `.env`, then run `docker compose up -d`. Settings no
 |---|---|
 | What it does | Passwords for the four database accounts: an administrator account (backups, set-up), an owner account (database structure changes), the application account (day-to-day use, cannot alter or delete production records) and an optional read-only reporting account. |
 | Recommended default | Random values created by `scripts/generate-env.sh`. Reporting password empty (account disabled). Keep the default user names. |
-| When to change it | If `.env` may have been seen by someone who should not have it, change the values and run `docker compose up -d` (the administrator password needs an extra step; see [docs/10 §1.4](10-phase-2-1-security.md#14-rotating-passwords)). Set a reporting password only when a reporting tool needs direct database access (Phase 10). |
+| When to change it | If `.env` may have been seen by someone who should not have it, change the values and run `docker compose up -d` (the administrator password needs an extra step; see [docs/10 §1.4](10-phase-2-1-security.md#14-rotating-passwords)). Leave the reporting password empty. The supported extract is the signed-in API in §14. |
 | Effect on production metrics | None. |
 | Risks if set wrongly | Weak passwords make the database easier to break into. Losing `.env` without a copy makes restoring backups on a new machine harder; keep a copy somewhere safe and private. |
 | Example | Generated automatically; nothing to type. |
@@ -622,7 +622,7 @@ Approved targets are versioned. Approving a new one never changes past OEE resul
 
 ## 13. OEE Calculation Rules
 
-**Implemented** in `engines/oee.py`, on the operator job screen, and on the supervisor Home. Power BI is still planned. Definitions are fixed and documented so that those views agree (safeguards F and H in [07](07-manufacturing-requirements.md#2-additional-data-safeguards-ah)):
+**Implemented** in `engines/oee.py`, on the operator job screen, on the supervisor Home, and in the export ([16](16-power-bi.md)). Definitions are fixed and documented so that those reads agree (safeguards F and H in [07](07-manufacturing-requirements.md#2-additional-data-safeguards-ah)):
 
 - **Planned Production Time** = scheduled shift time minus scheduled breaks and agreed planned stops.
 - **Availability** = time actually producing ÷ Planned Production Time.
@@ -634,10 +634,18 @@ Results affected by unresolved system outages are marked **provisional** (rule R
 
 ## 14. Power BI Integration
 
-**Planned (Phase 10).** A read-only reporting interface with incremental refresh. Today:
+**Implemented.** Power BI uses the versioned extract in [16](16-power-bi.md). The OEE definition is `OEE_V1` from `engines/oee`, the same read as Home. A supervisor downloads the current filter as CSV, or an administrator runs `manage.py export` for a USB copy.
 
-- A read-only **reporting database account** exists and is disabled unless `DB_REPORTING_PASSWORD` is set. It can read production data but not user accounts or passwords.
-- The database is deliberately **not reachable from the network** in this release, so Power BI cannot connect yet. Do not publish the database port; the Phase 10 interface will provide a supported way in.
+| | |
+|---|---|
+| What it does | Hands the Home total, the trend slices, and the event history to a spreadsheet or to Power BI. |
+| Recommended default | Leave `DB_REPORTING_PASSWORD` empty. Download from Home while signed in as a supervisor. |
+| When to change it | Run `manage.py export --dataset events --since <watermark>` when a tool upserts events by id. After a restore, reload with no `--since`. |
+| Effect on metrics | None. The file copies the engine result. It does not store a second OEE figure. |
+| Risks if set wrongly | Publishing port 5432, or building an OEE measure from raw minutes, gives a figure the screen will not match. A blank cell is a missing input. Filling it with 0 changes the result. Adding event quantities to the Home total counts output twice. |
+| Example | Example Site, period Today. The CSV row `row_role=total` shows the same `OEE_V1` numerator and denominator as the Home total for that filter. |
+
+The reporting database account can read production tables and cannot insert, update, or delete. The application works with that account unused. The database port stays closed.
 
 ## 15. Backup and Restore
 

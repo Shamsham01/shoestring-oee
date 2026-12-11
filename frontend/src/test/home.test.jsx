@@ -175,6 +175,21 @@ describe('supervisor home', () => {
     expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
     expect(screen.queryByText('0%')).not.toBeInTheDocument()
   })
+
+  it('downloads the current filter as CSV', async () => {
+    renderHome()
+    const user = userEvent.setup()
+    const link = await screen.findByRole('link', { name: 'Download CSV' })
+    expect(link.getAttribute('href')).toContain('/api/v1/export/home/')
+    expect(link.getAttribute('href')).toContain('format=csv')
+    expect(link.getAttribute('href')).toContain('period=today')
+    await user.click(screen.getByRole('radio', { name: 'Last 7 days' }))
+    expect(screen.getByRole('link', { name: 'Download CSV' }).getAttribute('href'))
+      .toContain('period=last_7_days')
+    await user.click(await screen.findByRole('button', { name: 'Cutting' }))
+    expect(screen.getByRole('link', { name: 'Download CSV' }).getAttribute('href'))
+      .toContain('department=dept-1')
+  })
 })
 
 describe('operator home', () => {
