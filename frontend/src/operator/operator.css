@@ -558,9 +558,33 @@
 .op-field .form-control,
 .op-field .form-select,
 .op-dialog .form-control,
-.op-dialog .form-select {
+.op-dialog .form-select,
+.operator.operator-cockpit-mode .form-control,
+.operator.operator-cockpit-mode .form-select,
+.operator.operator-cockpit-mode textarea {
   min-height: 56px;
   font-size: 1.1rem;
+}
+
+:root[data-theme='dark'] .operator :where(.form-control, .form-select, textarea, input[type='number'], input[type='text']) {
+  color: #f8fafc;
+  background-color: #0f172a;
+  border-color: #475569;
+  opacity: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme='dark'] .operator :where(.form-control, .form-select, textarea, input)::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+:root[data-theme='dark'] .operator :where(.form-control, .form-select, textarea, input):focus {
+  color: #f8fafc;
+  background-color: #1e293b;
+  border-color: #2dd4bf;
+  box-shadow: 0 0 0 0.2rem color-mix(in srgb, #2dd4bf 25%, transparent);
 }
 
 .op-work-toolbar {
@@ -769,6 +793,96 @@
   grid-template-columns: 1fr 1fr;
   gap: 0.5rem;
   margin: 0;
+}
+
+.op-figures-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.operator dialog.op-dialog-compact {
+  padding: 0.75rem 0.9rem;
+  max-block-size: calc(100dvh - 1.25rem);
+  overflow: hidden;
+}
+
+.operator dialog.op-dialog-compact h1.h4 {
+  margin: 0 0 0.35rem;
+  font-size: 1.125rem;
+}
+
+.op-dialog-tabs .btn {
+  min-height: 40px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.875rem;
+}
+
+.op-dialog-hint {
+  margin: 0 0 0.45rem;
+  font-size: 0.8125rem;
+  color: var(--ss-text-secondary);
+  line-height: 1.35;
+}
+
+.op-dialog-compact .op-dialog-stats.op-figures div {
+  padding: 0.3rem 0.4rem;
+}
+
+.op-dialog-compact .op-dialog-stats dt {
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
+
+.op-dialog-compact .op-dialog-stats dd {
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
+.op-pad-compact {
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+}
+
+.op-pad-compact button {
+  min-block-size: 42px;
+  min-height: 42px;
+  font-size: 1rem;
+  padding: 0.2rem;
+}
+
+.op-dialog-compact .op-dialog-actions {
+  margin-top: 0.35rem;
+}
+
+.op-dialog-compact .op-dialog-actions .btn {
+  min-height: 44px;
+  flex: 1 1 auto;
+  font-size: 0.95rem;
+}
+
+.op-qty-compact {
+  font-size: 1.75rem;
+  margin: 0.15rem 0 0.35rem;
+}
+
+.op-dialog-compact .op-note,
+.op-dialog-compact .op-note.op-reserve {
+  margin: 0 0 0.35rem;
+  font-size: 0.75rem;
+  min-height: 1.1rem;
+}
+
+.op-dialog-compact .op-dialog-reason .form-select {
+  min-height: 44px;
+  font-size: 1rem;
+}
+
+.op-dialog-compact .alert {
+  margin-bottom: 0.45rem;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.8125rem;
 }
 
 .op-figures-3 {

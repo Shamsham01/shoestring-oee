@@ -21,7 +21,7 @@ test('operator records scrap and rework on the job screen', async ({ page }) => 
   await expect(page.getByRole('button', { name: 'Record scrap', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
   dialog = page.locator('dialog')
-  await expect(dialog.getByText('Confirming records scrap.')).toBeVisible()
+  await expect(dialog.getByText('Scrap cannot be undone.')).toBeVisible()
   await dialog.getByRole('button', { name: '1', exact: true }).click()
   await dialog.getByLabel('Reason').selectOption({ label: 'Damaged component' })
   await dialog.getByRole('button', { name: 'Confirm scrap' }).click()
