@@ -1,17 +1,15 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, openJobHistory, resumeProduction, signIn, startJob } from '../lib/operator.js'
+import {
+  asOperator, expectRunOeeNotReady, findJob, openJobHistory, resumeProduction, signIn, startJob,
+} from '../lib/operator.js'
 
 test('a pause is the recorded interruption and a supervisor can review it', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-DOWN')
   await startJob(page)
   await expect(page.getByTestId('operator-cockpit')).toBeVisible()
-  const oee = page.getByTestId('run-oee')
-  await expect(oee).toContainText('Not available')
-  await expect(oee).not.toContainText('%')
-  await expect(page.getByTestId('run-availability')).toContainText('Not available')
-  await expect(page.getByTestId('run-performance')).toContainText('Not available')
+  await expectRunOeeNotReady(page)
 
   await page.getByRole('button', { name: 'Report downtime' }).click()
   const reason = page.locator('dialog')

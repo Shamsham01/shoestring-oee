@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { django, jobFacts } from '../lib/stack.js'
 import {
-  asOperator, expectProgress, findJob, openJobHistory, saveQuantity, signIn, startJob,
+  asOperator, expectProgress, expectRunOeeNotReady, findJob, openJobHistory, saveQuantity, signIn, startJob,
 } from '../lib/operator.js'
 
 async function recordQuality(page, { button, digits, reason, save, heading }) {
@@ -53,13 +53,9 @@ test('records output as good by default, then scrap and rework from the work scr
   await expect(page.getByTestId('quality-reworked')).toHaveText('2')
   await expect(page.getByTestId('quality-rates')).toContainText('First-pass yield 7 of 10')
   await expect(page.getByTestId('quality-rates')).toContainText('Final yield 9 of 10')
-  const oee = page.getByTestId('run-oee')
-  await expect(oee).toContainText('Not available')
-  await expect(oee).not.toContainText('%')
+  await expectRunOeeNotReady(page)
   await expect(page.getByTestId('run-quality')).toContainText('70%')
   await expect(page.getByTestId('run-quality')).toContainText('7 of 10 pcs')
-  await expect(page.getByTestId('run-availability')).toContainText('Not available')
-  await expect(page.getByTestId('run-performance')).toContainText('Not available')
 
   await openJobHistory(page)
   await expect(page.locator('[data-testid="quality-history"]')).toContainText('Damaged component')

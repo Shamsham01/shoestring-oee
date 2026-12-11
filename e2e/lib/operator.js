@@ -113,6 +113,15 @@ export function commandBar(page) {
   return page.getByTestId('cockpit-command-bar')
 }
 
+/** Cockpit shows em-dash values with a reason caption while learning or OEE is unavailable. */
+export async function expectRunOeeNotReady(page) {
+  const reason = /Not available|No shift calendar|Learning|No approved standard/
+  for (const id of ['run-oee', 'run-availability', 'run-performance']) {
+    await expect(page.getByTestId(id)).toContainText(reason)
+    await expect(page.getByTestId(id)).not.toContainText('%')
+  }
+}
+
 export async function startJob(page) {
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })

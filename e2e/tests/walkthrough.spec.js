@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { jobFacts, repoRoot } from '../lib/stack.js'
 import {
-  asOperator, commandBar, expectProgress, findJob, jobCard, openJobHistory, resumeProduction,
-  saveQuantity, startJob,
+  asOperator, commandBar, expectProgress, expectRunOeeNotReady, findJob, jobCard, openJobHistory,
+  resumeProduction, saveQuantity, startJob,
 } from '../lib/operator.js'
 
 const shots = join(repoRoot, 'docs/images/operator')
@@ -23,11 +23,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await startJob(page)
   await expect(commandBar(page).getByText('Running')).toBeVisible()
   await expect(page.getByTestId('operator-cockpit')).toBeVisible()
-  const oee = page.getByTestId('run-oee')
-  await expect(oee).toContainText('Not available')
-  await expect(oee).not.toContainText('%')
-  await expect(page.getByTestId('run-availability')).toContainText('Not available')
-  await expect(page.getByTestId('run-performance')).toContainText('Not available')
+  await expectRunOeeNotReady(page)
   await expect(page.getByTestId('eta-race-track')).toBeVisible()
   await commandBar(page).getByTestId('target-learning-pill').click()
   await expect(page.getByRole('dialog')).toContainText('Target learning')
