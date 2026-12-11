@@ -305,7 +305,7 @@ class PauseInterval(models.Model):
                                blank=True, related_name="+")
     classification = models.CharField(max_length=32, choices=PauseClassification.choices,
                                       default=PauseClassification.UNKNOWN_INTERRUPTION)
-    classification_status = models.CharField(max_length=16,
+    classification_status = models.CharField(max_length=24,
                                              choices=ClassificationStatus.choices,
                                              default=ClassificationStatus.UNVERIFIED)
     reason_event = models.OneToOneField("events.ProductionEvent", on_delete=models.PROTECT,

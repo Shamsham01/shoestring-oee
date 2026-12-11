@@ -31,7 +31,7 @@ class Migration(migrations.Migration):
                     (OPERATOR_RECORDED, "Operator recorded"),
                 ],
                 default=UNVERIFIED,
-                max_length=16,
+                max_length=24,
             ),
         ),
         migrations.RunPython(mark_operator_coded_pauses, migrations.RunPython.noop),
