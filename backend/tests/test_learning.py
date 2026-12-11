@@ -386,6 +386,62 @@ def test_ten_observations_auto_activate_standard_and_oee(job, station, actor, re
 
 
 @pytest.mark.django_db
+def test_mid_job_auto_activation_makes_job_run_performance_available(job, station, actor):
+    """The tenth valid observation can land while earlier units are still on the job."""
+    from apps.oee.assemble import job_run
+
+    now = timezone.now()
+    start = now - timedelta(seconds=700)
+    _calendar(job.site)
+    _plan(job, 25)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    first_quantity_at = start + timedelta(seconds=60)
+    for index in range(10):
+        _quantity(actor, session, 1, start + timedelta(seconds=60 * (index + 1)), now)
+    version = StandardVersion.objects.get()
+    assert version.version_number == 1
+    assert version.policy == "AUTO"
+    assert version.effective_from <= first_quantity_at
+    report = job_run(job.id)
+    assert report["performance"]["available"] is True
+    assert report["performance"]["reason"] is None
+    assert report["oee"]["available"] is True
+    assert report["oee"]["reason"] is None
+
+
+@pytest.mark.django_db
+def test_manual_recalibration_effective_from_is_forward_only(job, station, actor, reviewer):
+    from apps.oee.assemble import job_run
+
+    now = timezone.now()
+    start = now - timedelta(seconds=700)
+    _calendar(job.site)
+    _plan(job, 25)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    for index in range(10):
+        _quantity(actor, session, 1, start + timedelta(seconds=60 * (index + 1)), now)
+    first = StandardVersion.objects.get()
+    first_effective = first.effective_from
+    _quantity(
+        actor, session, 1, first.approved_at + timedelta(seconds=1), timezone.now())
+    before_manual = timezone.now()
+    second, created = approve_proposal(
+        actor=reviewer, idempotency_key=key(),
+        proposal_id=ProposedStandard.objects.get(status=ProposedStandard.Status.PROPOSED).id)
+    assert created is True
+    assert second.version_number == 2
+    assert second.policy == "MANUAL"
+    assert second.effective_from >= before_manual
+    assert second.effective_from > first.approved_at
+    assert first_effective < first.approved_at
+    report = job_run(job.id)
+    assert report["performance"]["available"] is True
+    assert report["performance"]["coverage"] == {"numerator": 11, "denominator": 11}
+
+
+@pytest.mark.django_db
 def test_auto_activation_is_idempotent_after_ten(job, station, actor):
     now = timezone.now()
     start = now - timedelta(seconds=800)
