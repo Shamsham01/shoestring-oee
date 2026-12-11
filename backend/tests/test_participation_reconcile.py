@@ -47,13 +47,18 @@ def _running(site, job, user, station):
         actor=actor, idempotency_key=_key(), job_id=job.pk, station_id=station.pk)
 
 
-def _uncertain_interval(site, job, make_user, *, tag=""):
-    station = _station(site, code=f"ST-{tag or 'reconcile'}")
-    shift = _days(site, station)
+def _uncertain_interval(site, job, make_user, *, tag="", station=None, shift=None):
+    if station is None:
+        station = _station(site, code=f"ST-{tag or 'reconcile'}")
+    if shift is None:
+        shift = _days(site, station)
     operator = make_user(f"op-reconcile{tag}", "operator")
     start = datetime(2026, 1, 13, 13, tzinfo=UTC)
     finish = datetime(2026, 1, 13, 15, tzinfo=UTC)
-    _running(site, job, operator, station)
+    job.refresh_from_db()
+    session = job.state.current_session
+    if session is None or session.station_id != station.id:
+        _running(site, job, operator, station)
     start_shift(operator=operator, workstation=station, shift_id=shift.id, at=start)
     join_job(operator=operator, job=job, at=start)
     closed = end_shift(operator=operator, at=finish)
@@ -108,7 +113,9 @@ def test_reconcile_open_interval_past_shift_default_end(site, job, make_user):
 
 @pytest.mark.django_db
 def test_reconcile_api_permissions_and_errors(api_client, site, job, make_user):
-    _, row, _ = _uncertain_interval(site, job, make_user)
+    station = _station(site, code="ST-api")
+    _days(site, station)
+    _, row, _ = _uncertain_interval(site, job, make_user, tag="-api", station=station)
     operator = ParticipationInterval.objects.get(pk=row.id).operator
     supervisor = make_user("sup-reconcile", "supervisor")
     admin = make_user("adm-reconcile", "administrator")
@@ -125,11 +132,11 @@ def test_reconcile_api_permissions_and_errors(api_client, site, job, make_user):
     assert ok.status_code == 200, ok.content
     assert ok.json()["data_quality"] == "CONFIRMED"
 
-    _, row2, _ = _uncertain_interval(site, job, make_user, tag="-2")
+    _, row2, _ = _uncertain_interval(site, job, make_user, tag="-2", station=station)
     api_client.force_login(admin)
     assert api_client.post(url, {"interval_id": str(row2.id)}, format="json").status_code == 200
 
-    _, row3, _ = _uncertain_interval(site, job, make_user, tag="-3")
+    _, row3, _ = _uncertain_interval(site, job, make_user, tag="-3", station=station)
     bad_time = api_client.post(
         url,
         {"interval_id": str(row3.id), "ended_at": row3.started_at.isoformat()},
