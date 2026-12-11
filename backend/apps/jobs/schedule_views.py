@@ -30,7 +30,7 @@ def _call(action):
 
 
 def _body(schedule_parts):
-    station, local_date, shift, period, schedule, entries = schedule_parts
+    station, local_date, shift, period, schedule, entries, completed = schedule_parts
     return {
         "id": None if schedule is None else schedule.id,
         "workstation": {"id": station.id, "code": station.code, "name": station.name},
@@ -39,6 +39,9 @@ def _body(schedule_parts):
         "period": period,
         "shift": None if shift is None else {"id": shift.id, "name": shift.name},
         "entries": [_entry(entry, index) for index, entry in enumerate(entries, start=1)],
+        "completed_entries": [
+            _entry(entry, index) for index, entry in enumerate(completed, start=1)
+        ],
     }
 
 
@@ -48,6 +51,7 @@ def _entry(entry, index):
         "id": entry.id,
         "position": index,
         "done": done,
+        "added_at": entry.added_at,
         "job": _job_data(entry.job),
     }
 

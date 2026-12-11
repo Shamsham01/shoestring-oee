@@ -434,6 +434,7 @@ def test_api_confirms_the_suggested_shift_and_hands_the_job_over(
     assert created.json()["scheduled_shift"]["id"] == str(shift.id)
     assert created.json()["job"] is None
     assert created.json()["operator"]["username"] == "op-api"
+    assert created.json()["operator"]["display_name"] == "op-api"
     assert_no_engine_words(created.json())
 
     joined = api_client.post("/api/v1/participation/join/", {"job": str(job.id)}, format="json")

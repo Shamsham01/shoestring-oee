@@ -158,9 +158,11 @@ def test_completed_job_is_marked_done_and_cannot_be_added(
 
     listed = client.get("/api/v1/schedules/current/", {"workstation": str(station.pk)})
     assert listed.status_code == 200, listed.content
-    rows = listed.json()["entries"]
-    assert [(row["job"]["job_number"], row["done"]) for row in rows] == [
-        ("J-WAIT", False), ("J-DONE", True)]
+    body = listed.json()
+    assert [(row["job"]["job_number"], row["done"]) for row in body["entries"]] == [
+        ("J-WAIT", False)]
+    assert [(row["job"]["job_number"], row["done"]) for row in body["completed_entries"]] == [
+        ("J-DONE", True)]
     finished.state.refresh_from_db()
     assert finished.state.status == "COMPLETED"
 
@@ -233,13 +235,14 @@ def test_day_without_a_shift_uses_the_local_date(site, station, operation, unit,
     site.time_zone = "Pacific/Auckland"
     site.save(update_fields=["time_zone"])
     later = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
-    _station, local_date, shift, period, schedule, entries = current(
+    _station, local_date, shift, period, schedule, entries, completed = current(
         workstation_id=station.pk, operator=operator_user, now=later)
     assert period == "day"
     assert shift is None
     assert local_date == date(2026, 12, 12)
     assert schedule is None
     assert entries == []
+    assert completed == []
 
 
 def test_another_site_is_refused(site, station, operation, unit, operator_user):
@@ -254,6 +257,34 @@ def test_another_site_is_refused(site, station, operation, unit, operator_user):
         add_job(workstation_id=station.pk, job_id=foreign.pk, operator=operator_user)
     assert caught.value.code == "site_mismatch"
     assert ManualSchedule.objects.count() == 0
+
+
+def test_completed_entries_are_listed_separately_and_sorted_by_finish_time(
+        client, site, station, operation, unit, operator_user):
+    first = _job(site, station, operation, unit, "J-OPEN")
+    done_early = _job(site, station, operation, unit, "J-EARLY")
+    done_late = _job(site, station, operation, unit, "J-LATE")
+    for job in (first, done_early, done_late):
+        client.post("/api/v1/schedules/entries/", {
+            "workstation": str(station.pk), "job": str(job.pk),
+        }, format="json")
+    actor = Actor(operator_user)
+    for job in (done_early, done_late):
+        started = start_job(
+            actor=actor, idempotency_key=uuid.uuid4().hex, job_id=job.pk, station_id=station.pk)
+        record_quantity(
+            actor=actor, idempotency_key=uuid.uuid4().hex, session_id=started.session.pk,
+            method="ADDITIONAL", value=1)
+        complete_job(
+            actor=actor, idempotency_key=uuid.uuid4().hex, session_id=started.session.pk)
+
+    listed = client.get("/api/v1/schedules/current/", {"workstation": str(station.pk)})
+    assert listed.status_code == 200, listed.content
+    body = listed.json()
+    assert [row["job"]["job_number"] for row in body["entries"]] == ["J-OPEN"]
+    numbers = [row["job"]["job_number"] for row in body["completed_entries"]]
+    assert numbers == ["J-LATE", "J-EARLY"]
+    assert all(row["added_at"] for row in body["entries"] + body["completed_entries"])
 
 
 def test_schedule_rejects_status_and_unknown_callers(
