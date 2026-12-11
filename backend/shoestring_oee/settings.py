@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "apps.calendar",
     "apps.orders",
     "apps.jobs",
+    "apps.participation",
     "apps.events",
     "apps.downtime",
     "apps.quality",

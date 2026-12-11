@@ -23,7 +23,7 @@ The milestone numbers in this document (M1 through M8) are this remaining-work s
 
 ## 1. Current status
 
-Reviewed from the models, command services, operator screen, and the Phase 3 design. Empty Django apps (`standards`, `downtime`, `accounts`, `core`) have no tables. The `calendar` app stores the shift calendar. The event-type list already reserves names for downtime, standards, and corrections; those names are not a working feature.
+Reviewed from the models, command services, operator screen, and the Phase 3 design. Empty Django apps (`standards`, `downtime`, `accounts`, `core`) have no tables. The `calendar` app stores the shift calendar. The `participation` app stores operator participation intervals. The event-type list already reserves names for downtime, standards, and corrections; those names are not a working feature.
 
 ### Implemented
 
@@ -41,12 +41,13 @@ Reviewed from the models, command services, operator screen, and the Phase 3 des
 | PostgreSQL persistence | Events, projections, and `pgdata`. Backup, restore, and the transaction-id watermark exist |
 | Raspberry Pi Docker deployment | `docker-compose.pi.yml` and [12](12-raspberry-pi-pilot.md): project `shoestring-oee-pi`, localhost nginx, memory caps, no MQTT and no Grafana |
 | Shift calendar | Administrator rows in `calendar`: shifts, assignments, breaks, holidays, overtime, temporary exceptions, and planned non-production. Local wall-clock times use `Site.time_zone`. `GET /api/v1/calendar/planned/` returns segments and `ok`, `missing`, or `conflict`. It does not calculate Availability or OEE |
+| Operator participation | `ParticipationInterval`: operator, confirmed shift, actual start and end, workstation, job when joined, and data-quality status. START MY SHIFT, join, leave, and END MY SHIFT / HANDOVER. Logout does not close an interval or a production session. Labour minutes are a separate read and are not OEE Performance. The operator screen does not show this yet |
 
 Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework, React, Docker Compose, transactional commands, one current session per workstation and per job, personal login, site time zone (`Site.time_zone`, IANA), departments, assembly cells, workstations, products, families, operations, and reason codes. ARM64 images are already built in CI.
 
 ### Not fully implemented
 
-Simplified operator workflows, schedule import, job splitting, a named workstation-transfer policy, operator handover and participation, labour productivity, dynamic Target Learning, the OEE engine, ETA, advanced dashboards, and Power BI. Shift calendars are implemented and are not an Availability figure.
+Simplified operator workflows, schedule import, job splitting, a named workstation-transfer policy, the operator screen for shift handover, labour productivity, dynamic Target Learning, the OEE engine, ETA, advanced dashboards, and Power BI. Shift calendars and participation intervals are implemented. They are not an Availability figure, and labour minutes are not OEE Performance.
 
 These names exist only as reserved event types or empty apps: `DOWNTIME_STARTED`, `DOWNTIME_ENDED`, `DOWNTIME_REASON_SET`, `STANDARD_PROPOSED`, `STANDARD_APPROVED`, `STANDARD_REVISED`, `EVENT_CORRECTED`, `EVENT_VOIDED`. The audited planned-quantity revision (rule R16, decision 3a-D1) is not built. After the first production event the planned quantity is locked. There is no `ProductionOrder` table. A job has an optional `external_reference` string and nothing else that groups jobs into an order.
 
@@ -317,6 +318,8 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 ### M4B – Operator participation
 
+**Status.** Implemented in one pull request, stacked on M4A. One migration stores participation intervals: operator, the scheduled shift the operator confirmed, actual start, workstation, the time the row was stored, and a data-quality status, plus the job and the actual end when the interval closes. The same operator and job cannot have a second open or overlapping interval. Different operators may overlap. `GET /api/v1/participation/suggested-shift/` returns the workstation calendar's shift, or `missing`, `conflict`, or `none`, and does not invent one. START MY SHIFT confirms that shift. Join, leave, and END MY SHIFT / HANDOVER change participation only. Handover does not complete the job and does not change quantities, downtime, or quality. Logout does not close a session or an interval. `GET /api/v1/participation/coverage/` reports unattended production when a session is `ACTIVE` and no operator interval is open on that job, and labels an uncertain interval `needs_reconciliation`. Labour minutes are `GET /api/v1/participation/labour/` and are not OEE Performance. A quantity keeps its `occurred_at`; an unresolved shift is `uncertain_shift_attribution`. Availability and OEE are not calculated. Operators cannot edit the shift calendar. The operator screen is unchanged; showing this journey there is a follow-up. M4B-1, M4B-2, and the quantity flag from M4B-3 are this pull request. A supervisor attribution event that references the original quantity is not built.
+
 **Business objective.** The operator journey specified in M1 is built here, once a calendar can suggest the shift. The site can see who was on a job, hand a job to the next person, and keep labour time separate from the time the job was open.
 
 **Technical scope.** Full behaviour is in [§6.2](#62-participation-handover-and-labour). This is the first milestone that stores a shift on a person. M1 does not do it temporarily. Authentication session, participation interval, workstation production session, and job lifecycle are four different things. Login time is not shift start and is not labour start. Logout does not complete a job, does not end a production session, and is not downtime. Signing out already leaves the session running, and that stays true.
@@ -551,6 +554,8 @@ The implemented journey, in M4B, follows this order.
 4. The operator scans or selects the job, then starts production.
 5. The operator records output, downtime, and quality with the actions specified in M1.
 6. END MY SHIFT / HANDOVER records the actual participation end. It does not complete the job. Logout is not downtime. The job history continues across shifts. An incoming operator can take over the unfinished production. Unattended production, a job running with no open participation interval, is an explicit state. Uncertain periods are flagged for reconciliation. They are not filled in with guessed productive time.
+
+The API records steps 2 and 6, and the join and leave between them. Steps 3 to 5 stay the existing production commands. The operator screen does not show the shift steps yet.
 
 A person can be signed in and not on a job. The same operator and the same job cannot have overlapping intervals. Two operators on one job may overlap. A staffing change is a join or a leave, not a new job.
 
