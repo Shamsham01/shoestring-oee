@@ -139,7 +139,8 @@ class EndReason(models.TextChoices):
 
 
 class ClassificationStatus(models.TextChoices):
-    UNVERIFIED = "UNVERIFIED"
+    UNVERIFIED = "UNVERIFIED", "Unverified"
+    OPERATOR_RECORDED = "OPERATOR_RECORDED", "Operator recorded"
 
 
 CURRENT_STATES = [SessionState.ACTIVE, SessionState.PAUSED]

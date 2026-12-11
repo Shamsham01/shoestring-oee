@@ -1372,7 +1372,13 @@ function JobPanel({
               Current duration: {durationLabel(currentSeconds)}
             </p>
           )}
-          <p className="small mb-0">Classification is unverified. This is not a confirmed availability loss.</p>
+          <p className="small mb-0">
+            {job.open_pause?.reason
+              ? (job.open_pause.classification === 'PLANNED_NON_PRODUCTION'
+                ? 'A planned reason does not reduce availability until the calendar confirms it.'
+                : 'This coded downtime counts against availability and True OEE.')
+              : 'Record a reason so downtime counts against availability. Until then it stays unclassified.'}
+          </p>
         </div>
       )}
       {mode === 'active' && latest?.ended_at && (
@@ -1518,7 +1524,7 @@ function JobPanel({
           </dl>
           <p className="small text-body-secondary mb-0">
             Taken from the production events. Suspended and inactive periods are not included.
-            A recorded interruption is not a confirmed availability loss. Its classification stays unverified.
+            Coded unplanned downtime counts against availability. Planned and uncoded pauses do not until confirmed.
           </p>
         </section>
       )}

@@ -13,12 +13,32 @@ from rest_framework.test import APIClient
 
 from apps.events.models import ProductionEvent
 from apps.events.services import rebuild_projections
-from apps.jobs.interruptions import clip_seconds, merged_seconds, session_time
+from apps.jobs.interruptions import (
+    clip_seconds,
+    counts_as_immediate_availability_loss,
+    merged_seconds,
+    session_time,
+    status_when_operator_sets_reason,
+)
+from apps.masterdata.models import PauseClassification
 from apps.jobs.models import PauseInterval, ProductionJob
 from apps.masterdata.models import ReasonCode, Station
 
 from .test_api_auth import assert_error
 from .test_production_api import _roles, key, login, post
+
+
+def test_operator_unplanned_reason_counts_in_availability():
+    assert status_when_operator_sets_reason(
+        PauseClassification.UNPLANNED_DOWNTIME) == "OPERATOR_RECORDED"
+    assert counts_as_immediate_availability_loss(
+        reason_id=1, classification=PauseClassification.UNPLANNED_DOWNTIME)
+    assert not counts_as_immediate_availability_loss(
+        reason_id=None, classification=PauseClassification.UNKNOWN_INTERRUPTION)
+    assert not counts_as_immediate_availability_loss(
+        reason_id=1, classification=PauseClassification.PLANNED_NON_PRODUCTION)
+    assert status_when_operator_sets_reason(
+        PauseClassification.PLANNED_NON_PRODUCTION) == "UNVERIFIED"
 
 
 @pytest.fixture
@@ -151,7 +171,7 @@ def test_pause_and_resume_are_one_interruption(api_client, job, station, operato
     assert row["reason"]["code"] == "P-MAT"
     assert row["reason"]["description"] == "Waiting for material."
     assert row["classification"] == "UNPLANNED"
-    assert row["classification_status"] == "UNVERIFIED"
+    assert row["classification_status"] == "OPERATOR_RECORDED"
     assert row["counts_as_scheduled_non_production"] is False
     assert row["data_quality"] == "RECORDED"
     assert row["events"]["pause"] == pause_id

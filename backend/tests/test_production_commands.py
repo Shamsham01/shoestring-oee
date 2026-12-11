@@ -175,8 +175,8 @@ def test_commands_record_events_projections_and_order(
         pause_event_id=pause.pk, reason_id=pause_reason.pk, now=NOW)
     pause.refresh_from_db()
     assert pause.classification == "UNPLANNED_DOWNTIME"
-    assert pause.classification_status == "UNVERIFIED"
-    assert reasoned.events[0].payload["classification_status"] == "UNVERIFIED"
+    assert pause.classification_status == "OPERATOR_RECORDED"
+    assert reasoned.events[0].payload["classification_status"] == "OPERATOR_RECORDED"
     assert pause.reason_id == pause_reason.pk
 
     resume_job(actor=operator, idempotency_key=key(), session_id=started.session.pk, now=NOW)

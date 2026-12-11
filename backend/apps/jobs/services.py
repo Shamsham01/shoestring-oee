@@ -402,7 +402,11 @@ def _suspend_reason(actor: Actor, reason_id):
 
 def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_event_id,
                      reason_id, occurred_at=None, now=None) -> CommandResult:
-    """The classification comes from the reason code. It is always unverified."""
+    """The classification comes from the reason code.
+
+    Unplanned reasons are stored as operator-recorded and count in Availability.
+    Planned reasons stay unverified until a calendar confirms them.
+    """
     _require_actor(actor)
     _require_production(actor)
     key = _check_key(idempotency_key)

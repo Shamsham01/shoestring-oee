@@ -154,19 +154,22 @@ def test_pause_without_reason_is_unknown_and_unverified(started):
 
 
 @pytest.mark.parametrize("classification", list(PauseClassification))
-def test_every_pause_reason_stays_unverified_without_a_calendar(started, classification):
+def test_pause_reason_status_depends_on_classification(started, classification):
     events, state = run(started, Pause("s1", "p1", t(5)),
                         SetPauseReason("s1", "p1", "R1", classification, t(6)))
     assert events[-1].reason_id == "R1"
     assert events[-1].payload["classification"] == classification
-    assert events[-1].payload["classification_status"] == "UNVERIFIED"
+    expected = (ClassificationStatus.UNVERIFIED
+                if classification is PauseClassification.PLANNED_NON_PRODUCTION
+                else ClassificationStatus.OPERATOR_RECORDED)
+    assert events[-1].payload["classification_status"] == expected.value
     (pause,) = state.sessions["s1"].pauses
     assert pause.classification is classification
-    assert pause.classification_status is ClassificationStatus.UNVERIFIED
+    assert pause.classification_status is expected
 
 
-def test_unverified_is_the_only_classification_status_in_phase_3a():
-    assert [s.value for s in ClassificationStatus] == ["UNVERIFIED"]
+def test_classification_status_values():
+    assert [s.value for s in ClassificationStatus] == ["UNVERIFIED", "OPERATOR_RECORDED"]
 
 
 def test_reason_can_be_set_once_even_after_resuming(started):
@@ -477,8 +480,13 @@ def _check_invariants(state, initial, recorded, now):
     for session in state.sessions.values():
         open_pauses = [p for p in session.pauses if p.ended_at is None]
         assert len(open_pauses) == (1 if session.state is SessionState.PAUSED else 0)
-        assert all(p.classification_status is ClassificationStatus.UNVERIFIED
-                   for p in session.pauses)
+        for pause in session.pauses:
+            if pause.reason_id is None:
+                assert pause.classification_status is ClassificationStatus.UNVERIFIED
+            elif pause.classification is PauseClassification.PLANNED_NON_PRODUCTION:
+                assert pause.classification_status is ClassificationStatus.UNVERIFIED
+            else:
+                assert pause.classification_status is ClassificationStatus.OPERATOR_RECORDED
     for key in ("station_id", "job_id"):
         groups = {}
         for s in state.sessions.values():

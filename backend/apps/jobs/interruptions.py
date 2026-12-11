@@ -30,6 +30,29 @@ DATA_QUALITIES = ("RECORDED", "UNCLASSIFIED", "ONGOING", "ONGOING_UNCLASSIFIED")
 _CLOSE_TYPES = ("JOB_RESUMED", "SESSION_SUSPENDED", "JOB_COMPLETED")
 
 
+def status_when_operator_sets_reason(classification: str) -> str:
+    """Stored on ``PauseInterval`` when the operator picks a pause reason once.
+
+    Unplanned reasons count immediately against official Availability (via
+    ``counts_as_immediate_availability_loss``). Planned reasons stay
+    ``UNVERIFIED`` until a calendar or supervisor confirms them.
+    """
+
+    if classification == PauseClassification.PLANNED_NON_PRODUCTION:
+        return "UNVERIFIED"
+    return "OPERATOR_RECORDED"
+
+
+def counts_as_immediate_availability_loss(*, reason_id, classification: str) -> bool:
+    """Whether a pause reduces operating time in the OEE engine now."""
+
+    if reason_id is None:
+        return False
+    if classification == PauseClassification.PLANNED_NON_PRODUCTION:
+        return False
+    return True
+
+
 def review_classification(classification: str, *, has_reason: bool) -> str:
     """How a person reviews the pause. Not an availability decision."""
     if not has_reason or classification == PauseClassification.UNKNOWN_INTERRUPTION:
