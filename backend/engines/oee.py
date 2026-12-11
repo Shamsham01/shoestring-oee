@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from fractions import Fraction
 
-from engines.quality import Counts, account
+from engines.quality import GOOD_BY_DEFAULT_VERSION, Counts, account, account_good_by_default
 
 DEFINITION = "OEE_V1"
 QUALITY_DEFINITION = "FPY_V1"
@@ -112,6 +112,7 @@ class Scope:
     as_of: datetime
     future_planned: tuple[Span, ...]
     rolling_cycle_milliseconds: int | None = None
+    quality_definition: str = QUALITY_DEFINITION
 
 
 @dataclass(frozen=True)
@@ -161,6 +162,7 @@ class Result:
     eta_at_standard: Estimate
     eta_at_current_pace: Estimate
     progress: Progress
+    quality_definition: str = QUALITY_DEFINITION
 
 
 def availability(calendar_status: str, planned: tuple[Span, ...], pauses: tuple[Pause, ...],
@@ -255,13 +257,13 @@ def performance(operating: Factor, outputs: tuple[Output, ...], standards: tuple
     )
 
 
-def quality_factor(counts: Counts) -> Factor:
-    """First-pass good over processed, under ``FPY_V1``.
+def quality_factor(counts: Counts, *, quality_definition: str = QUALITY_DEFINITION) -> Factor:
+    """First-pass good over processed for the job's quality policy."""
 
-    Unclassified units stay in the denominator and out of the numerator.
-    """
-
-    reported = account(counts)
+    if quality_definition == GOOD_BY_DEFAULT_VERSION:
+        reported = account_good_by_default(counts)
+    else:
+        reported = account(counts)
     if any(flag in _BLOCKING_QUALITY for flag in reported["flags"]):
         return _unavailable(QUALITY_INVALID)
     ratio = reported["first_pass_yield"]
@@ -306,7 +308,9 @@ def rollup(results: tuple[Result, ...], qualities: tuple[Counts, ...]) -> Result
         raise ValueError("Each result needs the quality counts it was built from.")
     avail = _rollup_availability(tuple(result.availability for result in results))
     perf = _rollup_performance(tuple(result.performance for result in results))
-    qual = _rollup_quality(tuple(result.quality for result in results), qualities)
+    quality_definition = _rollup_quality_definition(results)
+    qual = _rollup_quality(
+        tuple(result.quality for result in results), qualities, quality_definition)
     if any(result.calendar_status == _CONFLICT for result in results):
         calendar_status = _CONFLICT
     elif results and all(result.calendar_status == _OK for result in results):
@@ -327,7 +331,15 @@ def rollup(results: tuple[Result, ...], qualities: tuple[Counts, ...]) -> Result
         eta_at_current_pace=Estimate(
             "eta_at_current_pace", False, None, None, None, True),
         progress=Progress(done=done, planned=planned),
+        quality_definition=quality_definition,
     )
+
+
+def _rollup_quality_definition(results: tuple[Result, ...]) -> str:
+    versions = {result.quality_definition for result in results}
+    if len(versions) == 1:
+        return versions.pop()
+    return QUALITY_DEFINITION
 
 
 def _rollup_availability(factors: tuple[Factor, ...]) -> Factor:
@@ -389,13 +401,16 @@ def _rollup_performance(factors: tuple[Factor, ...]) -> Factor:
     )
 
 
-def _rollup_quality(factors: tuple[Factor, ...], qualities: tuple[Counts, ...]) -> Factor:
+def _rollup_quality(
+        factors: tuple[Factor, ...], qualities: tuple[Counts, ...],
+        quality_definition: str) -> Factor:
     if not factors:
         return _unavailable(NO_PROCESSED_QUANTITY)
     missing = [factor for factor in factors if not factor.available or factor.value is None]
     if missing:
         return _unavailable(missing[0].reason or QUALITY_INVALID)
-    return quality_factor(_sum_counts(qualities))
+    return quality_factor(
+        _sum_counts(qualities), quality_definition=quality_definition)
 
 
 def _sum_counts(rows: tuple[Counts, ...]) -> Counts:
@@ -493,7 +508,7 @@ def evaluate(scope: Scope) -> Result:
         scope.calendar_status, scope.planned_production, scope.pauses, scope.bounds)
     perf = performance(
         avail, scope.outputs, scope.standards, scope.rolling_cycle_milliseconds)
-    qual = quality_factor(scope.quality)
+    qual = quality_factor(scope.quality, quality_definition=scope.quality_definition)
     oee = official_oee(avail, perf, qual)
     pace_seconds = productive_seconds(scope.session_spans, scope.pauses)
     remaining_qty = sum(max(0, row.quantity) for row in scope.remaining)
@@ -510,6 +525,7 @@ def evaluate(scope: Scope) -> Result:
         eta_at_current_pace=eta_at_current_pace(
             scope.as_of, remaining_qty, scope.done, pace_seconds),
         progress=Progress(done=scope.done, planned=scope.planned_quantity),
+        quality_definition=scope.quality_definition,
     )
 
 
@@ -522,7 +538,7 @@ def to_public_dict(result: Result) -> dict:
         "availability": _factor_dict(result.availability, minutes=(
             "planned_seconds", "operating_seconds")),
         "performance": _performance_dict(result.performance),
-        "quality": _quality_dict(result.quality),
+        "quality": _quality_dict(result.quality, definition=result.quality_definition),
         "oee": _ratio_dict(result.oee),
         "unverified_downtime_seconds": result.unverified_downtime_seconds,
         "unverified_downtime_minutes": result.unverified_downtime_seconds // 60,
@@ -688,9 +704,9 @@ def _performance_dict(factor: Factor) -> dict:
     return body
 
 
-def _quality_dict(factor: Factor) -> dict:
+def _quality_dict(factor: Factor, *, definition: str = QUALITY_DEFINITION) -> dict:
     body = _ratio_dict(factor)
-    body["definition"] = QUALITY_DEFINITION
+    body["definition"] = definition
     if factor.final_yield is None:
         body["final_yield"] = None
     else:

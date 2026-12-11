@@ -89,12 +89,21 @@ def test_good_by_default_reports_the_remainder_and_does_not_store_it_as_accepted
     assert explicit["quality_definition"] == "FPY_V1"
 
 
+def test_good_by_default_first_pass_is_not_reduced_twice_by_rework_scrap():
+    counts = Counts(processed=3, rework_required=2, rework_accepted=1, rework_scrap=1)
+    body = account_good_by_default(counts)
+    assert body["first_pass_good"] == 1
+    assert body["final_good"] == 2
+    assert body["scrap"] == 1
+    assert body["flags"] == []
+
+
 def test_good_by_default_withholds_rates_when_rework_is_still_open():
     counts = Counts(processed=4, rework_required=2, rework_accepted=1)
     body = account_good_by_default(counts)
     assert body["first_pass_yield"] is None
     assert "rework_outcome_pending" in body["flags"]
-    assert "policy_counts_do_not_match" in body["flags"]
+    assert "policy_counts_do_not_match" not in body["flags"]
 
 
 def test_completed_rework_moves_both_counters_and_does_not_increase_processed():
@@ -143,8 +152,11 @@ def _ensure_roles():
         Group.objects.get_or_create(name=role.value)
 
 
-def _running(site, make_user, code, planned=10, recorded=None):
+def _running(site, make_user, code, planned=10, recorded=None, *, explicit=False):
     _ensure_roles()
+    if explicit:
+        from apps.quality.policy import EXPLICIT, select_policy
+        select_policy(EXPLICIT)
     operator_user = make_user(f"op-{code}", "operator")
     supervisor_user = make_user(f"sup-{code}", "supervisor")
     operator, supervisor = Actor(operator_user), Actor(supervisor_user)
@@ -173,7 +185,8 @@ def _record(operator, job, station, command, quantity, reason=None, idempotency_
 
 @pytest.mark.django_db
 def test_reference_case_is_stored_without_adding_output(site, make_user):
-    operator, _, _, station, job, session = _running(site, make_user, "REF", planned=10)
+    operator, _, _, station, job, session = _running(
+        site, make_user, "REF", planned=10, explicit=True)
     started_at = session.started_at
     good = _reason(site, "REWORK", "FP", ["FIRST_PASS_GOOD"])
     rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
@@ -212,7 +225,8 @@ def test_single_unit_scrap_and_rework_then_scrap(site, make_user):
     assert body["final_accepted"] == 0
     assert body["first_pass_yield"] == {"numerator": 0, "denominator": 1}
 
-    operator, _, _, station, job, _session = _running(site, make_user, "TWO", planned=2)
+    operator, _, _, station, job, _session = _running(
+        site, make_user, "TWO", planned=2, explicit=True)
     rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
     again = _reason(site, "SCRAP", "INS", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
     _record(operator, job, station, "rework_required", 2, rework)
@@ -280,7 +294,8 @@ def test_identical_retry_does_not_double_count(site, make_user):
 
 @pytest.mark.django_db
 def test_rebuild_reproduces_the_quality_row(site, make_user):
-    operator, _, _, station, job, _session = _running(site, make_user, "RBLD", planned=10)
+    operator, _, _, station, job, _session = _running(
+        site, make_user, "RBLD", planned=10, explicit=True)
     scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
     rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
     _record(operator, job, station, "first_pass_accepted", 7)
@@ -359,7 +374,7 @@ def assert_error(response, status, code):
 @pytest.mark.django_db
 def test_api_records_reads_and_enforces_roles(api_client, csrf_client, site, make_user):
     operator, operator_user, supervisor_user, station, job, _session = _running(
-        site, make_user, "API", planned=10)
+        site, make_user, "API", planned=10, explicit=True)
     scrap = _reason(site, "SCRAP", "DMG", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
     hidden = _reason(site, "SCRAP", "HID", ["FIRST_PASS_SCRAP"], selectable=False)
     rework = _reason(site, "REWORK", "ASM", ["REWORK_REQUIRED"])
@@ -488,7 +503,7 @@ def test_good_by_default_is_stamped_on_new_jobs_and_leaves_history_alone(site, m
     from apps.quality.policy import EXPLICIT, GOOD_BY_DEFAULT, select_policy
 
     operator, operator_user, supervisor_user, station, explicit_job, _session = _running(
-        site, make_user, "GBD", planned=4)
+        site, make_user, "GBD", planned=4, explicit=True)
     _record(operator, explicit_job, station, "first_pass_accepted", 3)
     assert account_of(explicit_job)["quality_definition"] == "FPY_V1"
     assert account_of(explicit_job)["first_pass_good"] == 3
@@ -519,10 +534,8 @@ def test_good_by_default_is_stamped_on_new_jobs_and_leaves_history_alone(site, m
     scrap = _reason(site, "SCRAP", "DMG2", ["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
     rework = _reason(site, "REWORK", "ASM2", ["REWORK_REQUIRED"])
     _record(operator, later, station, "scrap", 1, scrap)
-    _record(operator, later, station, "rework_completed", 1, rework)
-    with pytest.raises(ApiError) as wrong:
-        _record(operator, later, station, "rework_required", 1, rework)
-    assert wrong.value.get_codes() == "policy_command_not_permitted"
+    _record(operator, later, station, "rework_required", 1, rework)
+    _record(operator, later, station, "rework_accepted", 1)
     with pytest.raises(ApiError) as other:
         _record(operator, explicit_job, station, "rework_completed", 1, rework)
     assert other.value.get_codes() == "policy_command_not_permitted"

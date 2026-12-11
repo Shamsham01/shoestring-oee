@@ -14,7 +14,7 @@ import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
 import LearningStatus from '../operator/LearningStatus'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
-import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
+import { QualityDialog, QualityHistory, QualitySummary } from '../operator/QualityPanel'
 import ShiftPanel from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
@@ -30,6 +30,7 @@ import {
   outputPreview,
   panelMode,
   progressText,
+  goodByDefault,
   qualityAvailable,
   quantityProblem,
   remainingQuantity,
@@ -250,7 +251,7 @@ export default function Operator() {
   const qualityEventsQuery = useQuery({
     queryKey: ['quality-events', selectedId],
     queryFn: ({ signal }) => api.qualityEvents(selectedId, signal),
-    enabled: qualityNeeded && tab === 'quality',
+    enabled: qualityNeeded,
   })
   const qualityReasonsQuery = useQuery({
     queryKey: ['quality-reasons'],
@@ -810,9 +811,10 @@ export default function Operator() {
                 type: 'suspend', reasonId: '', reasonText: '', error: '', occurredAt: clock.now().toISOString(),
               })}
               onScrap={() => setWorkQuality('scrap')}
-              onRework={() => setWorkQuality(
-                job.quality_policy === 'GOOD_BY_DEFAULT' ? 'rework_completed' : 'rework_required',
-              )}
+              onRework={() => setWorkQuality('rework_required')}
+              onReworkAccepted={() => setWorkQuality('rework_accepted')}
+              onReworkScrap={() => setWorkQuality('rework_scrap')}
+              onFirstPassAccepted={() => setWorkQuality('first_pass_accepted')}
               onSwitch={() => { setSelectedId(null); setWorkQuality(null) }}
               onReason={() => setDialog({
                 type: 'reason',
@@ -838,10 +840,8 @@ export default function Operator() {
                 suggestionQuery.refetch()
                 coverageQuery.refetch()
                 performanceQuery.refetch()
-                if (tab === 'quality') {
-                  qualityQuery.refetch()
-                  qualityEventsQuery.refetch()
-                }
+                qualityQuery.refetch()
+                qualityEventsQuery.refetch()
               }}
               onRecordQuality={(path, fields, occurredAt) => commands.perform(path, {
                 workstation: station.id,
@@ -857,6 +857,7 @@ export default function Operator() {
               qualityLoading={qualityQuery.isPending || qualityEventsQuery.isPending || qualityReasonsQuery.isPending}
               qualityEvents={pageRows(qualityEventsQuery.data)}
               qualityEventsError={qualityEventsQuery.error}
+              qualityEventsLoading={qualityEventsQuery.isPending}
               qualityReasons={reasonsByDisposition(pageRows(qualityReasonsQuery.data))}
               qualityReasonsError={qualityReasonsQuery.error}
             />
@@ -1302,15 +1303,20 @@ function reasonsByDisposition(rows) {
 
 function JobPanel({
   job, mode, blocked, canConfigure, stationLabel, onChangeStation, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
-  onBack, notice, onStart, onAddSchedule, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
+  onBack, notice, onStart, onAddSchedule, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend,
+  onScrap, onRework, onReworkAccepted, onReworkScrap, onFirstPassAccepted,
   onSwitch, onReason, onRefresh,
-  onRecordQuality, history, historyError, historyLoading,
-  quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
+  history, historyError, historyLoading,
+  quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError, qualityEventsLoading,
   qualityReasons, qualityReasonsError, learning, onReworkTime, performance, performanceFailed,
 }) {
-  const reworkAction = job.quality_policy === 'GOOD_BY_DEFAULT'
-    ? QUALITY_ACTIONS.rework_completed
-    : QUALITY_ACTIONS.rework_required
+  const reworkAction = QUALITY_ACTIONS.rework_required
+  const explicitPolicy = quality && !goodByDefault(quality)
+  const showReworkOutcomes = Boolean(
+    quality?.rework_unresolved > 0
+    && (mode === 'active' || mode === 'paused')
+    && job.status !== 'COMPLETED',
+  )
   const sessionOpen = mode === 'active' || mode === 'paused'
   const totals = liveAccount(account, {
     now, fetchedAt: accountFetchedAt, sessionOpen, paused: mode === 'paused',
@@ -1378,7 +1384,6 @@ function JobPanel({
       <div className="op-tabs">
         <div className="op-tablist" role="group" aria-label="Job sections">
           <Button type="button" variant={tab === 'work' ? 'primary' : 'outline-primary'} aria-current={tab === 'work' ? 'true' : undefined} onClick={() => onTab('work')}>Work</Button>
-          <Button type="button" variant={tab === 'quality' ? 'primary' : 'outline-primary'} aria-current={tab === 'quality' ? 'true' : undefined} onClick={() => onTab('quality')}>Quality</Button>
           <Button type="button" variant={tab === 'history' ? 'primary' : 'outline-primary'} aria-current={tab === 'history' ? 'true' : undefined} onClick={() => onTab('history')}>History</Button>
         </div>
         <Button type="button" variant="outline-secondary" onClick={onRefresh}>Refresh</Button>
@@ -1408,6 +1413,17 @@ function JobPanel({
                 {mode === 'paused' && (
                   <Button type="button" variant="success" onClick={onResume} disabled={blocked}>Resume production</Button>
                 )}
+                {explicitPolicy && (
+                  <Button
+                    type="button"
+                    variant="outline-primary"
+                    onClick={onFirstPassAccepted}
+                    disabled={blocked || !qualityReady
+                      || qualityAvailable(quality, QUALITY_ACTIONS.first_pass_accepted) < 1}
+                  >
+                    First-pass accepted
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="outline-danger"
@@ -1424,6 +1440,26 @@ function JobPanel({
                 >
                   Record rework
                 </Button>
+                {showReworkOutcomes && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline-primary"
+                      onClick={onReworkAccepted}
+                      disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.rework_accepted) < 1}
+                    >
+                      Rework accepted
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline-danger"
+                      onClick={onReworkScrap}
+                      disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.rework_scrap) < 1}
+                    >
+                      Rework scrap
+                    </Button>
+                  </>
+                )}
                 {mode === 'active' && learning && !learning.open_rework && (
                   <Button type="button" variant="outline-primary" onClick={() => onReworkTime('/learning/rework-time/start/')} disabled={blocked}>
                     Start rework time
@@ -1447,6 +1483,19 @@ function JobPanel({
           )}
           {mode === 'done' && (
             <p>This job is finished. It cannot be changed here.</p>
+          )}
+          {job.processed_total < 1 && (
+            <p className="op-note-block">Quality is recorded after units are processed.</p>
+          )}
+          {job.processed_total > 0 && (
+            <>
+              {qualityLoading && <Loading label="Loading quality" />}
+              {qualityError && <ErrorAlert error={qualityError} onRetry={onRefresh} />}
+              {qualityReasonsError && <ErrorAlert error={qualityReasonsError} onRetry={onRefresh} />}
+              {!qualityLoading && quality && (
+                <QualitySummary account={quality} compact />
+              )}
+            </>
           )}
         </>
       )}
@@ -1473,32 +1522,23 @@ function JobPanel({
           </p>
         </section>
       )}
-      {tab === 'quality' && job.processed_total < 1 && (
-        <p>Quality is recorded after units are processed. Nothing here is counted as good.</p>
-      )}
-      {tab === 'quality' && job.processed_total > 0 && (
+      {tab === 'history' && (
         <>
-          {qualityLoading && <Loading label="Loading quality" />}
-          {qualityError && <ErrorAlert error={qualityError} onRetry={onRefresh} />}
-          {qualityEventsError && <ErrorAlert error={qualityEventsError} onRetry={onRefresh} />}
-          {qualityReasonsError && <ErrorAlert error={qualityReasonsError} onRetry={onRefresh} />}
-          {!qualityLoading && quality && (
-            <QualityPanel
-              account={quality}
-              events={qualityEvents}
-              blocked={blocked}
-              reasonsByDisposition={qualityReasons}
-              onRecord={onRecordQuality}
-              omit={job.quality_policy === 'GOOD_BY_DEFAULT'
-                ? Object.keys(QUALITY_ACTIONS)
-                : ['scrap', 'rework_required']}
-              readOnly={job.status === 'COMPLETED'}
-            />
+          <History events={history} loading={historyLoading} error={historyError} />
+          {job.processed_total > 0 && (
+            <>
+              <h3 className="h5 mt-4">Quality history</h3>
+              {qualityEventsError && <ErrorAlert error={qualityEventsError} onRetry={onRefresh} />}
+              {qualityEventsLoading && <Loading label="Loading quality history" />}
+              {!qualityEventsLoading && (
+                <QualityHistory
+                  events={qualityEvents}
+                  goodByDefaultPolicy={quality ? goodByDefault(quality) : false}
+                />
+              )}
+            </>
           )}
         </>
-      )}
-      {tab === 'history' && (
-        <History events={history} loading={historyLoading} error={historyError} />
       )}
     </section>
   )

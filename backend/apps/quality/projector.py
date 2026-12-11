@@ -109,10 +109,13 @@ def _apply_disposition(event):
 
 
 def _completed_rework(event) -> bool:
-    """Good by Default stores one accepted-rework event and moves both counters."""
+    """Good by Default one-shot rework uses both counters in one command."""
     if event.quantity_category != QuantityCategory.REWORK_ACCEPTED:
         return False
-    return _event_policy(event) == GOOD_BY_DEFAULT
+    if _event_policy(event) != GOOD_BY_DEFAULT:
+        return False
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    return payload.get("quality_command") == "rework_completed"
 
 
 def _event_policy(event) -> str:

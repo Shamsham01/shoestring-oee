@@ -14,6 +14,7 @@ from apps.calendar.services import planned_time
 from apps.jobs.actor import Actor
 from apps.jobs.services import pause_job, record_quantity, resume_job, set_pause_reason, start_job
 from apps.masterdata.models import ReasonCode, Site, Station
+from apps.quality.policy import GOOD_BY_DEFAULT
 from apps.quality.services import record_disposition
 from apps.standards.models import StandardVersion
 
@@ -59,13 +60,30 @@ def _standard(job, user, *, cycle_ms, effective, version=1):
 
 
 def _run(operator, job, station, *, quantity=10, accept=7):
+    job.refresh_from_db()
     session = start_job(
         actor=operator, idempotency_key=key(), job_id=job.id, station_id=station.id,
         occurred_at=START, now=AS_OF).session
     record_quantity(
         actor=operator, idempotency_key=key(), session_id=session.id,
         method="ADDITIONAL", value=quantity, occurred_at=QUANTITY_AT, now=AS_OF)
-    if accept:
+    if not accept or accept >= quantity:
+        return session
+    defect = quantity - accept
+    if job.quality_policy.code == GOOD_BY_DEFAULT:
+        scrap = ReasonCode.objects.filter(
+            site_id=job.site_id, kind=ReasonCode.Kind.SCRAP, is_active=True,
+            applies_to__contains=["FIRST_PASS_SCRAP"]).first()
+        if scrap is None:
+            scrap = ReasonCode.objects.create(
+                site_id=job.site_id, kind=ReasonCode.Kind.SCRAP, code="OEE-SCRAP",
+                name="OEE scrap", category="Material", operator_selectable=True,
+                applies_to=["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+        record_disposition(
+            command="scrap", actor=operator, idempotency_key=key(),
+            job_id=job.id, station_id=station.id, quantity=defect, reason_id=scrap.pk,
+            occurred_at=QUANTITY_AT, now=AS_OF)
+    else:
         record_disposition(
             command="first_pass_accepted", actor=operator, idempotency_key=key(),
             job_id=job.id, station_id=station.id, quantity=accept,
@@ -158,7 +176,7 @@ def test_job_run_reports_both_etas_and_the_three_factors(
     assert body["performance"]["operating_minutes"] == 25
     assert body["performance"]["standard_version_ids"] == [str(version.id)]
     assert str(later.id) not in body["performance"]["standard_version_ids"]
-    assert body["quality"]["definition"] == "FPY_V1"
+    assert body["quality"]["definition"] == "GOOD_BY_DEFAULT_V1"
     assert body["quality"]["numerator"] == 7
     assert body["quality"]["denominator"] == 10
     assert body["oee"]["numerator"] == 14

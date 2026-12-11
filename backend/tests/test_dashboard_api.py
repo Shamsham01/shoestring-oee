@@ -181,7 +181,7 @@ def test_costs_are_computed_or_no_cost_set(api_client, make_user, operator, job,
     _attach(job.site, job, station, "COST", "Costing")
     _calendar(job.site, station)
     _standard(job, operator.user, cycle_ms=120_000, effective=datetime(2026, 6, 1, tzinfo=UTC))
-    _run(operator, job, station, accept=7)
+    _run(operator, job, station, accept=10)
     scrap = ReasonCode.objects.create(
         site=job.site, kind="SCRAP", code="DMG", name="Damaged",
         operator_selectable=True, applies_to=["FIRST_PASS_SCRAP"])

@@ -23,6 +23,7 @@ from apps.quality.models import JobQuality
 from apps.quality.projector import QUALITY_EVENTS
 from apps.standards.models import StandardVersion
 from engines.oee import (
+    QUALITY_DEFINITION,
     Output,
     Pause,
     Remaining,
@@ -59,7 +60,7 @@ def workstation_parts(station_id, start, end) -> dict:
         session for session in ProductionSession.objects.filter(station=station)
         .filter(started_at__lt=end)
         .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start))
-        .select_related("job")
+        .select_related("job", "job__quality_policy")
     ]
     spans = tuple(
         span for session in sessions
@@ -87,6 +88,7 @@ def workstation_parts(station_id, start, end) -> dict:
         remaining=remaining,
         as_of=as_of,
         future_planned=future,
+        quality_definition=_quality_definition_for_sessions(sessions),
     ))
     return {
         "public": _envelope("workstation_period", station, None, Span(start, end), as_of, result),
@@ -111,7 +113,8 @@ def _recorded_seconds(pauses, start, end) -> int:
 
 
 def job_run(job_id) -> dict:
-    job = (ProductionJob.objects.select_related("state").filter(pk=job_id).first())
+    job = (ProductionJob.objects.select_related("state", "quality_policy")
+           .filter(pk=job_id).first())
     if job is None:
         raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
     as_of = timezone.now()
@@ -148,6 +151,7 @@ def job_run(job_id) -> dict:
             str(job.product_id), str(job.operation_id), remaining_qty, cell_id, staffing),),
         as_of=as_of,
         future_planned=_future(station, as_of) if station is not None else (),
+        quality_definition=job.quality_policy.version,
     ))
     return _envelope("job_run", station, job, bounds, as_of, result)
 
@@ -306,6 +310,17 @@ def _staffing(rows, moment) -> str:
     if len(operators) == 1:
         return _ONE
     return _NONE
+
+
+def _quality_definition_for_sessions(sessions) -> str:
+    versions = {
+        session.job.quality_policy.version
+        for session in sessions
+        if session.job_id and session.job.quality_policy_id
+    }
+    if len(versions) == 1:
+        return versions.pop()
+    return QUALITY_DEFINITION
 
 
 def _quality_in_window(station_id, start, end, processed: int) -> QualityCounts:

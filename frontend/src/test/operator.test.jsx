@@ -1011,13 +1011,16 @@ describe('operator screen', () => {
   })
 
   it('records rework from the work screen and does not call processed units good', async () => {
-    running({ processed_total: 6 })
+    running({ processed_total: 6, quality_policy: 'GOOD_BY_DEFAULT' })
     world.quality = {
-      processed: 6, first_pass_good: 0, rework_required: 0, rework_accepted: 0,
-      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 0,
-      unclassified: 6, rework_unresolved: 0, unresolved: 6,
-      first_pass_yield: null, final_yield: null, scrap_rate: null, rework_rate: null,
-      flags: [],
+      processed: 6, first_pass_good: 6, rework_required: 0, rework_accepted: 0,
+      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_good: 6, final_accepted: 6,
+      unclassified: 0, allocatable: 6, rework_unresolved: 0, unresolved: 0,
+      first_pass_yield: { numerator: 6, denominator: 6 },
+      final_yield: { numerator: 6, denominator: 6 },
+      scrap_rate: { numerator: 0, denominator: 6 },
+      rework_rate: { numerator: 0, denominator: 6 },
+      flags: [], quality_definition: 'GOOD_BY_DEFAULT_V1', quality_policy: 'GOOD_BY_DEFAULT',
     }
     world.qualityReasons = [{
       id: 'rework-1', code: 'ASM', name: 'Assembly defect', kind: 'REWORK',
@@ -1163,7 +1166,7 @@ describe('operator screen', () => {
   })
 
   it('does not call unclassified units good and confirms scrap before sending it', async () => {
-    running({ processed_total: 10 })
+    running({ processed_total: 10, quality_policy: 'EXPLICIT_CONFIRMATION' })
     world.quality = {
       processed: 10, first_pass_good: 0, rework_required: 0, rework_accepted: 0,
       rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 0,
@@ -1180,14 +1183,8 @@ describe('operator screen', () => {
     }]
     renderScreen()
     const user = await openJob()
-    await user.click(screen.getByRole('button', { name: 'Quality' }))
     expect(await screen.findByTestId('quality-unclassified')).toHaveTextContent('10')
-    expect(screen.getByText(/Unclassified units are not good/)).toBeInTheDocument()
-    expect(screen.getByText(/no correction on this screen/i)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Scrap' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Rework required' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'First-pass accepted' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Work' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Record scrap' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'Record scrap' }))
     await user.click(screen.getByRole('button', { name: '1', exact: true }))
@@ -1201,7 +1198,6 @@ describe('operator screen', () => {
       workstation: 'st-1', job: 'job-1', quantity: 1, reason: 'scrap-1',
       occurred_at: '2026-12-09T10:15:00.000Z',
     })
-    await user.click(screen.getByRole('button', { name: 'Quality' }))
     expect(await screen.findByTestId('quality-unclassified')).toHaveTextContent('9')
   })
 
@@ -1237,7 +1233,7 @@ describe('operator screen', () => {
   })
 
   it('refuses a quality quantity above the units that are waiting', async () => {
-    running({ processed_total: 2 })
+    running({ processed_total: 2, quality_policy: 'EXPLICIT_CONFIRMATION' })
     world.quality = {
       processed: 2, first_pass_good: 0, rework_required: 0, rework_accepted: 0,
       rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 0,
@@ -1247,7 +1243,6 @@ describe('operator screen', () => {
     }
     renderScreen()
     const user = await openJob()
-    await user.click(screen.getByRole('button', { name: 'Quality' }))
     await user.click(await screen.findByRole('button', { name: 'First-pass accepted' }))
     await user.click(screen.getByRole('button', { name: '9', exact: true }))
     expect(screen.getByRole('alert')).toHaveTextContent('Enter 2 or fewer')
@@ -1255,7 +1250,7 @@ describe('operator screen', () => {
     expect(posts).toHaveLength(0)
   })
 
-  it('records completed rework under Good by Default and keeps the remainder good', async () => {
+  it('records rework under Good by Default without a separate good confirmation', async () => {
     running({ processed_total: 4, quality_policy: 'GOOD_BY_DEFAULT' })
     world.quality = {
       processed: 4, first_pass_good: 4, rework_required: 0, rework_accepted: 0,
@@ -1275,23 +1270,17 @@ describe('operator screen', () => {
     }]
     renderScreen()
     const user = await openJob()
-    await user.click(screen.getByRole('button', { name: 'Quality' }))
-    expect(await screen.findByText(/Recorded output is good unless scrap or successfully completed rework is reported/)).toBeInTheDocument()
     expect(screen.getByTestId('quality-policy')).toHaveTextContent('Good by Default (GOOD_BY_DEFAULT_V1)')
     expect(screen.getByTestId('quality-first-pass')).toHaveTextContent('4')
     expect(screen.getByTestId('quality-final')).toHaveTextContent('4')
-    expect(screen.queryByText(/Unclassified units are not good/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Rework required' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'First-pass accepted' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Work' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Record rework' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'Record rework' }))
-    expect(screen.getByText(/still recorded as good/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '1', exact: true }))
     await user.selectOptions(screen.getByLabelText('Reason'), 'Assembly defect')
-    await user.click(screen.getByRole('button', { name: 'Save rework' }))
-    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/rework-completed/'))).toBe(true))
-    const rework = posts.find((post) => post.url.includes('/quality/rework-completed/'))
+    await user.click(screen.getByRole('button', { name: 'Save rework required' }))
+    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/rework-required/'))).toBe(true))
+    const rework = posts.find((post) => post.url.includes('/quality/rework-required/'))
     expect(rework.body).toMatchObject({
       workstation: 'st-1', job: 'job-1', quantity: 1, reason: 'rework-1',
     })
@@ -1353,13 +1342,13 @@ describe('operator screen', () => {
     }]
     world.quality = {
       processed: 4, first_pass_good: 4, rework_required: 0, rework_accepted: 0,
-      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_accepted: 4,
+      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_good: 4, final_accepted: 4,
       unclassified: 0, rework_unresolved: 0, unresolved: 0,
       first_pass_yield: { numerator: 4, denominator: 4 },
       final_yield: { numerator: 4, denominator: 4 },
       scrap_rate: { numerator: 0, denominator: 4 },
       rework_rate: { numerator: 0, denominator: 4 },
-      flags: [],
+      flags: [], quality_definition: 'GOOD_BY_DEFAULT_V1', quality_policy: 'GOOD_BY_DEFAULT',
     }
     renderScreen()
     const user = userEvent.setup()
@@ -1374,10 +1363,9 @@ describe('operator screen', () => {
     expect(screen.queryByRole('button', { name: 'Report downtime' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Record scrap' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Record rework' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('quality-first-pass')).toHaveTextContent('4')
     await user.click(screen.getByRole('button', { name: 'History' }))
     expect(await screen.findByText(/Completed by Sam Lee/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Quality' }))
-    expect(await screen.findByText(/These figures stay as recorded/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'First-pass accepted' })).not.toBeInTheDocument()
     expect(posts).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'All jobs' }))

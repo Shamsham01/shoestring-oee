@@ -157,6 +157,7 @@ def test_quantity_summary_keeps_both_policies_and_does_not_treat_scrap_as_demand
     operation = _operation(site)
     station = _station(site)
     order = _order(actor, product, quantity=20).order
+    select_policy("EXPLICIT_CONFIRMATION")
     explicit = _job(actor, site, product, operation, station, "J-EX", 8, order)
     select_policy("GOOD_BY_DEFAULT")
     good = _job(actor, site, product, operation, station, "J-GD", 4, order)
@@ -219,8 +220,8 @@ def test_recorded_scrap_and_rework_do_not_fulfil_the_order(site, make_user):
     body = client.get(f"/api/v1/orders/{order.pk}/quantity/").json()
     assert body["processed"] == 3
     assert body["scrap"] == 1
-    assert body["final_accepted"] == 1
-    assert body["outstanding"] == 9
+    assert body["final_accepted"] == 2
+    assert body["outstanding"] == 8
     other = _job(actor, site, product, operation, station, "J-2", 2, order)
     assert JobState.objects.get(job=other).processed_total == 0
     assert ProductionEvent.objects.filter(job=job, event_type="SCRAP_RECORDED").count() == 1

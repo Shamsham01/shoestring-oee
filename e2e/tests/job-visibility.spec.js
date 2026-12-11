@@ -59,8 +59,9 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'History' }).click()
   await expect(page.getByText(/Completed by/)).toBeVisible()
-  await page.getByRole('button', { name: 'Quality' }).click()
-  await expect(page.getByText('These figures stay as recorded. They cannot be changed here.')).toBeVisible()
+  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  await expect(page.getByText('This job is finished. It cannot be changed here.')).toBeVisible()
+  await expect(page.getByTestId('quality-summary')).toBeVisible()
   expect(jobFacts('E2E-OTHER').status).toBe('COMPLETED')
   expect(jobFacts('E2E-OTHER').events.some((event) => event.type === 'JOB_COMPLETED')).toBe(true)
 
