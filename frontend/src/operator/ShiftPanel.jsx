@@ -45,6 +45,7 @@ export default function ShiftPanel({
   onReconcile,
   onRetrySuggestion,
   onRetryCoverage,
+  compact = false,
 }) {
   const titleId = useId()
   const dialogRef = useRef(null)
@@ -105,6 +106,119 @@ export default function ShiftPanel({
     } catch (err) {
       setReconcileError(err.message || 'The interval was not reconciled.')
     }
+  }
+
+  const dialogBlocks = (
+    <>
+      {confirming && (
+        <dialog ref={dialogRef} className="op-dialog" aria-labelledby="handover-title" onClose={() => setConfirming(false)}>
+          <h2 id="handover-title">End my shift / Handover</h2>
+          <p>
+            The job stays open for the next operator. They join the same job.
+            This is not downtime. Signing out does not end the shift.
+          </p>
+          <div className="op-dialog-actions">
+            <Button type="button" variant="outline-secondary" onClick={() => dialogRef.current?.close()} disabled={busy}>
+              Keep working
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                dialogRef.current?.close()
+                onHandover()
+              }}
+              disabled={busy}
+            >
+              End my shift
+            </Button>
+          </div>
+        </dialog>
+      )}
+      {reconciling && (
+        <dialog
+          ref={reconcileDialogRef}
+          className="op-dialog"
+          aria-labelledby="reconcile-title"
+          onClose={() => {
+            setReconciling(null)
+            setReconcileError('')
+          }}
+        >
+          <h2 id="reconcile-title">Reconcile participation</h2>
+          <p>
+            <strong>{reconciling.operator?.display_name || reconciling.operator?.username}</strong>
+            {' · '}
+            {reconciling.scheduled_shift?.name || 'Shift'}
+            {' · '}
+            Started {formatWhen(reconciling.started_at)}
+          </p>
+          <Form.Group controlId="reconcile-ended-at" className="mb-3">
+            <Form.Label>End time</Form.Label>
+            <Form.Control
+              type="datetime-local"
+              value={reconcileEndLocal}
+              onChange={(event) => setReconcileEndLocal(event.target.value)}
+              disabled={busy}
+            />
+          </Form.Group>
+          {reconcileError && <p className="op-shift-error" role="alert">{reconcileError}</p>}
+          <div className="op-dialog-actions">
+            <Button type="button" variant="outline-secondary" onClick={closeReconcile} disabled={busy}>
+              Cancel
+            </Button>
+            <Button type="button" variant="primary" onClick={submitReconcile} disabled={busy}>
+              Confirm &amp; clear
+            </Button>
+          </div>
+        </dialog>
+      )}
+    </>
+  )
+
+  if (compact) {
+    const needsReconcile = uncertain.length > 0
+    const shiftLabel = onShift ? (shiftName || 'On shift') : (canStart ? 'Start shift' : 'Shift')
+    return (
+      <div className="op-shift-pill" data-testid="shift-command-pill">
+        {suggestionError && <ErrorAlert error={suggestionError} onRetry={onRetrySuggestion} />}
+        {coverageError && <ErrorAlert error={coverageError} onRetry={onRetryCoverage} />}
+        {canStart && (
+          <Button type="button" variant="outline-primary" size="sm" className="op-cockpit-pill" onClick={onStart} disabled={busy}>
+            {shiftLabel}
+          </Button>
+        )}
+        {onShift && (
+          <Button
+            type="button"
+            variant="outline-primary"
+            size="sm"
+            className="op-cockpit-pill"
+            onClick={() => setConfirming(true)}
+            disabled={busy}
+          >
+            End shift / Handover
+          </Button>
+        )}
+        {!canStart && !onShift && !checkingShift && (
+          <span className="op-cockpit-pill op-cockpit-pill-muted" role="status">{shiftLabel}</span>
+        )}
+        {needsReconcile && canReconcile && (
+          <Button
+            type="button"
+            variant="outline-warning"
+            size="sm"
+            className="op-cockpit-pill op-cockpit-pill-warn"
+            onClick={() => openReconcile(uncertain[0])}
+            disabled={busy}
+            data-testid="shift-reconcile-pill"
+          >
+            Reconcile
+          </Button>
+        )}
+        {dialogBlocks}
+      </div>
+    )
   }
 
   return (
@@ -187,69 +301,7 @@ export default function ShiftPanel({
       ))}
       {notice && <p className="op-shift-bar-hint" role="status">{notice}</p>}
       {error && <p className="op-shift-error" role="alert">{error}</p>}
-      {confirming && (
-        <dialog ref={dialogRef} className="op-dialog" aria-labelledby="handover-title" onClose={() => setConfirming(false)}>
-          <h2 id="handover-title">End my shift / Handover</h2>
-          <p>
-            The job stays open for the next operator. They join the same job.
-            This is not downtime. Signing out does not end the shift.
-          </p>
-          <div className="op-dialog-actions">
-            <Button type="button" variant="outline-secondary" onClick={() => dialogRef.current?.close()} disabled={busy}>
-              Keep working
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => {
-                dialogRef.current?.close()
-                onHandover()
-              }}
-              disabled={busy}
-            >
-              End my shift
-            </Button>
-          </div>
-        </dialog>
-      )}
-      {reconciling && (
-        <dialog
-          ref={reconcileDialogRef}
-          className="op-dialog"
-          aria-labelledby="reconcile-title"
-          onClose={() => {
-            setReconciling(null)
-            setReconcileError('')
-          }}
-        >
-          <h2 id="reconcile-title">Reconcile participation</h2>
-          <p>
-            <strong>{reconciling.operator?.display_name || reconciling.operator?.username}</strong>
-            {' · '}
-            {reconciling.scheduled_shift?.name || 'Shift'}
-            {' · '}
-            Started {formatWhen(reconciling.started_at)}
-          </p>
-          <Form.Group controlId="reconcile-ended-at" className="mb-3">
-            <Form.Label>End time</Form.Label>
-            <Form.Control
-              type="datetime-local"
-              value={reconcileEndLocal}
-              onChange={(event) => setReconcileEndLocal(event.target.value)}
-              disabled={busy}
-            />
-          </Form.Group>
-          {reconcileError && <p className="op-shift-error" role="alert">{reconcileError}</p>}
-          <div className="op-dialog-actions">
-            <Button type="button" variant="outline-secondary" onClick={closeReconcile} disabled={busy}>
-              Cancel
-            </Button>
-            <Button type="button" variant="primary" onClick={submitReconcile} disabled={busy}>
-              Confirm &amp; clear
-            </Button>
-          </div>
-        </dialog>
-      )}
+      {dialogBlocks}
     </section>
   )
 }

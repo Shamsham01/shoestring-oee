@@ -14,6 +14,7 @@ import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
 import LearningStatus from '../operator/LearningStatus'
+import OperatorCockpit from '../operator/OperatorCockpit'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
 import { QualityDialog, QualityHistory, QualitySummary } from '../operator/QualityPanel'
 import Modal from '../operator/Modal'
@@ -710,9 +711,12 @@ export default function Operator() {
 
   const stationName = detail?.name || station?.name
   const stationCode = detail?.code || station?.code
+  const cockpitActive = Boolean(
+    selectedId && job && (mode === 'active' || mode === 'paused'),
+  )
 
   return (
-    <div className="operator">
+    <div className={`operator${cockpitActive ? ' operator-cockpit-mode' : ''}`}>
       <div className="op-intro">
         <h1>Operator</h1>
         <p>Signed in as {user.display_name}.</p>
@@ -755,25 +759,27 @@ export default function Operator() {
 
       {station && !showPicker && (
         <>
-          <ShiftPanel
-            displayName={user.display_name}
-            username={user.username}
-            canReconcile={canConfigure}
-            suggestion={suggestionQuery.data}
-            suggestionLoading={suggestionQuery.isPending}
-            suggestionError={suggestionQuery.error}
-            coverage={coverageQuery.data}
-            coverageLoading={coverageQuery.isPending}
-            coverageError={coverageQuery.error}
-            busy={shiftBusy}
-            notice={shiftNotice}
-            error={shiftError}
-            onStart={confirmShift}
-            onHandover={handover}
-            onReconcile={reconcileParticipation}
-            onRetrySuggestion={() => suggestionQuery.refetch()}
-            onRetryCoverage={() => coverageQuery.refetch()}
-          />
+          {!cockpitActive && (
+            <ShiftPanel
+              displayName={user.display_name}
+              username={user.username}
+              canReconcile={canConfigure}
+              suggestion={suggestionQuery.data}
+              suggestionLoading={suggestionQuery.isPending}
+              suggestionError={suggestionQuery.error}
+              coverage={coverageQuery.data}
+              coverageLoading={coverageQuery.isPending}
+              coverageError={coverageQuery.error}
+              busy={shiftBusy}
+              notice={shiftNotice}
+              error={shiftError}
+              onStart={confirmShift}
+              onHandover={handover}
+              onReconcile={reconcileParticipation}
+              onRetrySuggestion={() => suggestionQuery.refetch()}
+              onRetryCoverage={() => coverageQuery.refetch()}
+            />
+          )}
           {stationQuery.isPending && !detail && <Loading label="Loading workstation" />}
           {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
 
@@ -933,6 +939,28 @@ export default function Operator() {
               qualityEventsLoading={qualityEventsQuery.isPending}
               qualityReasons={reasonsByDisposition(pageRows(qualityReasonsQuery.data))}
               qualityReasonsError={qualityReasonsQuery.error}
+              stationName={stationName}
+              stationCode={stationCode}
+              historyCount={historyQuery.data?.count ?? pageRows(historyQuery.data).length}
+              shiftProps={{
+                displayName: user.display_name,
+                username: user.username,
+                canReconcile: canConfigure,
+                suggestion: suggestionQuery.data,
+                suggestionLoading: suggestionQuery.isPending,
+                suggestionError: suggestionQuery.error,
+                coverage: coverageQuery.data,
+                coverageLoading: coverageQuery.isPending,
+                coverageError: coverageQuery.error,
+                busy: shiftBusy,
+                notice: shiftNotice,
+                error: shiftError,
+                onStart: confirmShift,
+                onHandover: handover,
+                onReconcile: reconcileParticipation,
+                onRetrySuggestion: () => suggestionQuery.refetch(),
+                onRetryCoverage: () => coverageQuery.refetch(),
+              }}
             />
           )}
           {selectedId && jobQuery.isPending && !job && <Loading label="Loading job" />}
@@ -1399,15 +1427,17 @@ function reasonsByDisposition(rows) {
 }
 
 function JobPanel({
-  job, mode, blocked, canConfigure, stationLabel, onChangeStation, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
+  job, mode, blocked, canConfigure, stationLabel, stationName, stationCode, onChangeStation, tab, onTab, now,
+  account, accountFetchedAt, interruptions, interruptionsFetchedAt,
   onBack, notice, onStart, onAddSchedule, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend,
   onScrap, onRework, onReworkAccepted, onReworkScrap, onFirstPassAccepted,
   onSwitch, onReason, onRefresh,
-  onRecordQuality, history, historyError, historyLoading,
+  onRecordQuality, history, historyError, historyLoading, historyCount,
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
   qualityEventsLoading,
   qualityReasons, qualityReasonsError, learning, onReworkTime,
   performancePanel, performanceFailed, performanceLiveRefreshing, performanceScope, onPerformanceScope,
+  shiftProps,
 }) {
   const reworkAction = QUALITY_ACTIONS.rework_required
   const explicitPolicy = quality && !goodByDefault(quality)
@@ -1425,6 +1455,57 @@ function JobPanel({
   const currentSeconds = mode === 'paused'
     ? interruptionSeconds(openRow, { now, fetchedAt: interruptionsFetchedAt })
     : null
+  if (sessionOpen) {
+    return (
+      <OperatorCockpit
+        job={job}
+        mode={mode}
+        blocked={blocked}
+        canConfigure={canConfigure}
+        stationName={stationName || job.station_name}
+        stationCode={stationCode || job.station_code}
+        onChangeStation={onChangeStation}
+        tab={tab}
+        onTab={onTab}
+        now={now}
+        account={account}
+        accountFetchedAt={accountFetchedAt}
+        interruptions={interruptions}
+        interruptionsFetchedAt={interruptionsFetchedAt}
+        onBack={onBack}
+        notice={notice}
+        onPause={onPause}
+        onResume={onResume}
+        onQuantity={onQuantity}
+        onPlus={onPlus}
+        onComplete={onComplete}
+        onSuspend={onSuspend}
+        onScrap={onScrap}
+        onRework={onRework}
+        onReworkAccepted={onReworkAccepted}
+        onReworkScrap={onReworkScrap}
+        onFirstPassAccepted={onFirstPassAccepted}
+        onSwitch={onSwitch}
+        onReason={onReason}
+        onRefresh={onRefresh}
+        history={history}
+        historyError={historyError}
+        historyLoading={historyLoading}
+        historyCount={historyCount}
+        quality={quality}
+        qualityReady={qualityReady}
+        qualityEvents={qualityEvents}
+        qualityEventsError={qualityEventsError}
+        qualityEventsLoading={qualityEventsLoading}
+        learning={learning}
+        onReworkTime={onReworkTime}
+        performancePanel={performancePanel}
+        performanceFailed={performanceFailed}
+        performanceLiveRefreshing={performanceLiveRefreshing}
+        shiftProps={shiftProps}
+      />
+    )
+  }
   return (
     <section className="op-work">
       <div className="op-work-toolbar">

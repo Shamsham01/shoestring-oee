@@ -37,6 +37,14 @@ function operatorPanelBody(scope, worldState) {
         recorded_seconds: 0,
       },
       quality: { processed: 10, good: 7, rework: 0, scrap: 0 },
+      pareto: {
+        downtime_by_reason: [],
+        downtime_totals: { minutes: 0, seconds: 0, stops: 0 },
+        active_stop: null,
+        scrap_by_reason: [],
+        scrap_totals: { quantity: 0, percent_of_processed: null, processed: 10 },
+        rework_quantity: 0,
+      },
     },
     shift_window: scope === 'shift'
       ? { status: 'ok', start: '2026-12-09T08:00:00.000Z', end: '2026-12-09T16:00:00.000Z' }
@@ -801,37 +809,35 @@ describe('operator screen', () => {
   it('groups running actions above suspend and complete', async () => {
     running()
     renderScreen()
-    await openJob()
-    const primary = screen.getByRole('group', { name: 'Production actions' })
-    expect(primary).toHaveTextContent('Record output')
-    expect(primary).toHaveTextContent('Report downtime')
-    expect(primary).toHaveTextContent('Record scrap')
-    expect(primary).toHaveTextContent('Record rework')
-    const secondary = screen.getByRole('group', { name: 'Job actions' })
-    expect(secondary).toHaveTextContent('Suspend job')
-    expect(secondary).toHaveTextContent('Complete job')
-    expect(secondary).toHaveTextContent('Switch job')
-    expect(await screen.findByRole('progressbar', { name: 'Target Learning' })).toHaveAttribute('value', '3')
-    expect(screen.getByText('Learning mode')).toBeInTheDocument()
+    const user = await openJob()
+    expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Record output' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Record scrap' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Record rework' })).toBeInTheDocument()
+    const footer = screen.getByRole('group', { name: 'Job actions' })
+    expect(footer).toHaveTextContent('Suspend')
+    expect(footer).toHaveTextContent('Complete')
+    expect(footer).toHaveTextContent('Switch job')
+    await user.click(screen.getByTestId('target-learning-pill'))
+    expect(await screen.findByRole('progressbar', { name: 'Target learning progress' })).toHaveAttribute('value', '3')
     expect(screen.getByText(/activates automatically/i)).toBeInTheDocument()
     expect(screen.getByText('3 of 10 valid observations')).toBeInTheDocument()
-    const performance = await screen.findByTestId('run-performance')
-    expect(performance).toHaveTextContent('Not available')
-    expect(performance).toHaveTextContent('No approved standard')
-    expect(performance).not.toHaveTextContent(/%/)
-    expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
-    expect(screen.getByTestId('eta-standard')).toHaveTextContent('Learning')
-    expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
-    expect(screen.getByText('assumes no more downtime')).toBeInTheDocument()
+    const performance = await screen.findByTestId('run-performance-panel')
+    expect(performance).toHaveTextContent('—')
+    expect(performance).not.toHaveTextContent('42%')
+    expect(screen.getByTestId('eta-race-track')).toBeInTheDocument()
+    expect(screen.getByTestId('downtime-pareto')).toHaveTextContent('0m downtime — Running clean')
     expect(screen.getByText('Running')).toBeInTheDocument()
-    expect(screen.getByText('Planned')).toBeInTheDocument()
-    expect(screen.getByText('Remaining')).toBeInTheDocument()
+    expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('Planned')
+    expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('Remaining')
   })
 
   it('marks rework time from the running job', async () => {
     running()
     renderScreen()
     const user = await openJob()
+    await user.click(screen.getByTestId('target-learning-pill'))
     await user.click(await screen.findByRole('button', { name: 'Start rework time' }))
     await waitFor(() => expect(posts.at(-1).url).toMatch(/\/learning\/rework-time\/start\//))
     expect(posts.at(-1).body.session).toBe('sess-1')
@@ -919,7 +925,7 @@ describe('operator screen', () => {
     expect(posts.some((post) => post.url.endsWith('/pause-reason/') && post.body.reason === 'reason-1')).toBe(true)
     const pause = posts.find((post) => post.url.endsWith('/pause/'))
     expect(pause.body).not.toHaveProperty('reason')
-    await user.click(screen.getByRole('button', { name: 'Resume production' }))
+    await user.click(screen.getByRole('button', { name: /End downtime/ }))
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(await screen.findByTestId('last-interruption')).toHaveTextContent('Waiting for material')
     expect(screen.getByTestId('last-interruption')).toHaveTextContent('3 min 0 s')
@@ -1642,16 +1648,16 @@ describe('operator screen', () => {
     await waitFor(() => expect(posts.some((post) => post.url === '/api/v1/production/start/')).toBe(true))
     expect(posts.filter((post) => post.url === '/api/v1/participation/join/')).toHaveLength(1)
 
+    running()
     world.learning = {
       learning_mode: true, valid_observations: 1, min_observations: 10,
       staffing_arrangement: 'ONE', open_rework: false,
     }
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await user.click(screen.getByTestId('target-learning-pill'))
     expect(await screen.findByText('1 of 10 valid observations')).toBeInTheDocument()
     expect(screen.getByText('Staffing: one operator.')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: 'Target Learning' })).toHaveAttribute('value', '1')
-
-    running()
+    expect(screen.getByRole('progressbar', { name: 'Target learning progress' })).toHaveAttribute('value', '1')
     world.coverage = {
       ...world.coverage,
       production_running: true,
@@ -1665,10 +1671,9 @@ describe('operator screen', () => {
     expect(await screen.findByText('Handed over. The job stays open.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'J-100' })).toBeInTheDocument()
     expect(screen.getByText(/Unattended production/)).toBeInTheDocument()
-    expect(screen.getByTestId('run-oee')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('—')
     expect(screen.getByTestId('run-oee')).not.toHaveTextContent(/%/)
-    expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
+    expect(screen.getByTestId('eta-race-track')).toBeInTheDocument()
     expect(posts.some((post) => String(post.url).includes('/production/complete/'))).toBe(false)
     expect(posts.some((post) => String(post.url).includes('/auth/logout/'))).toBe(false)
   })
@@ -1705,13 +1710,11 @@ describe('operator screen', () => {
     renderScreen()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: jobCardName('J-100') }))
-    expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar', { name: 'Target Learning' })).not.toBeInTheDocument()
+    expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
+    expect(screen.queryByTestId('target-learning-pill')).not.toBeInTheDocument()
     expect(screen.getByTestId('run-oee')).toHaveTextContent('42%')
-    expect(screen.getByTestId('hourly-oee')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: 'Shift' }))
-    await waitFor(() => expect(screen.getByTestId('run-oee')).toHaveTextContent('50%'))
-    expect(screen.getByRole('progressbar', { name: /Progress 25 pcs of 40 pcs/ })).toBeInTheDocument()
+    expect(screen.queryByTestId('hourly-oee')).not.toBeInTheDocument()
+    expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('10')
   })
 
   it('labels unattended production and a period that needs reconciliation', async () => {
@@ -1736,15 +1739,13 @@ describe('operator screen', () => {
     renderScreen()
     await openJob()
     expect(screen.getByText(/Unattended production/)).toHaveTextContent('No operator has joined J-100.')
-    expect(screen.getByText(/Needs reconciliation/)).toHaveTextContent('Days')
-    expect(screen.getByText(/This period was not filled in/)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByTestId('target-learning-pill'))
     expect(screen.getByText('No operator is on this job, so a new observation is not counted yet.')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: 'Target Learning' })).toBeInTheDocument()
-    expect(screen.getByTestId('run-oee')).toHaveTextContent('Not available')
-    expect(screen.getByTestId('run-availability')).toHaveTextContent('Not available')
-    expect(screen.getByTestId('run-performance')).toHaveTextContent('Not available')
-    expect(screen.getByRole('heading', { name: 'ETA at standard' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'ETA at current pace' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Target learning progress' })).toBeInTheDocument()
+    expect(screen.getByTestId('run-oee')).toHaveTextContent('—')
+    expect(screen.getByTestId('run-availability')).toHaveTextContent('—')
+    expect(screen.getByTestId('run-performance')).toHaveTextContent('—')
+    expect(screen.getByTestId('eta-race-track')).toBeInTheDocument()
     expect(screen.queryByText(/labour/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/cost/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reconcile' })).not.toBeInTheDocument()

@@ -29,9 +29,13 @@ def job_status(job: ProductionJob) -> dict:
     count = valid_count(job.product_id, job.operation_id, cell_id, staffing)
     approved = _approved(job.product_id, job.operation_id, cell_id, staffing)
     open_rework = False
+    rework_started_at = None
     if session is not None:
-        open_rework = ReworkInterval.objects.filter(
-            session_id=session.id, ended_at__isnull=True).exists()
+        open_row = ReworkInterval.objects.filter(
+            session_id=session.id, ended_at__isnull=True).first()
+        open_rework = open_row is not None
+        if open_row is not None:
+            rework_started_at = open_row.started_at.isoformat()
     return {
         "learning_mode": approved is None,
         "valid_observations": count,
@@ -39,6 +43,7 @@ def job_status(job: ProductionJob) -> dict:
         "staffing_arrangement": staffing,
         "assembly_area": None if cell_id is None else str(cell_id),
         "open_rework": open_rework,
+        "rework_started_at": rework_started_at,
     }
 
 
