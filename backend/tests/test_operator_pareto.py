@@ -42,7 +42,7 @@ def test_operator_panel_pareto_groups_downtime_and_scrap(
     _days(job.site)
     _plan(job, 20)
     _standard(job, operator.user, cycle_ms=120_000, effective=datetime(2026, 6, 1, tzinfo=UTC))
-    login(api_client, operator)
+    login(api_client, operator.user)
     start = AS_OF - timedelta(minutes=30)
     session = _start(api_client, job, station, start)
     pausing = _pause(api_client, session, start + timedelta(minutes=5))
@@ -65,7 +65,7 @@ def test_operator_panel_pareto_groups_downtime_and_scrap(
 def test_operator_panel_pareto_uncoded_is_distinct(api_client, operator, job, station):
     _days(job.site)
     _plan(job, 20)
-    login(api_client, operator)
+    login(api_client, operator.user)
     start = AS_OF - timedelta(minutes=10)
     session = _start(api_client, job, station, start)
     _pause(api_client, session, start + timedelta(minutes=2))
