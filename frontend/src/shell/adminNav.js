@@ -4,7 +4,8 @@ export const ADMIN_NAV = [
     id: 'master-data',
     label: 'Master data',
     items: [
-      { label: 'Assembly cells', href: '/django-admin/masterdata/assemblycell/', icon: 'grid' },
+      { label: 'Site organisation', to: '/admin/setup', icon: 'building' },
+      { label: 'Assembly areas', href: '/django-admin/masterdata/assemblycell/', icon: 'grid' },
       { label: 'Departments', href: '/django-admin/masterdata/department/', icon: 'building' },
       { label: 'Operations', href: '/django-admin/masterdata/operation/', icon: 'list' },
       { label: 'Product families', href: '/django-admin/masterdata/productfamily/', icon: 'layers' },
@@ -45,6 +46,16 @@ export const ADMIN_CRUMBS = [
   { label: 'Product catalogue' },
   { label: 'Catalogue imports' },
 ]
+
+export const SETUP_CRUMBS = [
+  { label: 'Administration' },
+  { label: 'Site organisation' },
+]
+
+export function adminCrumbs(pathname) {
+  if (pathname.startsWith('/admin/setup')) return SETUP_CRUMBS
+  return ADMIN_CRUMBS
+}
 
 export function filterAdminNav(query) {
   const needle = query.trim().toLowerCase()

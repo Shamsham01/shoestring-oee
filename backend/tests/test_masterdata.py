@@ -13,7 +13,7 @@ def test_example_site_loads_idempotently(db):
     site = md.Site.objects.get(code="example-site")
     assert md.AssemblyCell.objects.filter(site=site).count() == 3
     assert md.ReasonCode.objects.filter(site=site, kind="DOWNTIME").count() == 4
-    assert ProductionJob.objects.filter(site=site).count() == 2
+    assert ProductionJob.objects.filter(site=site).count() == 3
 
 
 def test_new_products_default_to_batch_quantity_mode(site):
@@ -66,6 +66,11 @@ def test_example_site_has_pause_reasons_and_assigned_workstations(db):
         assert reason.classification
         assert reason.operator_selectable == (reason.classification != "PLANNED_NON_PRODUCTION")
     assert not ProductionJob.objects.filter(site=site, station__isnull=True).exists()
+    st01 = md.Station.objects.get(site=site, code="ST-01")
+    st02 = md.Station.objects.get(site=site, code="ST-02")
+    assert st01.cell.code == "CELL-01"
+    assert st02.cell.code == "CELL-02"
+    assert md.Station.objects.get(site=site, code="ST-03").cell is None
     scrap = md.ReasonCode.objects.filter(site=site, kind="SCRAP")
     assert set(scrap.values_list("code", flat=True)) == {"DMG", "ASM", "CMP", "INS", "MAT", "OTH"}
     assert scrap.get(code="DMG").name == "Damaged component"

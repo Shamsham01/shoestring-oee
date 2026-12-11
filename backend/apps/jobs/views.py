@@ -13,6 +13,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsProduction
+from apps.accounts.roles import Role, has_role
 from apps.core.errors import ApiError
 from apps.events.models import ProductionEvent
 from apps.jobs.actor import Actor
@@ -47,6 +48,7 @@ from apps.jobs.services import (
     start_job,
     suspend_job,
 )
+from apps.masterdata.hierarchy import workstation_payload
 from apps.masterdata.models import Operation, Product, ReasonCode, Site, Station
 
 _FORBIDDEN = frozenset({
@@ -320,10 +322,20 @@ _COMMAND = dict(responses={201: CommandResponseSerializer, 200: CommandResponseS
 
 class StationListView(_Page):
     @extend_schema(summary="Active workstations", parameters=[
-        OpenApiParameter(name="search", required=False, type=str)],
-        responses={200: StationSerializer})
+        OpenApiParameter(name="search", required=False, type=str),
+        OpenApiParameter(name="include_inactive", required=False, type=bool),
+        OpenApiParameter(name="area", required=False, type=str, description="Assembly area id"),
+    ], responses={200: StationSerializer})
     def get(self, request):
-        rows = Station.objects.filter(is_active=True).select_related("production_state")
+        rows = Station.objects.select_related(
+            "site", "cell", "cell__department", "production_state",
+        )
+        include_inactive = request.query_params.get("include_inactive") == "true"
+        if not (include_inactive and has_role(request.user, Role.SUPERVISOR, Role.ADMINISTRATOR)):
+            rows = rows.filter(is_active=True)
+        area = request.query_params.get("area")
+        if area not in (None, ""):
+            rows = rows.filter(cell_id=area)
         search = _search(request)
         if search:
             rows = rows.filter(Q(code__icontains=search) | Q(name__icontains=search))
@@ -336,7 +348,8 @@ class StationDetailView(_Production):
     @extend_schema(summary="Workstation, current session and unfinished jobs",
                    responses={200: StationDetailSerializer})
     def get(self, request, station_id):
-        station = Station.objects.filter(pk=station_id, is_active=True).first()
+        station = (Station.objects.filter(pk=station_id, is_active=True)
+                   .select_related("site", "cell", "cell__department").first())
         if station is None:
             raise ApiError("Unknown workstation.", code="not_found", status_code=404,
                            details={"field": "station"})
@@ -355,14 +368,9 @@ def _station_data(station):
     state = WorkstationState.objects.filter(station=station).select_related(
         "current_session").first()
     session = None if state is None else state.current_session
-    return {
-        "id": station.id,
-        "code": station.code,
-        "name": station.name,
-        "site": station.site_id,
-        "cell": station.cell_id,
-        "current_session": _session_data(session),
-    }
+    body = workstation_payload(station)
+    body["current_session"] = _session_data(session)
+    return body
 
 
 class JobListCreateView(_Page):

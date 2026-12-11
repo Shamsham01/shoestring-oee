@@ -3,6 +3,7 @@ import RequireAuth from './auth/RequireAuth'
 import { AREA_ROLES } from './auth/roles'
 import Layout from './components/Layout'
 import Admin from './pages/Admin'
+import SiteSetup from './pages/SiteSetup'
 import Dashboard from './pages/Dashboard'
 import Home from './pages/Home'
 import Login from './pages/Login'
@@ -18,6 +19,7 @@ export default function App() {
         <Route path="operator" element={<RequireAuth roles={AREA_ROLES.operator}><Operator /></RequireAuth>} />
         <Route path="dashboard" element={<RequireAuth roles={AREA_ROLES.dashboard}><Dashboard /></RequireAuth>} />
         <Route path="admin" element={<RequireAuth roles={AREA_ROLES.admin}><Admin /></RequireAuth>} />
+        <Route path="admin/setup" element={<RequireAuth roles={AREA_ROLES.admin}><SiteSetup /></RequireAuth>} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

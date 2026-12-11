@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { AREA_ROLES, hasAnyRole } from '../auth/roles'
-import { ADMIN_CRUMBS } from '../shell/adminNav'
+import { adminCrumbs } from '../shell/adminNav'
 import { useMatchMedia } from '../shell/media'
 import AdminSidebar from './AdminSidebar'
 import AppHeader from './AppHeader'
@@ -71,7 +71,7 @@ export default function Layout() {
           <AdminSidebar query={navQuery} open={sectionsOpen} onNavigate={closeIfNarrow} />
         )}
         <main id="main" className="ss-main">
-          {adminArea && <Breadcrumbs items={ADMIN_CRUMBS} />}
+          {adminArea && <Breadcrumbs items={adminCrumbs(pathname)} />}
           <Outlet />
         </main>
       </div>
