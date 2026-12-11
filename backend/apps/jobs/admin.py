@@ -9,6 +9,7 @@ class ProductionJobAdmin(admin.ModelAdmin):
                     "planned_quantity", "site")
     list_filter = ("site", "quantity_mode", "station")
     search_fields = ("job_number", "external_reference", "product__code")
+    readonly_fields = ("order",)
 
     def get_readonly_fields(self, request, obj=None):
         readonly = super().get_readonly_fields(request, obj)

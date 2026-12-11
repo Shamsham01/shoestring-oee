@@ -2,7 +2,7 @@
 
 For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
 
-> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in supervisor or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is at `/operator`.** A supervisor or administrator chooses the workstation for that device. An operator then selects a job, from the list, by search or by scanning its number, and presses Start. The screen does not start a job from a scan alone. The operator screen shows recorded interruption time while a job is paused or running, and a supervisor reviews those records at **Dashboard**. That time is recorded, not a confirmed availability loss. Downtime recording from sensors, the operator scrap and rework screen, shift calendars, Target Learning and OEE are not available yet. Scrap and rework can be recorded through the API (§9). Those items are described below so you can plan, and every such item is labelled **Planned**. Nothing labelled Planned can be configured yet.
+> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in supervisor or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is at `/operator`.** A supervisor or administrator chooses the workstation for that device. An operator then selects a job, from the list, by search or by scanning its number, and presses Start. The screen does not start a job from a scan alone. The operator screen shows recorded interruption time while a job is paused or running, and a supervisor reviews those records at **Dashboard**. That time is recorded, not a confirmed availability loss. Downtime recording from sensors, Target Learning and OEE are not available yet. Shift calendars are configured by an administrator (§7) and do not calculate Availability or OEE. Scrap and rework can be recorded through the API (§9). Items that are not built yet are labelled **Planned**. Nothing labelled Planned can be configured yet.
 
 Status labels used throughout:
 
@@ -48,7 +48,7 @@ Shoestring OEE records what happens on assembly cells (jobs started, paused, qua
 |---|---|---|
 | Operator | People on the shop floor | Sign in at `/operator`, select a job and record start, pause, quantity and completion |
 | Supervisor | Team leaders | Sign in, create jobs and run production commands through the API. Supervisor screens are still planned |
-| Administrator | Whoever configures the system | Sign in; see system status (database, version); import a product catalogue; create jobs and run production commands through the API; configure other master data in the Django admin |
+| Administrator | Whoever configures the system | Sign in; see system status (database, version); import a product catalogue; maintain the shift calendar; create jobs and run production commands through the API; configure other master data in the Django admin |
 | Reporting | People who only read reports | Sign in; dashboards arrive in Phase 9 |
 
 A product catalogue is imported at **Administration → Products → Import** (§5.3). Other master data (cells, operations, users and so on) is entered in the **Django admin** screens at `/django-admin/`, which need a separate admin account (§3.2).
@@ -367,18 +367,19 @@ In the Django admin: **Production jobs → Add**. A supervisor or administrator 
 | Planned cell | Where the job is expected to run | empty | Optional | None (the actual cell is recorded on each action) | – | `CELL-01` |
 | Assigned workstation | The workstation whose operators will see this job first | empty | When the job belongs to one workstation. It can still be started at another | None until production tracking | – | `ST-01` |
 | Quantity mode | Single unit (one item at a time) or batch | – | – | A batch gives one cycle-time sample; single units each give one (rule R1) | Batches entered as single units overstate the number of samples. After the job's first production event this field is read-only | `BATCH` |
-| Planned quantity | How many to make | 1, including for a single-unit job. 1 is the default, not a limit ([07 Decision 1](07-manufacturing-requirements.md#decision-1--single-unit-planned-quantity-was-c1-r1-r16)) | Before any production is recorded against the job | Progress and, later, ETA | Must be at least 1. After the first production event the field is read-only in this screen and the database refuses a change. Changing it during production is **Planned** (milestone 3b): until then, complete the job short with a reason or create a follow-up job | `40` |
-| External reference | Order or ERP number | empty | Optional | None | – | `SO-55120` |
+| Planned quantity | How many to make. This stored value is the original plan | 1, including for a single-unit job. 1 is the default, not a limit ([07 Decision 1](07-manufacturing-requirements.md#decision-1--single-unit-planned-quantity-was-c1-r1-r16)) | Before any production event. After that, a supervisor revises the current plan (§6.4). The original stays | Progress uses the current plan | Must be at least 1. After the first event the original is read-only. A revision below the quantity already processed is refused | `40` |
+| Production order | The commercial quantity this job belongs to, if any | empty | Set only when the job is created, and only through the API. Existing jobs stay unassigned | The order's allocated quantity includes this job's current plan | The job's product must be the order's product. The link cannot be moved later | `ORD-100` |
+| External reference | A free-text note. It is not the production order | empty | Optional | None | – | `SO-55120` |
 
 ### 6.2 Job behaviour options — Planned (Phase 3)
 
 | Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
 | Quantity entry method | Whether operators enter "units added" or "total so far" | Both allowed; "units added" shown first | Sites that count from a display totaliser prefer "total so far" | None; both produce the same totals | None (the system converts between them) | Show "total so far" first at a cell with a counter |
-| Planned quantity revisions | Supervisors can change the planned quantity during production, with a reason; the original is kept (rule R16) | Supervisors and administrators | – | Progress uses the new target | Allowing operators would let targets be changed without oversight (not offered) | Order increased from 40 to 48 |
+| Planned quantity revisions | Supervisors and administrators change the current plan during production, with a reason. The original is kept (rule R16). See §6.4 | Supervisors and administrators | When the commercial quantity changes | Progress uses the new target | Operators cannot revise. A plan below the quantity already processed is refused and nothing is stored | Order increased from 40 to 48 |
 | Completing below plan | The operator screen asks for a reason when the recorded quantity is below the plan. The job is flagged short-closed. The plan itself does not change | Allowed with a reason | – | Flagged jobs are visible in reports | – | Material shortage: 38 of 40 |
 
-Quantity entry (add units or total so far) and finishing below the plan are on the operator screen. Changing the planned quantity during production is not.
+Quantity entry (add units or total so far) and finishing below the plan are on the operator screen. Changing the current plan is the supervisor revision in §6.4, not an edit of the original quantity.
 
 ### 6.3 Operator screen — Implemented
 
@@ -399,17 +400,53 @@ Jobs are still created in the Django admin or by a supervisor or administrator t
 
 To give a tablet a different workstation, a supervisor or administrator signs in on that tablet and presses **Change workstation**. An operator does not see that button. Clearing the browser's saved data for the site also clears it (§2.5). There is nothing to reset in the database.
 
+### 6.4 Production orders and plan revisions — Implemented
+
+A production order is one commercial quantity for one product. Example: order `ORD-100` for product `WIDGET-A100`, original quantity 40, due date optional, priority optional. A supervisor or administrator creates it with `POST /api/v1/orders/`. `source` is `MANUAL` for an order typed here, or `SYSTEM` when the caller is recording an order that came from another system. The signed-in person is still the creator. There is no anonymous create.
+
+Jobs are the work. `POST /api/v1/jobs/` may include the order id. The job keeps its own number, operation, workstation, and plan. Two jobs, `J-24017` at `OP20` on `ST-01` and `J-24018` at another operation, can sit on `ORD-100`. Their plans are allocated quantity. They are not copies of the order's plan. A job created earlier, with no order, stays that way. Do not invent an order for it.
+
+The order's original quantity does not change. To change the current quantity, a supervisor or administrator sends `POST /api/v1/orders/{id}/planned-quantity/` with the new quantity and a reason, for example "Release increased" from 40 to 48. The same shape on `POST /api/v1/jobs/{id}/planned-quantity/` revises that job's current plan. Both calls need a signed-in session, the CSRF token, and an `Idempotency-Key`. Sending the same key again does not store a second revision. A plan below the quantity already processed is refused and stores nothing. An order cannot be revised below the sum of its jobs' current plans. Operators can read an order. They cannot create one or revise a plan. Reporting accounts cannot use these paths.
+
+`GET /api/v1/orders/{id}/quantity/` reports eight numbers. Original ordered and current ordered are the order's own quantities. Allocated is the sum of the jobs' current plans. Processed is what was made. Final accepted and scrap follow each job's quality policy, so a job on explicit confirmation and a job on Good by Default are not added as if they used one policy. Scrap is not treated as demand that has been met. Cancelled is 0; this screen has no cancel action and no automatic close. Outstanding is the current ordered quantity minus final accepted minus cancelled. Processed is shown beside that, and it is not the accepted figure.
+
+Django admin lists orders and revisions and does not edit them. Split, transfer, and merge are not available.
+
 ## 7. Shift Calendar Configuration
 
-**Planned (Phase 4 for the calendar, Phase 7 for its use in OEE).** Rules R5 and R8.
+**Implemented** for the calendar an administrator maintains. **Planned** for Availability, OEE, handover prompts, and shift attribution of quantities. Rules R5 and R8. The React administration screen is a follow-up. Configure the rows here through the API, or in the Django admin at `/django-admin/`. The operator screen does not edit the calendar and does not show an OEE number.
 
-| Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+Times are local wall-clock times in the site's time zone (`Site.time_zone`, an IANA name such as `Europe/London`). They are not stored as UTC clock times. A shift may finish on the next local date: a night shift from 22:00 to 06:00 ends at 06:00 the next morning. A spring-forward night is shorter. A fall-back night is longer. Effective dates say which version was in force. Editing a row does not rewrite production events.
+
+An assignment places one shift on the whole site, one department, one assembly area that already exists, or one workstation. A workstation with no assembly area is not given one. Precedence is workstation, then assembly area, then department, then site. The more specific assignment replaces the others for the local dates it covers, and the planned-time response names that assignment. Two assignments at the same level that disagree for the same instant are a conflict. A workstation with no assignment at any level is missing. Neither result invents planned minutes from a job.
+
+`GET /api/v1/calendar/planned/?workstation=<id>&start=<utc>&end=<utc>` returns `status` of `ok`, `missing`, or `conflict`, the winning `assignments`, and `segments`. `planned_minutes` is a number only when `status` is `ok`. It counts planned production and overtime. Breaks, holidays, and planned non-production are segments and are not included in that total. A signed-in operator, supervisor, or administrator may read it. Only an administrator may create or change calendar rows. The calls need a signed-in session and the CSRF token.
+
+| Path | What it stores |
+|---|---|
+| `POST /api/v1/calendar/shifts/` | Name, local start, local end, effective dates, working days (Monday is 1), and an optional rotation |
+| `POST /api/v1/calendar/assignments/` | The shift, and at most one of department, assembly area, or workstation. Empty means the whole site |
+| `POST /api/v1/calendar/breaks/` | A break inside one shift |
+| `POST /api/v1/calendar/holidays/` | Local dates with no planned production from the shift |
+| `POST /api/v1/calendar/overtime/` | Extra planned production in local time |
+| `POST /api/v1/calendar/non-production/` | Scheduled non-production. It is not a pause |
+| `POST /api/v1/calendar/exceptions/` | `CANCEL` or `REPLACE` for a temporary change. `REPLACE` needs a local start and end |
+
+The same paths accept `GET`, `PATCH`, and `DELETE`. `GET` on a collection returns `results`.
+
+| Setting | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
-| Shift patterns | Define working shifts per weekday in local time | None until set | When shifts change | Planned Production Time and shift reports come from it | Missing shifts make production appear "outside planned time" | Mon–Fri 06:00–14:00 and 14:00–22:00 |
-| Scheduled breaks | Breaks and meetings inside shifts | None | When break times change | Excluded from Planned Production Time | Unrecorded breaks show as lost time (low Availability) | 10:00–10:15, 12:00–12:30 |
-| Closed days | Holidays and shutdowns | None | Yearly | Excluded from Planned Production Time | – | 25–26 December |
-| Handover count prompt | Ask the incoming shift for the running total | Off | Batch work spanning shifts, to get output per shift | Makes per-shift output exact instead of "reported at completion" | Extra step for operators | On for a batch-heavy cell |
-| Who may attribute quantities to shifts | When it is known which shift made units entered later, these roles record it; the original entry is kept ([07 Decision 2](07-manufacturing-requirements.md#decision-2--cross-shift-quantities-was-c2-r3-r8)) | Supervisors and administrators | Rarely | Removes the "provisional" mark from affected shift OEE | Giving it to operators would let output be moved between shifts without oversight | A batch of 40 counted at completion: 25 to the early shift, 15 to the late shift |
+| Shift | Names the local window the site meant to be producing | None until an administrator creates one | When the pattern changes. Close the effective end and add a new row rather than rewriting history | Planned minutes come from this window. Availability is not calculated yet | Storing a UTC clock, or assuming a night shift ends on the start date, makes the length wrong on a daylight-saving night | Example Site, `Europe/London`, Night 22:00–06:00 |
+| Working days | ISO weekdays the shift can run. Monday is 1 | Monday to Friday, `[1, 2, 3, 4, 5]` | A site that works weekends | A Saturday with no working day is zero planned minutes, not a missing calendar | Leaving Sunday on by mistake plans production the site is closed | Days, Mon–Fri 06:00–14:00 |
+| Rotation | A simple cycle: an anchor date, a length in days, and the offsets that work, starting at 0 | Off. Working days alone | A crew that rotates, such as four days on and four off | Only the offsets in the cycle are planned | An anchor on the wrong weekday swaps the crews | Anchor Monday, length 8, on `[0, 1, 2, 3]` |
+| Assignment | Where the shift applies | One site assignment until a line differs | A bench that does not follow the site pattern | The named assignment wins. A missing workstation has no planned-minute total | Two different shifts on the same bench for the same hour is a conflict, and the total is withheld | Bench 1 uses 09:00–17:00; the site's 06:00–14:00 does not fill the morning |
+| Break | Time inside the shift that is not planned production | None | When meal or rest times change | Subtracted from planned minutes. It does not by itself change a recorded pause | A break outside the shift is refused | Lunch 12:00–12:30 |
+| Holiday | Whole local dates with no shift production | None | Once a year, and for a shutdown | The shift window is a holiday segment and planned minutes are 0 | Forgetting a shutdown makes that day look planned | 25–26 December |
+| Overtime | Extra planned production outside the usual shift | None | A scheduled Saturday or an extended evening | Added to planned minutes. It does not come from a job that happened to run long | Using it to describe a job that overran invents a plan the site did not make | Saturday 08:00–12:00 |
+| Planned non-production | A scheduled gap, such as a briefing | None | When the gap is on the calendar rather than a pause reason | Removed from planned minutes. An operator's pause reason still does not remove recorded time | Marking a breakdown here hides a loss once Availability exists | Briefing 10:00–10:15 |
+| Exception | Cancels a shift, or replaces its local hours, for a date range | None | Training, stocktake, or a one-off change of hours | `CANCEL` plans nothing that day. `REPLACE` uses the new local times | A cancel left open-ended removes the shift until someone notices | Stocktake cancels 2 February. Training replaces 06:00–14:00 with 08:00–12:00 |
+| Handover count prompt | Ask the incoming shift for the running total | Off | Not built. Batch work spanning shifts, when participation exists | Will make per-shift output exact instead of "reported at completion" | Extra step for operators | On for a batch-heavy cell. **Planned** |
+| Who may attribute quantities to shifts | When it is known which shift made units entered later, these roles record it; the original entry is kept ([07 Decision 2](07-manufacturing-requirements.md#decision-2--cross-shift-quantities-was-c2-r3-r8)) | Supervisors and administrators | Not built | Will remove the "provisional" mark from affected shift OEE | Giving it to operators would let output be moved between shifts without oversight | A batch of 40 counted at completion: 25 to the early shift, 15 to the late shift. **Planned** |
 
 Jobs are never closed automatically at the end of a shift.
 
@@ -427,7 +464,7 @@ In the Django admin: **Reason codes**, kind "Downtime". These rows are not inter
 
 ### 8.2 Pause reason codes — Implemented
 
-In the Django admin: **Reason codes**, kind "Pause". On the operator screen, Report downtime lists the reasons you have marked operator-selectable. The operator can skip and choose once later. The chosen reason is then fixed. The same rows are what `GET /api/v1/interruptions/` groups by. Each reason belongs to one of four fixed classifications. The classification is stored with the pause and stays `UNVERIFIED` until a calendar exists. Choosing a planned reason does not remove the time from the interruption total, and it does not change Availability, because Availability is not calculated.
+In the Django admin: **Reason codes**, kind "Pause". On the operator screen, Report downtime lists the reasons you have marked operator-selectable. The operator can skip and choose once later. The chosen reason is then fixed. The same rows are what `GET /api/v1/interruptions/` groups by. Each reason belongs to one of four fixed classifications. The classification is stored with the pause and stays `UNVERIFIED`. Choosing a planned reason does not remove the time from the interruption total. A shift calendar does not reclassify the pause, and Availability is not calculated.
 
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|

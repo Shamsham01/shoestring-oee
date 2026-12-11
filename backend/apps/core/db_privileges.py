@@ -27,15 +27,17 @@ from django.conf import settings
 from django.db import connection
 
 # Tables the runtime may only read and append to.
-APPEND_ONLY_TABLES = frozenset({"events_productionevent", "quality_policy"})
+APPEND_ONLY_TABLES = frozenset({
+    "events_productionevent", "quality_policy", "orders_productionorderrevision",
+})
 # Tables the runtime may only read.
 READ_ONLY_TABLES = frozenset({"django_migrations"})
 # Projection rows that must survive for the life of the job or workstation.
 # UPDATE stays, so a rebuild can still reset them. DELETE does not.
 NO_DELETE_TABLES = frozenset({"jobs_jobstate", "jobs_workstationstate"})
 # Apps whose tables hold production data that reporting tools may read.
-REPORTING_APP_LABELS = ("masterdata", "calendar", "jobs", "events", "downtime", "quality",
-                        "standards", "reporting")
+REPORTING_APP_LABELS = ("masterdata", "calendar", "orders", "jobs", "events", "downtime",
+                        "quality", "standards", "reporting")
 
 
 class PrivilegeError(Exception):

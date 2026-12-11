@@ -23,7 +23,7 @@ The milestone numbers in this document (M1 through M8) are this remaining-work s
 
 ## 1. Current status
 
-Reviewed from the models, command services, operator screen, and the Phase 3 design. Empty Django apps (`calendar`, `standards`, `downtime`, `accounts`, `core`) have no tables. The event-type list already reserves names for downtime, standards, and corrections; those names are not a working feature.
+Reviewed from the models, command services, operator screen, and the Phase 3 design. Empty Django apps (`standards`, `downtime`, `accounts`, `core`) have no tables. The `calendar` app stores the shift calendar. The event-type list already reserves names for downtime, standards, and corrections; those names are not a working feature.
 
 ### Implemented
 
@@ -40,12 +40,13 @@ Reviewed from the models, command services, operator screen, and the Phase 3 des
 | Basic supervisor reporting | Interruption summary and quality summary on the existing dashboard. These are recorded figures, not OEE |
 | PostgreSQL persistence | Events, projections, and `pgdata`. Backup, restore, and the transaction-id watermark exist |
 | Raspberry Pi Docker deployment | `docker-compose.pi.yml` and [12](12-raspberry-pi-pilot.md): project `shoestring-oee-pi`, localhost nginx, memory caps, no MQTT and no Grafana |
+| Shift calendar | Administrator rows in `calendar`: shifts, assignments, breaks, holidays, overtime, temporary exceptions, and planned non-production. Local wall-clock times use `Site.time_zone`. `GET /api/v1/calendar/planned/` returns segments and `ok`, `missing`, or `conflict`. It does not calculate Availability or OEE |
 
 Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework, React, Docker Compose, transactional commands, one current session per workstation and per job, personal login, site time zone (`Site.time_zone`, IANA), departments, assembly cells, workstations, products, families, operations, and reason codes. ARM64 images are already built in CI.
 
 ### Not fully implemented
 
-Simplified operator workflows, product-catalogue bulk import, schedule import, production-order management, job splitting, a named workstation-transfer policy, shift calendars, operator handover and participation, labour productivity, dynamic Target Learning, the OEE engine, ETA, advanced dashboards, and Power BI.
+Simplified operator workflows, schedule import, job splitting, a named workstation-transfer policy, operator handover and participation, labour productivity, dynamic Target Learning, the OEE engine, ETA, advanced dashboards, and Power BI. Shift calendars are implemented and are not an Availability figure.
 
 These names exist only as reserved event types or empty apps: `DOWNTIME_STARTED`, `DOWNTIME_ENDED`, `DOWNTIME_REASON_SET`, `STANDARD_PROPOSED`, `STANDARD_APPROVED`, `STANDARD_REVISED`, `EVENT_CORRECTED`, `EVENT_VOIDED`. The audited planned-quantity revision (rule R16, decision 3a-D1) is not built. After the first production event the planned quantity is locked. There is no `ProductionOrder` table. A job has an optional `external_reference` string and nothing else that groups jobs into an order.
 
@@ -225,6 +226,12 @@ The earlier plan below, including a product-to-operation table and a separate hi
 
 **Business objective.** A site can track one commercial quantity as an order, do the work as one or more jobs at one or more workstations, and still have a single processed total.
 
+**M3a status.** The order and the authorised plan revision are in one pull request. `ProductionOrder` is new. `ProductionJob.order` is nullable. Existing jobs are not given an order, and no event is rewritten. A job revision is a `PLAN_REVISED` event. An order revision is an append-only row. The original quantities stay. The current plan cannot fall below the quantity already processed, and an order's current plan cannot fall below the sum of its jobs' current plans. Two revisions of the same order lock the order row, so one does not overwrite the other. The same idempotency key stores one result.
+
+The quantity summary is computed, not stored as a second plan. `original_ordered` and `current_ordered` are the order's own columns. `allocated` is the sum of the jobs' current plans. `processed` is the sum of processed quantity and is not accepted quantity. `final_accepted` and `scrap` use each job's own quality policy (explicit confirmation or Good by Default). Scrap is not fulfilled demand. `cancelled` is 0. `outstanding` is `current_ordered - final_accepted - cancelled`. The earlier sketch that outstanding is the current plan minus processed is not the summary.
+
+Not in this pull request: schedule import, transfer, split, merge, automatic close, scan-to-start, calendars, Target Learning, and OEE. The schema leaves room for a later split of remaining plan by allowing many jobs on one order. It does not add a split command or a split column.
+
 **Definitions, matching the code that exists.**
 - A **production order** is the planned commercial quantity. It is new.
 - A **production job** is one execution of a product and operation with its own planned quantity and its own events. This is today's `ProductionJob`.
@@ -275,6 +282,8 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 **Complexity.** Large, delivered as the pull requests above. This is the highest-risk schema work in the plan.
 
 ### M4A – Shift calendars
+
+**Status.** Implemented in one pull request, stacked on M3a. One migration in the `calendar` app stores shifts, assignments, breaks, holidays, overtime, temporary exceptions, and planned non-production. Start and end are local wall-clock times; `Site.time_zone` is the IANA zone, and UTC instants are computed by the read model. A shift may cross midnight. `GET /api/v1/calendar/planned/?workstation=&start=&end=` returns planned segments and `ok`, `missing`, or `conflict`. Missing and conflict have no planned-minute total. Job duration is not an input. Workstation wins over assembly area, then department, then site, and the response names the winning assignment. Two assignments at the same level that disagree are `conflict`. Availability and OEE are not calculated. Operators cannot edit the calendar. The React administrator screen is a follow-up; this pull request does not restyle admin pages. The operator screen is unchanged and shows no OEE number. M4A-1, M4A-2, and M4A-3 below are that one pull request, because the milestone is one migration.
 
 **Business objective.** The site can say when it meant to be producing, so later Availability has a denominator that is not "whenever a job happened to be open".
 
@@ -588,7 +597,7 @@ M8 collects the operator-facing and administrator-facing set. Pieces that alread
 | Raspberry Pi | [12](12-raspberry-pi-pilot.md). Procedure unchanged by this plan |
 | Administrator | [08](08-admin-configuration-guide.md), including every new setting in the form in §7 |
 | Operator | [13](13-operator-guide.md), updated when M1 changes the words on the screen |
-| Shifts | New section, written with M4A, labelled with the calendar rules in §6.1 |
+| Shifts | [08 §7](08-admin-configuration-guide.md#7-shift-calendar-configuration), written with M4A and labelled with the calendar rules in §6.1. The React screen is a follow-up |
 | Target Learning | New section, written with M5, including manual approval and Learning Mode |
 | OEE | New section, written with M6, with the four formulas and the not-available cases |
 | Import templates | Synthetic CSV headers for catalogue and schedule, written with M2 |

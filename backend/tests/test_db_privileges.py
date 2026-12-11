@@ -78,6 +78,20 @@ def test_runtime_cannot_modify_events(stored_event, statement):
         run(APP_ROLE, (statement,))
 
 
+def test_runtime_cannot_modify_order_revisions(db_roles):
+    # The flag does not grant a privilege the role does not have. UPDATE and
+    # DELETE of a revision are rejected before the append-only trigger runs.
+    for statement in (
+        "UPDATE orders_productionorderrevision SET quantity = quantity",
+        "DELETE FROM orders_productionorderrevision",
+        "TRUNCATE orders_productionorderrevision",
+    ):
+        with pytest.raises(errors.InsufficientPrivilege):
+            run(APP_ROLE,
+                ("SELECT set_config('shoestring_oee.allow_event_maintenance', 'on', true)",),
+                (statement,))
+
+
 def test_runtime_cannot_use_the_maintenance_flag_to_bypass_the_trigger(stored_event):
     # Any role may set a custom setting, so the flag alone must not be enough:
     # the missing UPDATE/DELETE privilege stops the statement before the trigger runs.

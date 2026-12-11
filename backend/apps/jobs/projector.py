@@ -17,7 +17,7 @@ import uuid
 
 from django.db.models import Q
 
-from apps.events.models import ProductionEvent
+from apps.events.models import EventType, ProductionEvent
 from apps.jobs.models import (
     JobState,
     JobStatus,
@@ -57,6 +57,12 @@ class JobsProjector:
         reset_locked(job_ids, station_ids)
 
     def apply(self, event) -> None:
+        # A plan revision has no session, so it is not a production fold. It still
+        # moves the current plan, and a rebuild must do the same. The original
+        # planned_quantity column is not written.
+        if event.event_type == EventType.PLAN_REVISED:
+            _apply_plan_revision(event)
+            return
         if not is_service_event(event):
             return
         if event.job_sequence is None or event.station_sequence is None:
@@ -86,6 +92,32 @@ class JobsProjector:
             raise ProjectionInconsistent(
                 "The event history does not match the production state machine.") from exc
         _write(state, event, job_state)
+
+
+def authorised_job_plan(job) -> int:
+    """The original plan, or the latest PLAN_REVISED payload. Events are not rewritten."""
+    payload = (ProductionEvent.objects.filter(job_id=job.pk, event_type=EventType.PLAN_REVISED)
+               .order_by("-sequence").values_list("payload", flat=True).first())
+    if payload is None:
+        return job.planned_quantity
+    quantity = payload.get("planned_quantity") if isinstance(payload, dict) else None
+    if type(quantity) is not int or quantity < 1:
+        raise ProjectionInconsistent("A plan revision does not name a whole-number plan.")
+    return quantity
+
+
+def _apply_plan_revision(event) -> None:
+    if event.job_id is None:
+        raise ProjectionInconsistent("A plan revision names a job.")
+    try:
+        row = JobState.objects.select_related("job").get(job_id=event.job_id)
+    except JobState.DoesNotExist as exc:
+        raise ProjectionInconsistent(
+            "A plan revision refers to a job with no state row.") from exc
+    plan = authorised_job_plan(row.job)
+    if row.current_planned_quantity != plan:
+        row.current_planned_quantity = plan
+        row.save(update_fields=["current_planned_quantity"])
 
 
 def is_service_event(event) -> bool:
@@ -188,7 +220,7 @@ def reset_locked(job_ids, station_ids) -> None:
     ).update(current_session=None, last_event=None, last_event_at=None, last_station_sequence=0)
     for row in JobState.objects.filter(job_id__in=job_ids).select_related("job"):
         row.status = JobStatus.NOT_STARTED
-        row.current_planned_quantity = row.job.planned_quantity
+        row.current_planned_quantity = authorised_job_plan(row.job)
         row.processed_total = 0
         row.current_session = None
         row.first_started_at = None

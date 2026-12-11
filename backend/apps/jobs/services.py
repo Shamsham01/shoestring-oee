@@ -99,8 +99,15 @@ class CommandResult:
 
 def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
                product_id, operation_id, quantity_mode, planned_quantity=None,
-               station_id=None, cell_id=None, external_reference: str = "") -> CommandResult:
-    """Create one job. This is master data, not an event. The plan is not revised later."""
+               station_id=None, cell_id=None, external_reference: str = "",
+               order_id=None) -> CommandResult:
+    """Create one job. This is master data, not an event.
+
+    The original plan is not edited here. An authorised revision is a separate
+    command. ``order_id`` is included in the idempotency fingerprint only when
+    the request names an order, so a retry of a job created without one still
+    matches.
+    """
     _require_actor(actor)
     _require_creator(actor)
     key = _check_key(idempotency_key)
@@ -125,22 +132,47 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
         planned = engine.resolve_planned_quantity(mode, planned_quantity, production_limits())
     except engine.Rejected as exc:
         raise _from_engine(exc) from exc
-    fingerprint = _fingerprint({
+    if order_id is not None:
+        order_id = _uuid(order_id, "order")
+    fingerprint_fields = {
         "command": "create_job", "user_id": str(actor.user.pk), "site_id": str(site_id),
         "job_number": job_number.strip(), "product_id": str(product.pk),
         "operation_id": str(operation.pk), "station_id": str(station.pk),
         "cell_id": str(cell.pk) if cell else None, "quantity_mode": str(quantity_mode),
         "planned_quantity": planned_quantity, "external_reference": external_reference,
-    })
+    }
+    if order_id is not None:
+        fingerprint_fields["order_id"] = str(order_id)
+    fingerprint = _fingerprint(fingerprint_fields)
     existing = ProductionJob.objects.filter(creation_key=key).first()
     if existing is not None:
         return _replay_job(existing, fingerprint)
     try:
         with transaction.atomic():
+            from apps.orders.quantities import allocated_and_processed
+            from apps.orders.services import lock_order_for_job, lock_order_jobs
             from apps.quality.policy import policy_for_new_job
+            order = None
+            if order_id is not None:
+                order = lock_order_for_job(order_id)
+                if order.site_id != site_id or order.product_id != product.pk:
+                    raise ApiError(
+                        "The job's product and site must match the production order.",
+                        code="order_mismatch", status_code=409, details={"field": "order"})
+                lock_order_jobs(order.pk)
+                allocated, _processed = allocated_and_processed(order.pk)
+                if allocated + planned > order.current_planned_quantity:
+                    raise ApiError(
+                        "The jobs would be planned for more than the order.",
+                        code="plan_exceeds_order", status_code=409,
+                        details={
+                            "allocated": allocated,
+                            "order_plan": order.current_planned_quantity,
+                            "job_plan": planned,
+                        })
             job = ProductionJob.objects.create(
                 site_id=site_id, job_number=job_number.strip(), product=product,
-                operation=operation, station=station, cell=cell,
+                operation=operation, station=station, cell=cell, order=order,
                 quantity_mode=mode.value,
                 planned_quantity=planned, external_reference=external_reference,
                 creation_key=key, creation_fingerprint=fingerprint,
@@ -156,6 +188,91 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
                            code="job_number_exists", status_code=409) from exc
         raise
     return CommandResult(created=True, job=job, session=None, events=())
+
+
+def revise_job_plan(*, actor: Actor, idempotency_key: str, job_id, quantity, reason: str,
+                    now=None) -> CommandResult:
+    """Append a PLAN_REVISED event. The job's original planned quantity stays."""
+    _require_actor(actor)
+    if not actor.has_role("supervisor", "administrator"):
+        raise ApiError("You are not allowed to revise a planned quantity.",
+                       code="permission_denied", status_code=403)
+    key = _check_key(idempotency_key)
+    job_id = _uuid(job_id, "job")
+    if type(quantity) is not int or not 1 <= quantity <= 2_147_483_647:
+        raise _invalid("Quantity must be a whole number of at least 1.", field="quantity")
+    if not isinstance(reason, str) or any(ord(char) < 32 for char in reason):
+        raise _invalid("A reason is required.", field="reason")
+    why = reason.strip()
+    if not why or len(why) > 200:
+        raise _invalid("A reason is required.", field="reason")
+    fingerprint = _request_fingerprint("revise_job_plan", actor, {
+        "job_id": str(job_id), "quantity": quantity, "reason": why,
+    })
+    if not ProductionJob.objects.filter(pk=job_id).exists():
+        raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
+    order_id = ProductionJob.objects.filter(pk=job_id).values_list("order_id", flat=True).get()
+    try:
+        with transaction.atomic():
+            from apps.orders.quantities import allocated_and_processed
+            from apps.orders.services import lock_order_for_job, lock_order_jobs
+            order = lock_order_for_job(order_id) if order_id is not None else None
+            if order is not None:
+                lock_order_jobs(order.pk)
+            _lock_jobs([job_id])
+            job = ProductionJob.objects.select_related("site", "product", "operation").get(
+                pk=job_id)
+            state = JobState.objects.get(job_id=job.pk)
+            existing = ProductionEvent.objects.filter(idempotency_key=key).first()
+            if existing is not None:
+                if (existing.payload or {}).get("command_fingerprint") != fingerprint:
+                    raise IdempotencyConflict(details={"event_id": str(existing.id)})
+                return CommandResult(created=False, job=job, session=None, events=(existing,))
+            if quantity == state.current_planned_quantity:
+                raise ApiError("The planned quantity is already that value.",
+                               code="plan_unchanged", status_code=400,
+                               details={"field": "quantity"})
+            if quantity < state.processed_total:
+                raise ApiError(
+                    "The planned quantity cannot be below the quantity already processed.",
+                    code="plan_below_processed", status_code=409,
+                    details={"processed": state.processed_total, "quantity": quantity})
+            if order is not None:
+                allocated, _processed = allocated_and_processed(order.pk)
+                others = allocated - state.current_planned_quantity
+                if others + quantity > order.current_planned_quantity:
+                    raise ApiError(
+                        "The jobs would be planned for more than the order.",
+                        code="plan_exceeds_order", status_code=409,
+                        details={
+                            "allocated": others,
+                            "order_plan": order.current_planned_quantity,
+                            "quantity": quantity,
+                        })
+            moment = now or timezone.now()
+            if moment.tzinfo is None:
+                raise _invalid("The server clock must be timezone-aware.", field="occurred_at")
+            result = record_event(
+                idempotency_key=key, event_type="PLAN_REVISED", schema_version=1,
+                occurred_at=moment, source="SUPERVISOR_UI", site=job.site,
+                recorded_by=actor.user, job=job, product=job.product, operation=job.operation,
+                payload={
+                    "planned_quantity": quantity,
+                    "previous_quantity": state.current_planned_quantity,
+                    "reason": why,
+                    "command_fingerprint": fingerprint,
+                })
+    except IntegrityError as exc:
+        message = str(exc)
+        if "already processed" in message or "below the quantity already processed" in message:
+            raise ApiError(
+                "The planned quantity cannot be below the quantity already processed.",
+                code="plan_below_processed", status_code=409) from exc
+        if "more than the order" in message:
+            raise ApiError("The jobs would be planned for more than the order.",
+                           code="plan_exceeds_order", status_code=409) from exc
+        raise
+    return CommandResult(created=result.created, job=job, session=None, events=(result.event,))
 
 
 def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,

@@ -11,8 +11,9 @@ Invariants kept by `decide` (and checked by the tests):
 - at most one current (ACTIVE or PAUSED) session per workstation and per job;
 - sessions never overlap in time at a workstation or for a job, so workstation
   time is never counted twice and never split (Decision 4);
-- quantities only grow, and the planned quantity is never changed here
-  (revisions are milestone 3b; Phase 3a decision D1);
+- quantities only grow, and the planned quantity is never changed here.
+  An authorised revision is a PLAN_REVISED event. The projector stores it on
+  the current plan, and this engine reads that current plan;
 - every pause starts as UNKNOWN_INTERRUPTION with classification status
   UNVERIFIED, because no production calendar exists to verify it (decision D2);
 - a reason, once set on a pause, is not changed (corrections are 3b; decision D3);
