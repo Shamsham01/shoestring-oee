@@ -37,9 +37,14 @@ def _days(site, station=None):
     return row
 
 
+def _key():
+    return uuid.uuid4().hex
+
+
 def _running(site, job, user, station):
     actor = Actor(user)
-    return start_job(actor=actor, job_id=job.pk, station_id=station.pk)
+    return start_job(
+        actor=actor, idempotency_key=_key(), job_id=job.pk, station_id=station.pk)
 
 
 def _uncertain_interval(site, job, make_user, *, tag=""):
