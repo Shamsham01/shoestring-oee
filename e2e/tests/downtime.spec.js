@@ -21,7 +21,7 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
   await expect(page.getByRole('heading', { name: 'Downtime in progress' })).toBeVisible()
   await expect(page.getByText('Reason: Waiting for material')).toBeVisible()
   await expect(page.getByTestId('current-interruption')).toBeVisible()
-  await expect(page.getByText('Classification is unverified.')).toBeVisible()
+  await expect(page.getByText('counts against availability and True OEE')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Resume production' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Resume production' }).click()
@@ -37,7 +37,7 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
   await signIn(page, 'e2e-sup')
   await page.getByRole('link', { name: 'Dashboard' }).click()
   await expect(page.getByRole('heading', { name: 'Recorded interruptions' })).toBeVisible()
-  await expect(page.getByText('These are pauses recorded with pause and resume.')).toBeVisible()
+  await expect(page.getByText('counts against availability immediately')).toBeVisible()
   await expect(page.getByRole('cell', { name: 'E2E-DOWN' })).toBeVisible()
   await page.locator('#filter-job').fill('E2E-DOWN')
   await page.getByRole('button', { name: 'Apply filters' }).click()

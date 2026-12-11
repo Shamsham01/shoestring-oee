@@ -20,7 +20,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await startJob(page)
   await expect(page.getByText('Running')).toBeVisible()
   await expect(page.getByTestId('recorded-elapsed')).toBeVisible()
-  await expect(page.getByText('not a confirmed availability loss')).toBeVisible()
+  await expect(page.getByText('Coded unplanned downtime counts against availability')).toBeVisible()
   const oee = page.getByTestId('run-oee')
   await expect(oee).toContainText('Not available')
   await expect(oee).not.toContainText('%')
