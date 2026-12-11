@@ -1,0 +1,430 @@
+/* Administration screens. Colours come from the shared tokens, including dark mode. */
+
+.adm-page {
+  container: adm / inline-size;
+  display: grid;
+  gap: 1rem;
+}
+
+.adm-intro h1 {
+  margin: 0;
+}
+
+.adm-intro p,
+.adm-lead {
+  margin: 0.3rem 0 0;
+  color: var(--ss-text-secondary);
+}
+
+.adm-card,
+.adm-status,
+.adm-rules {
+  background: var(--ss-card);
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  box-shadow: var(--ss-shadow);
+}
+
+.adm-card,
+.adm-status {
+  padding: 1.1rem 1.2rem 1.2rem;
+}
+
+.adm-card h2,
+.adm-card h3,
+.adm-status-title {
+  margin: 0;
+}
+
+.adm-card h3 {
+  margin-top: 1rem;
+  font-size: 1rem;
+}
+
+.adm-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.adm-status-title {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-size: 1rem;
+}
+
+.adm-status-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  background: var(--ss-accent-soft);
+  color: var(--ss-primary);
+}
+
+:root[data-theme="dark"] .adm-status-icon {
+  color: var(--ss-link);
+}
+
+.adm-status-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  margin: 0;
+}
+
+.adm-status-list > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 8rem;
+  padding-inline-start: 1.25rem;
+  border-inline-start: 1px solid var(--ss-border);
+}
+
+.adm-status-list dt {
+  color: var(--ss-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.adm-status-list dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+.adm-debug {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 650;
+}
+
+.adm-debug-track {
+  position: relative;
+  width: 2.25rem;
+  height: 1.25rem;
+  border-radius: 999px;
+  background: var(--ss-idle);
+}
+
+.adm-debug-track::after {
+  content: "";
+  position: absolute;
+  top: 0.15rem;
+  left: 0.15rem;
+  width: 0.95rem;
+  height: 0.95rem;
+  border-radius: 999px;
+  background: var(--ss-card);
+}
+
+.adm-debug.is-on .adm-debug-track {
+  background: var(--ss-good);
+}
+
+.adm-debug.is-on .adm-debug-track::after {
+  left: auto;
+  right: 0.15rem;
+}
+
+.adm-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.adm-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.9rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-card);
+}
+
+.adm-step.is-current {
+  border-color: var(--ss-primary);
+  box-shadow: inset 0 0 0 1px var(--ss-primary);
+}
+
+.adm-step h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.adm-step p,
+.adm-step label {
+  margin: 0;
+  color: var(--ss-text-secondary);
+  font-size: 0.875rem;
+}
+
+.adm-step label {
+  display: block;
+  color: var(--ss-text);
+  font-weight: 600;
+}
+
+.adm-step input[type="file"] {
+  width: 9.5rem;
+  max-width: 100%;
+  color: transparent;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.adm-step input[type="file"]::file-selector-button {
+  margin: 0;
+  border: 1px solid var(--ss-border-strong);
+  border-radius: 8px;
+  background: var(--ss-card);
+  color: var(--ss-text);
+  padding: 0.4rem 0.75rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.adm-step input[type="file"]:focus-visible {
+  outline: 3px solid var(--ss-focus);
+  outline-offset: 2px;
+}
+
+#catalogue-file-help {
+  overflow-wrap: anywhere;
+}
+
+.adm-step .btn {
+  margin-top: auto;
+}
+
+.adm-step-mark {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 999px;
+  background: var(--ss-idle-bg);
+  color: var(--ss-text-secondary);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.adm-step-mark.is-current,
+.adm-step-mark.is-done {
+  background: var(--ss-primary);
+  color: var(--ss-on-primary);
+}
+
+.adm-rules {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.85rem 1rem;
+  background: var(--ss-accent-soft);
+  border-color: transparent;
+}
+
+.adm-rules p {
+  margin: 0;
+}
+
+.adm-rules-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  color: var(--ss-primary);
+}
+
+:root[data-theme="dark"] .adm-rules-icon {
+  color: var(--ss-link);
+}
+
+.adm-split {
+  display: grid;
+  gap: 1rem;
+}
+
+.adm-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.adm-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.75rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.adm-count-n {
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-note,
+.adm-families {
+  color: var(--ss-text-secondary);
+}
+
+.adm-table-wrap {
+  overflow: auto;
+  max-block-size: min(32rem, 70vh);
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+}
+
+.adm-table-wrap:focus-visible {
+  outline: 3px solid var(--ss-focus);
+  outline-offset: 2px;
+}
+
+.adm-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--ss-card);
+}
+
+.adm-table caption {
+  caption-side: bottom;
+  padding: 0.65rem 0.85rem 0.75rem;
+  color: var(--ss-text-secondary);
+  text-align: start;
+}
+
+.adm-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--ss-card);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ss-text-secondary);
+  text-align: start;
+}
+
+.adm-table :where(th, td) {
+  padding: 0.8rem 0.85rem;
+  border-bottom: 1px solid var(--ss-border);
+  vertical-align: middle;
+  background: var(--ss-card);
+  text-align: start;
+}
+
+.adm-table td {
+  overflow-wrap: break-word;
+}
+
+.adm-preview .adm-table {
+  min-width: 42rem;
+}
+
+.adm-preview .adm-table thead th,
+.adm-preview .adm-table td.ss-mono {
+  white-space: nowrap;
+}
+
+.adm-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+}
+
+.adm-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.adm-results .ss-badge {
+  white-space: normal;
+  text-align: start;
+}
+
+@container adm (min-width: 62rem) {
+  .adm-split:has(.adm-preview) {
+    grid-template-columns: minmax(0, 1.6fr) minmax(17rem, 0.75fr);
+    align-items: start;
+  }
+}
+
+@container adm (max-width: 56rem) {
+  .adm-steps {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@container adm (max-width: 32rem) {
+  .adm-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .adm-status-list > div {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+
+@container (max-width: 40rem) {
+  .adm-table-wrap .adm-table caption {
+    caption-side: top;
+  }
+
+  .adm-table-wrap thead {
+    display: none;
+  }
+
+  .adm-table-wrap tr {
+    display: block;
+    padding: 0.35rem 0;
+    border-bottom: 1px solid var(--ss-border);
+  }
+
+  .adm-table-wrap :where(th, td) {
+    display: block;
+    border-bottom: 0;
+    padding: 0.2rem 0.85rem;
+  }
+
+  .adm-table-wrap tbody th {
+    position: static;
+    font-weight: 700;
+  }
+
+  .adm-table-wrap :is(td, tbody th[data-label])::before {
+    content: attr(data-label) ": ";
+    font-weight: 600;
+    color: var(--ss-text-secondary);
+  }
+}
+
+@media (forced-colors: active) {
+  .adm-step.is-current,
+  .adm-card,
+  .adm-status,
+  .adm-table-wrap {
+    border: 1px solid CanvasText;
+  }
+}
