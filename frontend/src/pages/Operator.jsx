@@ -44,6 +44,11 @@ import { quantityWithUnit, unitLabel } from '../lib/uom'
 import '../operator/operator.css'
 
 const SUPERVISOR = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
+const OPERATOR_LIVE_MS = 12_000
+
+function operatorLiveInterval(mode) {
+  return mode === 'active' || mode === 'paused' ? OPERATOR_LIVE_MS : false
+}
 
 function applyResult(queryClient, station, result) {
   if (!result?.job) return
@@ -169,6 +174,14 @@ export default function Operator() {
     queryKey: ['station', station?.id],
     queryFn: ({ signal }) => api.station(station.id, signal),
     enabled: Boolean(station?.id) && !showPicker,
+    refetchInterval: (q) => {
+      const detailRow = q.state.data
+      const session = detailRow?.current_session
+      if (!session || session.job !== selectedId) return false
+      const live = session.state === 'PAUSED' || session.state === 'ACTIVE'
+      return live ? OPERATOR_LIVE_MS : false
+    },
+    refetchIntervalInBackground: false,
   })
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
@@ -201,6 +214,12 @@ export default function Operator() {
     queryKey: ['job', selectedId],
     queryFn: ({ signal }) => api.job(selectedId, signal),
     enabled: Boolean(selectedId),
+    refetchInterval: (q) => {
+      const j = q.state.data
+      if (!j || !station?.id) return false
+      return operatorLiveInterval(panelMode(j, stationQuery.data))
+    },
+    refetchIntervalInBackground: false,
   })
   const historyQuery = useQuery({
     queryKey: ['events', selectedId],
@@ -237,7 +256,8 @@ export default function Operator() {
     queryKey: ['job-time', selectedId],
     queryFn: ({ signal }) => api.jobTime(selectedId, signal),
     enabled: Boolean(selectedId) && Boolean(job) && job.status !== 'NOT_STARTED',
-    refetchInterval: mode === 'active' || mode === 'paused' ? 5000 : false,
+    refetchInterval: operatorLiveInterval(mode) || false,
+    refetchIntervalInBackground: false,
   })
   const interruptionsQuery = useQuery({
     queryKey: ['interruptions', selectedId],
@@ -265,6 +285,8 @@ export default function Operator() {
     queryKey: ['learning', selectedId],
     queryFn: ({ signal }) => api.learningJob(selectedId, signal),
     enabled: Boolean(selectedId) && Boolean(job),
+    refetchInterval: operatorLiveInterval(mode),
+    refetchIntervalInBackground: false,
   })
   const shiftReady = Boolean(station?.id) && !showPicker
   const suggestionQuery = useQuery({
@@ -289,8 +311,12 @@ export default function Operator() {
       selectedId, station.id, performanceScope, signal,
     ),
     enabled: Boolean(selectedId) && Boolean(job) && Boolean(station?.id),
-    refetchInterval: mode === 'active' || mode === 'paused' ? 15000 : false,
+    refetchInterval: operatorLiveInterval(mode),
+    refetchIntervalInBackground: false,
   })
+
+  const performanceLiveRefreshing = (mode === 'active' || mode === 'paused')
+    && performanceQuery.isFetching
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
   const waiting = commands.items.length
@@ -843,6 +869,7 @@ export default function Operator() {
               learning={learningQuery.data}
               performancePanel={performanceQuery.data}
               performanceFailed={performanceQuery.isError}
+              performanceLiveRefreshing={performanceLiveRefreshing}
               performanceScope={performanceScope}
               onPerformanceScope={setPerformanceScope}
               onReworkTime={async (path) => {
@@ -1354,7 +1381,7 @@ function JobPanel({
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
   qualityEventsLoading,
   qualityReasons, qualityReasonsError, learning, onReworkTime,
-  performancePanel, performanceFailed, performanceScope, onPerformanceScope,
+  performancePanel, performanceFailed, performanceLiveRefreshing, performanceScope, onPerformanceScope,
 }) {
   const reworkAction = QUALITY_ACTIONS.rework_required
   const explicitPolicy = quality && !goodByDefault(quality)
@@ -1402,6 +1429,7 @@ function JobPanel({
         <RunPerformancePanel
           panel={performancePanel}
           failed={performanceFailed}
+          liveRefreshing={performanceLiveRefreshing}
           scope={performanceScope}
           onScopeChange={onPerformanceScope}
           unitOfMeasure={unitLabel(job)}
