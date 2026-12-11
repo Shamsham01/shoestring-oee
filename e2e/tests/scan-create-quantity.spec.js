@@ -8,7 +8,7 @@ test('scanning an item barcode accepts a planned quantity before start', async (
   await page.locator('#scan-job').press('Enter')
   await expect(page.getByRole('heading', { name: 'WIDGET-A100' })).toBeVisible()
   await expect(page.getByText('Description')).toBeVisible()
-  await expect(page.getByLabel('Planned quantity')).toBeVisible()
+  await expect(page.locator('#scan-planned-quantity')).toBeVisible()
   const created = page.waitForResponse((response) => (
     response.request().method() === 'POST' && response.url().includes('/jobs/from-scan/')
   ))
