@@ -328,7 +328,7 @@ An **item number** identifies the product. It is stored as the product code, whi
 
 | Column | Required | What it does |
 |---|---|---|
-| `item_number` | Yes | The product code. 1–64 characters: letters, digits, and `.` `_` `-` `/`. It must start with a letter or digit. It is never changed by a later import. |
+| `item_number` | Yes | The product code. 1–64 printable characters (letters, digits, spaces, and common ERP symbols such as `+` `/` `&` `#` `(` `)` `*`). No line breaks or other control characters. It is never changed by a later import. |
 | `description` | Yes | Up to 500 characters. The short name shown on the operator screen is the first 160 characters. A longer description is a warning, not an error. |
 | `product_family` | No | A commercial family label (up to 64 characters, with spaces and common punctuation such as `&` and parentheses). A missing column, or a blank cell, leaves a new product unassigned and does not change a family already stored on a product. |
 | `product_family_description` | No | Used only when this file creates that family. An existing family's name is not rewritten. A description with no family code is ignored. |

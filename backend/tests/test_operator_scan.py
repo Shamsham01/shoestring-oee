@@ -79,6 +79,18 @@ def _start(actor, station, product, code, quantity=None, target="item", order=No
 
 
 @pytest.mark.django_db
+def test_scan_resolves_item_code_with_plus_and_starts_a_job(site, operator, station, operation):
+    product = Product.objects.create(
+        site=site, code="WM+902", name="Watson part", quantity_mode="SINGLE_UNIT")
+    resolved = resolve_scan(code="WM+902", station_id=station.pk)
+    assert resolved.outcome == "item"
+    assert resolved.product.pk == product.pk
+    result = _start(operator, station, product, "WM+902")
+    assert result.created is True and result.started is True
+    assert ProductionJob.objects.get(pk=result.job.pk).product_id == product.pk
+
+
+@pytest.mark.django_db
 def test_operator_scan_of_a_single_unit_item_creates_and_starts(
         operator, station, operation, unit):
     resolved = resolve_scan(code="B100", station_id=station.pk)

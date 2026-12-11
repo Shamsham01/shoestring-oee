@@ -134,9 +134,9 @@ def test_missing_columns_bad_item_numbers_and_duplicate_rows_commit_nothing(make
     assert missing.status_code == 200
     assert missing.json()["committable"] is False
     assert "description" in missing.json()["samples"]["errors"][0]["message"]
-    bad_text = "item_number,description\n,Missing\nBAD ITEM,Spaces\n" + ("A" * 65) + ",Long\n"
+    bad_text = "item_number,description\n,Missing\n" + ("A" * 65) + ",Long\n"
     bad = preview(client, bad_text)
-    assert bad.json()["errors"] == 3
+    assert bad.json()["errors"] == 2
     assert bad.json()["committable"] is False
     duplicated = "item_number,description\nSYN-DUP,First\nSYN-DUP,Second\n"
     refused = commit(client, duplicated, key="catalogue-dup")
@@ -259,6 +259,51 @@ def test_same_key_replays_and_a_different_file_conflicts(make_user, site):
     other = commit(client, "item_number,description\nSYN-OTHER,Other\n", key="catalogue-same-key")
     assert other.status_code == 409
     assert Product.objects.filter(code="SYN-OTHER").count() == 0
+
+
+def test_erp_item_numbers_with_symbols_csv_xlsx_and_product_lookup(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    rows = [
+        ("WM+100", "Pump with plus"),
+        ("A/B&C", "Slash ampersand"),
+        ("PART#1", "Hash symbol"),
+        ("X(Y)*Z", "Parens and star"),
+        ("BAD ITEM", "Spaces in code"),
+    ]
+    lines = ["item_number,description\n"] + [f"{code},{text}\n" for code, text in rows]
+    shown = preview(client, "".join(lines))
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["committable"] is True
+    assert body["errors"] == 0
+    assert body["created"] == len(rows)
+    stored = commit(client, "".join(lines), key="catalogue-erp-symbols")
+    assert stored.status_code == 201, stored.content
+    for code, text in rows:
+        product = Product.objects.get(code=code)
+        assert product.description == text
+    lookup = client.get("/api/v1/products/lookup/", {"code": "WM+100"})
+    assert lookup.status_code == 200, lookup.content
+    assert lookup.json()["code"] == "WM+100"
+    item = client.get("/api/v1/products/item/", {"code": "A/B&C"})
+    assert item.status_code == 200, item.content
+    assert item.json()["product"]["code"] == "A/B&C"
+    xlsx_rows = [
+        ["item_number", "description"],
+        ["PLUS+XLS", "From Excel"],
+    ]
+    assert commit_upload(client, xlsx_file(xlsx_rows), key="catalogue-plus-xlsx").status_code == 201
+    assert Product.objects.get(code="PLUS+XLS").description == "From Excel"
+
+
+def test_item_number_rejects_control_characters(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = "item_number,description\nA\x01B,Broken\n"
+    shown = preview(client, text)
+    assert shown.json()["errors"] == 1
+    assert shown.json()["committable"] is False
 
 
 def test_cp1252_csv_imports_without_utf8_error(make_user, site):
