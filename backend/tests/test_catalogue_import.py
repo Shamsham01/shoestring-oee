@@ -124,6 +124,7 @@ def test_two_column_file_creates_an_unassigned_product_and_preview_does_not_writ
     assert product.description == "Synthetic widget 100"
     assert product.family_id is None
     assert product.is_active is True
+    assert product.quantity_mode == "BATCH"
     assert CatalogueImport.objects.get().created_count == 1
 
 

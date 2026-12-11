@@ -149,7 +149,7 @@ class Product(SiteScopedModel):
     quantity_mode = models.CharField(
         max_length=16,
         choices=[("SINGLE_UNIT", "Single unit"), ("BATCH", "Batch")],
-        default="SINGLE_UNIT",
+        default="BATCH",
         help_text="How an operator job for this item is planned. Single-unit jobs start at "
                   "quantity 1. Batch jobs ask for a quantity.")
     unit_cost = models.DecimalField(

@@ -120,6 +120,21 @@ def test_repeat_scan_selects_the_open_job_and_does_not_start_again(
 
 
 @pytest.mark.django_db
+def test_a_product_without_an_explicit_mode_defaults_to_batch_and_accepts_a_quantity(
+        operator, station, operation, site):
+    imported = Product.objects.create(
+        site=site, code="033.3411.000", name="Imported part", barcode="033.3411.000")
+    assert imported.quantity_mode == "BATCH"
+    resolved = resolve_scan(code="033.3411.000", station_id=station.pk)
+    assert resolved.outcome == "item"
+    assert resolved.quantity_mode == "BATCH"
+    assert resolved.suggested_quantity == 1
+    created = _start(operator, station, imported, "033.3411.000", quantity=25)
+    assert created.job.planned_quantity == 25
+    assert created.job.quantity_mode == "BATCH"
+
+
+@pytest.mark.django_db
 def test_a_batch_item_needs_a_quantity_and_a_repeat_does_not_add_a_job(
         operator, station, operation, batch):
     with pytest.raises(ApiError) as missing:

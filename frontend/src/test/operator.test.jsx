@@ -1400,7 +1400,7 @@ describe('operator screen', () => {
     expect(screen.queryByRole('button', { name: jobCardName('J-100') })).not.toBeInTheDocument()
   })
 
-  it('creates and starts a single-unit item from a scan in one tap', async () => {
+  it('creates and starts a legacy single-unit item from a scan with planned quantity 1', async () => {
     world.scans = {
       B100: {
         outcome: 'item', message: '', job: null,
@@ -1418,8 +1418,9 @@ describe('operator screen', () => {
     await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByRole('heading', { name: 'WIDGET-B100' })).toBeInTheDocument()
-    expect(screen.getByTestId('planned-quantity')).toHaveTextContent('Quantity 1')
-    expect(screen.queryByRole('group', { name: 'Batch quantity' })).not.toBeInTheDocument()
+    expect(screen.getByText('Widget B100')).toBeInTheDocument()
+    expect(screen.getByTestId('planned-quantity')).toHaveValue(1)
+    expect(screen.getByRole('group', { name: 'Planned quantity keypad' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Create and start' }))
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(posts).toHaveLength(1)
@@ -1440,7 +1441,7 @@ describe('operator screen', () => {
         },
         order: null, choices: [],
         operation: { id: 'o', code: 'OP20', name: 'Assemble' },
-        operations: [], quantity_mode: 'BATCH', suggested_quantity: null, can_create: true,
+        operations: [], quantity_mode: 'BATCH', suggested_quantity: 1, can_create: true,
       },
     }
     renderScreen()
@@ -1448,11 +1449,12 @@ describe('operator screen', () => {
     await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     const create = await screen.findByRole('button', { name: 'Create and start' })
-    expect(create).toBeDisabled()
-    expect(screen.getByRole('group', { name: 'Batch quantity' })).toBeInTheDocument()
+    expect(create).toBeEnabled()
+    expect(screen.getByRole('group', { name: 'Planned quantity keypad' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
     await user.click(screen.getByRole('button', { name: '1', exact: true }))
     await user.click(screen.getByRole('button', { name: '2', exact: true }))
-    expect(screen.getByTestId('planned-quantity')).toHaveTextContent('12')
+    expect(screen.getByTestId('planned-quantity')).toHaveValue(12)
     await user.click(create)
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(posts).toHaveLength(1)
@@ -1480,9 +1482,35 @@ describe('operator screen', () => {
     expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
   })
 
+  it('lets the operator type a planned quantity and start a batch item from a scan', async () => {
+    world.scans = {
+      A100: {
+        outcome: 'item', message: '', job: null,
+        product: {
+          id: 'p-a', code: 'WIDGET-A100', name: 'Widget A100',
+          barcode: 'A100', quantity_mode: 'BATCH',
+        },
+        order: null, choices: [],
+        operation: { id: 'o', code: 'OP20', name: 'Assemble' },
+        operations: [], quantity_mode: 'BATCH', suggested_quantity: 1, can_create: true,
+      },
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    const quantity = await screen.findByTestId('planned-quantity')
+    await user.clear(quantity)
+    await user.type(quantity, '25')
+    expect(quantity).toHaveValue(25)
+    await user.click(screen.getByRole('button', { name: 'Create and start' }))
+    expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
+    expect(posts[0].body.planned_quantity).toBe(25)
+  })
+
   it('lets the operator pick a product when the scan matches nothing', async () => {
     world.products = [
-      { id: 'p-b', code: 'WIDGET-B100', name: 'Widget B100', quantity_mode: 'SINGLE_UNIT' },
+      { id: 'p-b', code: 'WIDGET-B100', name: 'Widget B100', quantity_mode: 'BATCH' },
     ]
     renderScreen()
     const user = userEvent.setup()
@@ -1491,7 +1519,7 @@ describe('operator screen', () => {
     expect(await screen.findByText(/Nothing matches NO-SUCH/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('Product'), 'widget')
     await user.click(await screen.findByRole('button', { name: /WIDGET-B100/ }))
-    expect(screen.getByTestId('planned-quantity')).toHaveTextContent('Quantity 1')
+    expect(screen.getByTestId('planned-quantity')).toHaveValue(1)
     await user.click(screen.getByRole('button', { name: 'Create and start' }))
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(posts[0].body).toMatchObject({
