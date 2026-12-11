@@ -47,7 +47,7 @@ Shoestring OEE records what happens on assembly cells (jobs started, paused, qua
 | Role | Intended for | Can (today) |
 |---|---|---|
 | Operator | People on the shop floor | Sign in at `/operator`, select a job and record start, pause, quantity and completion |
-| Supervisor | Team leaders | Sign in, create jobs and run production commands through the API. Supervisor screens are still planned |
+| Supervisor | Team leaders | Sign in, create jobs, and open Home. Home shows output, scrap, downtime, and OEE for the site, and can show cost when a price is set. The operator screen does not show cost |
 | Administrator | Whoever configures the system | Sign in; see system status (database, version); import a product catalogue; maintain the shift calendar; create jobs and run production commands through the API; configure other master data in the Django admin |
 | Reporting | People who only read reports | Sign in; dashboards arrive in Phase 9 |
 
@@ -272,6 +272,19 @@ In the Django admin: **Departments** (optional grouping), **Assembly cells** (wh
 | Risks if set wrongly | Two devices sharing one station record make it impossible to tell their work apart. Deleting cells with history is blocked on purpose. |
 | Example | Cell `CELL-01` "Assembly Cell 1"; station `ST-01` "Cell 1 workstation" with cell `CELL-01`; station `ST-02` "Shared tablet" with no fixed cell. |
 
+### 4.1.1 Labour cost per hour — Implemented
+
+In the Django admin, on the site and on each workstation. Both fields are optional. A workstation value is used for that workstation. If the workstation is blank, the site value is used. If both are blank, downtime on Home has no cost.
+
+| | |
+|---|---|
+| What it does | Supplies the labour cost per hour used for recorded downtime on the supervisor Home. Downtime hours are the recorded pause time, not the Availability loss. |
+| Recommended default | Leave both blank. Do not enter 0. |
+| When to change it | When you want Home to show a downtime cost and you know the rate. |
+| Effect on production metrics | OEE is unchanged. The cost view multiplies this rate by recorded downtime hours. |
+| Risks if set wrongly | A rate that is too high or too low changes only the cost figure. It does not change output, scrap, or OEE. Entering 0 is rejected. |
+| Example | Example Site labour cost `36` per hour. Workstation `ST-02` left blank, so it uses `36`. Workstation `ST-01` set to `42`, so it uses `42`. |
+
 ### 4.2 Workstation options — Planned (Phase 3)
 
 | Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
@@ -323,7 +336,7 @@ An **item number** identifies the product. It is stored as the product code, whi
 
 A file with only `item_number` and `description` is valid. The header names must match exactly. The file is UTF-8 (a byte-order mark is accepted), at most 32 MB. Unknown columns, a missing required column, a repeated item number, and two different descriptions for one family code in the same file are errors. Empty lines are skipped. The header is row 1. The preview shows the row number of each error and warning, and up to 20 examples of new products, updates, unchanged products, and new families. The browser does not load the rest of the file into the page.
 
-**Update behaviour.** Preview writes nothing. **Import this file** commits the whole file in one transaction, or commits nothing. A product that already has that item number keeps its identifier. Its description, family, and active flag are the only fields this import changes, and the family changes only when the file names one. Products missing from the file stay. Events and completed jobs are not touched. Changing a family does not rewrite historical calculations. A future cycle-time standard has to use the family that was in force when the event happened, not whatever family the product has now. This import does not write that version.
+**Update behaviour.** Preview writes nothing. **Import this file** commits the whole file in one transaction, or commits nothing. A product that already has that item number keeps its identifier. Its description, family, and active flag are the only fields this import changes, and the family changes only when the file names one. Products missing from the file stay. Events and completed jobs are not touched. Changing a family does not rewrite historical calculations. A future cycle-time standard has to use the family that was in force when the event happened, not whatever family the product has now. This import does not write that version. Unit cost and selling price are not columns in this file, and an import leaves them as they are.
 
 A commercial family is a grouping for the catalogue. It is not a Target Learning group. A product does not need a family. Nothing in this import requires a family before a future standard can be learned for that item alone. The import does not classify products from descriptions or from the start of the item number, and it does not create a stand-in family. A family is created only when the file names a family that does not exist yet. A later file can assign families; that assignment is reviewed in the preview before it is committed.
 
@@ -353,6 +366,19 @@ Each size was run. 70,000 rows completed in one transaction, in 13.878 seconds, 
 | Family already exists and its description was not changed | Expected. Edit the family in the Django admin if the name itself should change. |
 | This file was already imported | The browser retried a commit that had already succeeded. The catalogue was not written twice. |
 | An operator cannot open Administration | Import is administrator-only. |
+
+### 5.4 Unit cost and selling price — Implemented
+
+In the Django admin, on each product. Both fields are optional. The catalogue import does not write them. Home uses unit cost for output value and scrap cost, and selling price for potential sales (output × selling price), shown next to the output count when Cost is selected. Operators do not see these fields.
+
+| | |
+|---|---|
+| What it does | Prices one unit for the supervisor cost view. |
+| Recommended default | Leave both blank. Do not enter 0. Blank is shown as "No cost set". |
+| When to change it | When you want output value, scrap cost, or potential sales on Home. |
+| Effect on production metrics | OEE, output, and scrap counts stay the same. Only the cost view changes. |
+| Risks if set wrongly | A wrong price changes the cost figure for every unit of that product in the selected period. It does not change the units. |
+| Example | Example Site product `WIDGET-A100` unit cost `2.50` and selling price `4`. Ten units are an output value of 25 and potential sales of 40. A product with no unit cost shows "No cost set" for that value. |
 
 ## 6. Production Job Configuration
 
@@ -731,3 +757,5 @@ A semi-automatic machine with a Digital Shoestring sensing module detecting stop
 | Standard approval | Manual | Planned |
 | Family-level fallback | Off per family until marked equivalent | Planned |
 | OEE Quality | First Pass Yield | Planned |
+| Product unit cost and selling price | Blank. Do not enter 0 | Implemented |
+| Site and workstation labour cost per hour | Blank. A workstation rate overrides the site rate | Implemented |

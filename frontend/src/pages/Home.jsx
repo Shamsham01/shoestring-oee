@@ -3,10 +3,11 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { AREA_ROLES, hasAnyRole } from '../auth/roles'
+import { AREA_ROLES, ROLES, hasAnyRole } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
+import PerformanceHome from '../home/PerformanceHome'
 
 const AREAS = [
   { to: '/operator', title: 'Operator', roles: AREA_ROLES.operator,
@@ -33,6 +34,14 @@ function HealthBadge() {
 
 export default function Home() {
   const { user } = useAuth()
+  if (hasAnyRole(user, [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR])) {
+    return (
+      <>
+        <PerformanceHome />
+        <HealthBadge />
+      </>
+    )
+  }
   return (
     <>
       <h1 className="h3 mb-3">Shoestring OEE</h1>

@@ -75,7 +75,14 @@ class ReworkTimeEndView(_Production):
 
 class LearningReviewView(_Supervisor):
     def get(self, request):
-        return Response(review_board())
+        unknown = set(request.query_params) - {"workstation", "area"}
+        if unknown:
+            raise ApiError("Unknown filter.", code="validation_error", status_code=400,
+                           details={"fields": sorted(unknown)})
+        return Response(review_board(
+            workstation_id=request.query_params.get("workstation") or None,
+            area_id=request.query_params.get("area") or None,
+        ))
 
 
 class ObservationReviewView(_Supervisor):
