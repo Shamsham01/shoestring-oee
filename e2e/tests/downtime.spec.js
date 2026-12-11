@@ -1,18 +1,15 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, findJob, openJobHistory, signIn, startJob } from '../lib/operator.js'
+import {
+  asOperator, expectRunOeeNotReady, findJob, openJobHistory, resumeProduction, signIn, startJob,
+} from '../lib/operator.js'
 
 test('a pause is the recorded interruption and a supervisor can review it', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-DOWN')
   await startJob(page)
-  await expect(page.getByTestId('recorded-elapsed')).toBeVisible()
-  await expect(page.getByTestId('recorded-net')).toBeVisible()
-  const oee = page.getByTestId('run-oee')
-  await expect(oee).toContainText('Not available')
-  await expect(oee).not.toContainText('%')
-  await expect(page.getByTestId('run-availability')).toContainText('Not available')
-  await expect(page.getByTestId('run-performance')).toContainText('Not available')
+  await expect(page.getByTestId('operator-cockpit')).toBeVisible()
+  await expectRunOeeNotReady(page)
 
   await page.getByRole('button', { name: 'Report downtime' }).click()
   const reason = page.locator('dialog')
@@ -21,10 +18,9 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
   await expect(page.getByRole('heading', { name: 'Downtime in progress' })).toBeVisible()
   await expect(page.getByText('Reason: Waiting for material')).toBeVisible()
   await expect(page.getByTestId('current-interruption')).toBeVisible()
-  await expect(page.getByText('counts against availability and True OEE')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Resume production' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /End downtime/ })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Resume production' }).click()
+  await resumeProduction(page)
   await expect(page.getByTestId('last-interruption')).toContainText('Waiting for material')
   await openJobHistory(page)
   await expect(page.getByText(/Downtime reason set to Waiting for material/)).toBeVisible()

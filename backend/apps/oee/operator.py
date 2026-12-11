@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.core.errors import ApiError
 from apps.oee.assemble import _station, job_parts, job_period_parts, workstation_parts
 from apps.oee.dashboard import current_shift_window
+from apps.oee.operator_pareto import job_loss_pareto
 
 _SCOPES = frozenset({"run", "shift"})
 _MAX_HOURLY = 48
@@ -125,7 +126,7 @@ def _bars(parts) -> dict:
     scrap = quality.first_pass_scrap + quality.rework_scrap
     good = quality.first_pass_good + quality.rework_accepted
     rework = quality.rework_required
-    return {
+    body = {
         "downtime": {
             "planned_minutes": planned_minutes,
             "operating_minutes": operating_minutes,
@@ -140,3 +141,6 @@ def _bars(parts) -> dict:
             "scrap": scrap,
         },
     }
+    if parts.get("job") is not None:
+        body["pareto"] = job_loss_pareto(parts)
+    return body

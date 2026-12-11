@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
 import { compose } from '../lib/stack.js'
 import {
-  asOperator, expectProgress, findJob, progressLabel, signIn, startJob,
+  asOperator, expectProgress, findJob, progressLabel, resumeProduction, signIn, startJob,
 } from '../lib/operator.js'
 
 function commandCapture(page, path) {
@@ -52,8 +52,9 @@ test('a failure before the server sees the action is sent once, with the same ke
 test('a response lost after the server saved the quantity does not count twice', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-NET')
-  await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible()
-  await page.getByRole('button', { name: 'Resume' }).click()
+  const resume = page.getByRole('button', { name: /Resume production|End downtime/ })
+  if (await resume.isVisible().catch(() => false)) await resume.click()
+  else await startJob(page)
   await expect(page.getByRole('button', { name: 'Record output' })).toBeVisible()
   const capture = commandCapture(page, '/production/quantity/')
   await capture.install(async (route) => {

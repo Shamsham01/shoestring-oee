@@ -1,0 +1,671 @@
+import { Alert, Button } from 'react-bootstrap'
+import { LogoMark, IconSwap } from '../components/icons'
+import StatusBadge from '../components/StatusBadge'
+import ErrorAlert from '../components/ErrorAlert'
+import Loading from '../components/Loading'
+import { quantityWithUnit, unitLabel } from '../lib/uom'
+import { computeRaceMetrics } from './runPerformanceRace'
+import { groupParetoRows, barScale } from './operatorPareto'
+import TargetLearningPopover from './TargetLearningPopover'
+import ShiftCommandPill from './ShiftCommandPill'
+import { QualityHistory, QualitySummary } from './QualityPanel'
+import {
+  QUALITY_ACTIONS,
+  describeEvent,
+  durationLabel,
+  interruptionSeconds,
+  liveAccount,
+  progressText,
+  remainingQuantity,
+  statusLabel,
+  goodByDefault,
+  qualityAvailable,
+} from './words'
+import './operator-cockpit.css'
+
+const REASONS = {
+  no_planned_production_time: 'No shift calendar',
+  no_approved_standard: 'No approved standard',
+  learning: 'Learning',
+  quality_invalid: 'Quality data is not valid',
+  no_processed_quantity: 'No processed quantity',
+  no_operating_time: 'No operating time',
+  no_output: 'No output yet',
+}
+
+function percent(factor) {
+  if (!factor?.available) return null
+  const { numerator, denominator } = factor
+  if (!Number.isInteger(numerator) || !Number.isInteger(denominator) || denominator === 0) return null
+  const rounded = Math.round((numerator / denominator) * 1000) / 10
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`
+}
+
+function countText(numerator, denominator, unit) {
+  if (!Number.isInteger(numerator) || !Number.isInteger(denominator)) return ''
+  const suffix = unit ? ` ${unit}` : ''
+  return `${numerator} of ${denominator}${suffix}`
+}
+
+function etaClock(iso) {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(date)
+}
+
+function reworkElapsed(learning, now) {
+  if (!learning?.open_rework || !learning.rework_started_at) return 0
+  const start = new Date(learning.rework_started_at).getTime()
+  if (Number.isNaN(start)) return 0
+  return Math.max(0, Math.floor((now - start) / 1000))
+}
+
+function statusTone(job, mode) {
+  if (mode === 'paused') return 'warning'
+  const label = statusLabel(job)
+  if (label === 'Running') return 'good'
+  if (label === 'Suspended') return 'warning'
+  return 'idle'
+}
+
+function cockpitStatusLabel(job, mode, pauseSeconds) {
+  if (mode === 'paused') {
+    const mm = durationLabel(pauseSeconds).replace(/^0+:/, '') || '0:00'
+    return `Down · ${mm}`
+  }
+  if (job.status === 'SUSPENDED') return 'Suspended'
+  return statusLabel(job)
+}
+
+function ParetoChart({
+  title, testId, rows, valueKey, countKey, formatValue, emptyText, headerPill, headerExtra,
+}) {
+  if (!rows.length) {
+    return (
+      <section className="op-cockpit-pareto-card" data-testid={testId}>
+        <header className="op-cockpit-pareto-head">
+          <h3>{title}</h3>
+          {headerPill}
+        </header>
+        <p className="op-cockpit-pareto-empty">{emptyText}</p>
+      </section>
+    )
+  }
+  const scale = barScale(rows, valueKey)
+  return (
+    <section className="op-cockpit-pareto-card" data-testid={testId}>
+      <header className="op-cockpit-pareto-head">
+        <h3>{title}</h3>
+        <div className="op-cockpit-pareto-pills">
+          {headerPill}
+          {headerExtra}
+        </div>
+      </header>
+      <ul className="op-cockpit-pareto-list">
+        {rows.map((row) => (
+          <li
+            key={row.id || row.name}
+            className={`op-cockpit-pareto-row${row.uncoded ? ' op-cockpit-pareto-uncoded' : ''}${row.active ? ' op-cockpit-pareto-active' : ''}`}
+            data-uncoded={row.uncoded ? 'true' : undefined}
+          >
+            <span className="op-cockpit-pareto-label">
+              {row.uncoded && <span className="op-cockpit-warn-icon" aria-hidden="true">!</span>}
+              {row.name}
+            </span>
+            <span className="op-cockpit-pareto-bar-wrap" aria-hidden="true">
+              <span
+                className={`op-cockpit-pareto-bar${row.uncoded ? ' op-cockpit-pareto-bar-uncoded' : ''}`}
+                style={{ width: `${scale(row[valueKey])}%` }}
+              />
+            </span>
+            <span className="op-cockpit-pareto-value tabular-nums">{formatValue(row)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function CockpitEtaTrack({ result, liveRefreshing }) {
+  const race = computeRaceMetrics(result)
+  const {
+    actualPct, standardPct, standardAvailable, learning, status, deltaLabel, planned,
+  } = race
+  const stdEtaText = race.stdEta?.available ? etaClock(race.stdEta.finish_at) : ''
+  const paceEtaText = race.paceEta?.available ? etaClock(race.paceEta.finish_at) : ''
+  const actualStatus = status === 'behind' ? 'behind' : (status === 'ahead' || status === 'on-pace' ? status : 'neutral')
+  const actualColor = actualStatus === 'behind' ? 'var(--op-scrap)' : 'var(--op-good)'
+  const trackMuted = !standardAvailable || !Number.isFinite(planned) || planned <= 0
+  const showActual = actualPct != null
+  const pillTone = actualStatus === 'behind' ? 'behind' : 'ahead'
+  const deltaDisplay = deltaLabel?.replace('ahead', 'ahead').replace('behind', 'behind')
+
+  return (
+    <section className="op-cockpit-eta" data-testid="eta-race-track" data-state={trackMuted ? 'muted' : 'ready'}>
+      <header className="op-cockpit-eta-head">
+        <p>Pace · Standard vs Actual</p>
+        {deltaDisplay && !trackMuted && (
+          <span className={`op-cockpit-pace-pill op-cockpit-pace-pill-${pillTone}`} data-testid="pace-delta-pill">
+            {deltaDisplay}
+          </span>
+        )}
+        {liveRefreshing && (
+          <span className="op-cockpit-live" data-testid="performance-live">
+            <span aria-hidden="true" className="op-cockpit-live-dot" />
+            Live
+          </span>
+        )}
+      </header>
+      <div className="op-cockpit-eta-lanes">
+        <EtaLane
+          label="Std"
+          pct={standardAvailable ? standardPct : 0}
+          showCar={standardAvailable && standardPct != null}
+          color="#2563EB"
+          eta={stdEtaText}
+          muted={trackMuted}
+        />
+        <EtaLane
+          label="Act"
+          pct={showActual && race.done > 0 ? actualPct : 0}
+          showCar={showActual}
+          color={actualColor}
+          eta={paceEtaText}
+          muted={trackMuted}
+          status={actualStatus}
+        />
+        <span className="op-cockpit-eta-flag" aria-hidden="true">🏁</span>
+      </div>
+      <footer className="op-cockpit-eta-ticks tabular-nums" aria-hidden="true">
+        <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+      </footer>
+      {trackMuted && (
+        <p className="op-cockpit-eta-note">
+          {learning ? 'Standard pace available once a standard is set' : 'Standard pace not available for this run'}
+        </p>
+      )}
+    </section>
+  )
+}
+
+function EtaLane({ label, pct, showCar, color, eta, muted, status }) {
+  const safe = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0
+  return (
+    <div className={`op-cockpit-eta-lane${status ? ` op-cockpit-eta-lane-${status}` : ''}`}>
+      <span className="op-cockpit-eta-lane-label">{label}</span>
+      <div className={`op-cockpit-eta-track${muted ? ' is-muted' : ''}`}>
+        {showCar && (
+          <span className="op-cockpit-eta-car" style={{ left: `calc(${safe}% - 18px)` }}>
+            <svg viewBox="0 0 36 20" width="36" height="20" aria-hidden="true">
+              <path fill={color} d="M4 11h1.6l1-1.8 2.6-.5 1.4-2h4.2l1 1.6h4.8l.8 1.8H30l1 1.2v2H28l-.6-1.2H9.8L9 14.2H6.8v-1.6L4 11zm3.4-1 0.8-.6h3.6l0.6 1H7.4zm16.2-.4h3.2l0.4 1h-2.6l-1-1zm-10.2.2h5.8l0.4 1h-4.8l-0.6-1z" />
+            </svg>
+          </span>
+        )}
+        {eta && <span className="op-cockpit-eta-badge ss-mono tabular-nums">{label} ETA {eta}</span>}
+      </div>
+    </div>
+  )
+}
+
+function OeeCell({ title, factor, caption, emphasized, testId }) {
+  const shown = percent(factor)
+  const missing = shown === null
+  return (
+    <div className={`op-cockpit-oee-cell${emphasized ? ' is-oee' : ''}`} data-testid={testId}>
+      <span className="op-cockpit-oee-label">{title}</span>
+      <span className="op-cockpit-oee-value tabular-nums">{missing ? '—' : shown}</span>
+      <span className="op-cockpit-oee-caption">{missing ? (REASONS[factor?.reason] || 'Not available') : caption}</span>
+    </div>
+  )
+}
+
+function eventDot(type) {
+  if (type === 'JOB_PAUSED' || type === 'PAUSE_REASON_SET') return 'warn'
+  if (type.includes('SCRAP')) return 'bad'
+  if (type === 'QUANTITY_RECORDED') return 'good'
+  return 'neutral'
+}
+
+export default function OperatorCockpit({
+  job, mode, blocked, canConfigure, stationName, stationCode, onChangeStation, tab, onTab, now,
+  account, accountFetchedAt, interruptions, interruptionsFetchedAt, onBack, notice,
+  onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
+  onReworkAccepted, onReworkScrap, onFirstPassAccepted, onSwitch, onReason, onRefresh,
+  history, historyError, historyLoading, quality, qualityReady, qualityEvents, qualityEventsError,
+  qualityEventsLoading, learning, onReworkTime, performancePanel, performanceFailed,
+  performanceLiveRefreshing, shiftProps, historyCount,
+}) {
+  const uom = unitLabel(job)
+  const sessionOpen = mode === 'active' || mode === 'paused'
+  const latest = interruptions[0]
+  const openRow = latest && !latest.ended_at ? latest : null
+  const pauseSeconds = mode === 'paused'
+    ? interruptionSeconds(openRow, { now, fetchedAt: interruptionsFetchedAt })
+    : null
+  const totals = liveAccount(account, {
+    now, fetchedAt: accountFetchedAt, sessionOpen, paused: mode === 'paused',
+  })
+  const explicitPolicy = quality && !goodByDefault(quality)
+  const showReworkOutcomes = Boolean(
+    quality?.rework_unresolved > 0 && sessionOpen && job.status !== 'COMPLETED',
+  )
+  const reworkAction = QUALITY_ACTIONS.rework_required
+  const performance = performancePanel?.performance
+  const bars = performancePanel?.bars
+  const pareto = bars?.pareto
+  const progress = performance?.progress || {
+    done: job.processed_total, planned: job.planned_quantity,
+    remaining: remainingQuantity(job),
+  }
+  const planned = Math.max(0, Number(progress.planned) || 0)
+  const done = Math.max(0, Number(progress.done) || 0)
+  const scrapQty = bars?.quality?.scrap ?? 0
+  const goodQty = Math.max(0, done - scrapQty)
+  const pctDone = planned > 0 ? Math.round((done / planned) * 1000) / 10 : 0
+  const reworkSeconds = reworkElapsed(learning, now)
+
+  const downtimeRows = buildDowntimeRows(pareto, openRow, pauseSeconds)
+  const scrapRows = groupParetoRows(pareto?.scrap_by_reason || [], { valueKey: 'quantity' })
+
+  const scrapEmpty = (pareto?.scrap_totals?.quantity || 0) === 0
+    && (pareto?.rework_quantity || 0) === 0
+    ? '0 scrap — 100% first-pass'
+    : '0 scrap recorded'
+
+  const recentEvents = (history || []).slice(0, 5)
+  const runMinutes = totals ? Math.floor(totals.net / 60) : 0
+  const goodLogged = quality?.first_pass_good ?? goodQty
+  const scrapLogged = (quality?.first_pass_scrap || 0) + (quality?.rework_scrap || 0)
+  const reworkLogged = quality?.rework_required || pareto?.rework_quantity || 0
+
+  if (tab === 'history') {
+    return (
+      <motion className="op-cockpit">
+        <CommandBar
+          job={job}
+          mode={mode}
+          pauseSeconds={pauseSeconds}
+          stationName={stationName}
+          stationCode={stationCode}
+          canConfigure={canConfigure}
+          onChangeStation={onChangeStation}
+          onBack={onBack}
+          learning={learning}
+          blocked={blocked}
+          reworkSeconds={reworkSeconds}
+          onReworkTimeStart={() => onReworkTime('/learning/rework-time/start/')}
+          onReworkTimeEnd={() => onReworkTime('/learning/rework-time/end/')}
+          shiftProps={shiftProps}
+          historyCount={historyCount}
+          onHistory={() => onTab('work')}
+          historyActive
+          onRefresh={onRefresh}
+        />
+        <motion className="op-cockpit-history-panel">
+          {historyLoading && <Loading label="Loading history" />}
+          {historyError && <ErrorAlert error={historyError} />}
+          {!historyLoading && !historyError && (
+            <ol className="list-unstyled">
+              {history.length ? history.map((event) => (
+                <li key={event.id} className="mb-2">{describeEvent(event)}</li>
+              )) : <li>Nothing has been recorded for this job yet.</li>}
+            </ol>
+          )}
+          {job.processed_total > 0 && (
+            <>
+              <h3 className="h5 mt-4">Quality history</h3>
+              {qualityEventsError && <ErrorAlert error={qualityEventsError} onRetry={onRefresh} />}
+              {qualityEventsLoading && <Loading label="Loading quality history" />}
+              {!qualityEventsLoading && (
+                <QualityHistory
+                  events={qualityEvents}
+                  goodByDefaultPolicy={quality ? goodByDefault(quality) : false}
+                />
+              )}
+            </>
+          )}
+        </motion>
+      </motion>
+    )
+  }
+
+  return (
+    <motion className="op-cockpit" data-testid="operator-cockpit">
+      <CommandBar
+        job={job}
+        mode={mode}
+        pauseSeconds={pauseSeconds}
+        stationName={stationName}
+        stationCode={stationCode}
+        canConfigure={canConfigure}
+        onChangeStation={onChangeStation}
+        onBack={onBack}
+        learning={learning}
+        blocked={blocked}
+        reworkSeconds={reworkSeconds}
+        onReworkTimeStart={() => onReworkTime('/learning/rework-time/start/')}
+        onReworkTimeEnd={() => onReworkTime('/learning/rework-time/end/')}
+        shiftProps={shiftProps}
+        historyCount={historyCount}
+        onHistory={() => onTab('history')}
+        onRefresh={onRefresh}
+      />
+      {shiftProps?.notice && (
+        <p className="op-cockpit-alert" role="status">{shiftProps.notice}</p>
+      )}
+      {shiftProps?.coverage?.unattended && (
+        <p className="op-cockpit-alert" role="status">
+          Unattended production. No operator has joined {shiftProps.coverage.job?.job_number || job.job_number}.
+        </p>
+      )}
+      {quality && job.processed_total > 0 && (
+        <div className="visually-hidden" aria-hidden="true">
+          <QualitySummary account={quality} compact />
+        </div>
+      )}
+      {notice && <Alert variant="info">{notice}</Alert>}
+      {mode === 'paused' && (
+        <motion className="op-downtime" data-testid="downtime-status">
+          <h3 className="visually-hidden">Downtime in progress</h3>
+          <p className="mb-0">
+            Reason: {job.open_pause?.reason_name || 'none recorded yet'}
+          </p>
+          {pauseSeconds !== null && (
+            <p className="mb-0" data-testid="current-interruption">
+              Current duration: {durationLabel(pauseSeconds)}
+            </p>
+          )}
+        </motion>
+      )}
+      {mode === 'active' && latest?.ended_at && (
+        <p className="visually-hidden" data-testid="last-interruption">
+          Last recorded interruption: {durationLabel(latest.duration_seconds)}
+          {latest.reason?.name ? `, ${latest.reason.name}` : ', no reason recorded'}
+        </p>
+      )}
+      <motion className="op-cockpit-body">
+        <section className="op-cockpit-left" aria-label="Live status and analytics">
+          <div className="op-cockpit-row-a">
+            <article className="op-cockpit-card op-cockpit-progress" data-testid="cockpit-progress">
+              <p className="visually-hidden" data-testid="progress">{progressText(job)}</p>
+              <div className="op-cockpit-progress-head">
+                <p className="op-cockpit-progress-main tabular-nums">
+                  {quantityWithUnit(done, uom)}
+                  {' / '}
+                  {quantityWithUnit(planned, uom)}
+                </p>
+                <span className="op-cockpit-pct-pill tabular-nums">{pctDone}%</span>
+              </div>
+              <div className="op-cockpit-segment-bar" aria-hidden="true">
+                <span className="op-cockpit-seg-good" style={{ width: `${segmentPct(goodQty, planned)}%` }} />
+                <span className="op-cockpit-seg-scrap" style={{ width: `${segmentPct(scrapQty, planned)}%` }} />
+              </div>
+              <p className="op-cockpit-progress-meta tabular-nums">
+                Planned {planned} · Processed {done} · Remaining {remainingQuantity(job)}
+                <span className="op-cockpit-legend">
+                  <span className="op-cockpit-legend-good">{goodQty} good</span>
+                  <span className="op-cockpit-legend-scrap">{scrapQty} scrap</span>
+                </span>
+              </p>
+            </article>
+            <article className="op-cockpit-card op-cockpit-oee" data-testid="run-performance-panel">
+              <OeeCell
+                title="OEE"
+                factor={performance?.oee}
+                caption="A × P × Q"
+                emphasized
+                testId="run-oee"
+              />
+              <OeeCell
+                title="Availability"
+                factor={performance?.availability}
+                caption={countText(
+                  performance?.availability?.operating_minutes,
+                  performance?.availability?.planned_minutes,
+                  'min run',
+                ) || 'run / planned mins'}
+                testId="run-availability"
+              />
+              <OeeCell
+                title="Performance"
+                factor={performance?.performance}
+                caption={countText(
+                  performance?.performance?.ideal_minutes,
+                  performance?.performance?.operating_minutes,
+                  'min',
+                ) || 'vs standard rate'}
+                testId="run-performance"
+              />
+              <OeeCell
+                title="Quality"
+                factor={performance?.quality}
+                caption={countText(performance?.quality?.numerator, performance?.quality?.denominator, uom) || 'good of processed'}
+                testId="run-quality"
+              />
+              {performanceFailed && !performance && (
+                <p className="op-cockpit-oee-missing">Not available</p>
+              )}
+            </article>
+          </div>
+          <div className="op-cockpit-row-b">
+            {performance ? (
+              <CockpitEtaTrack result={performance} liveRefreshing={performanceLiveRefreshing} />
+            ) : (
+              <section className="op-cockpit-eta is-empty"><p>ETA not available</p></section>
+            )}
+          </div>
+          <motion className="op-cockpit-row-c">
+            <ParetoChart
+              title="Downtime by reason"
+              testId="downtime-pareto"
+              rows={downtimeRows}
+              valueKey="minutes"
+              countKey="count"
+              formatValue={(row) => `${row.minutes}m (${row.count})`}
+              emptyText="0m downtime — Running clean"
+              headerPill={(
+                <span className="op-cockpit-pill tabular-nums">
+                  {pareto?.downtime_totals?.minutes ?? 0}m · {pareto?.downtime_totals?.stops ?? 0} stops
+                </span>
+              )}
+            />
+            <ParetoChart
+              title="Scrap by reason"
+              testId="scrap-pareto"
+              rows={scrapRows}
+              valueKey="quantity"
+              countKey="quantity"
+              formatValue={(row) => `${row.quantity} ${uom} (${row.percent_of_processed ?? 0}%)`}
+              emptyText={scrapEmpty}
+              headerPill={(
+                <span className="op-cockpit-pill tabular-nums">
+                  {pareto?.scrap_totals?.quantity ?? 0} {uom} · {pareto?.scrap_totals?.percent_of_processed ?? 0}%
+                </span>
+              )}
+              headerExtra={pareto?.rework_quantity > 0 && (
+                <span className="op-cockpit-pill op-cockpit-pill-rework tabular-nums">
+                  Rework: {pareto.rework_quantity} {uom}
+                </span>
+              )}
+            />
+          </motion>
+        </section>
+        <aside className="op-cockpit-right" aria-label="Shop floor actions">
+          <div className="op-cockpit-actions">
+            <Button
+              type="button"
+              className="op-cockpit-btn-primary"
+              aria-label="Record output"
+              onClick={onQuantity}
+              disabled={blocked || mode !== 'active'}
+            >
+              + Record output
+            </Button>
+            {mode === 'active' && (
+              <Button type="button" className="op-cockpit-btn-downtime" onClick={onPause} disabled={blocked}>
+                Report downtime
+              </Button>
+            )}
+            {mode === 'paused' && (
+              <Button type="button" className="op-cockpit-btn-downtime-live" onClick={onResume} disabled={blocked}>
+                End downtime · {durationLabel(pauseSeconds)}
+              </Button>
+            )}
+            <div className="op-cockpit-quality-row">
+              <Button type="button" className="op-cockpit-btn-scrap" onClick={onScrap} disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.scrap) < 1}>
+                Record scrap
+              </Button>
+              <Button type="button" className="op-cockpit-btn-rework" onClick={onRework} disabled={blocked || !qualityReady || qualityAvailable(quality, reworkAction) < 1}>
+                Record rework
+              </Button>
+            </div>
+            {explicitPolicy && mode === 'active' && (
+              <Button
+                type="button"
+                variant="outline-primary"
+                className="op-cockpit-btn-secondary"
+                onClick={onFirstPassAccepted}
+                disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.first_pass_accepted) < 1}
+              >
+                First-pass accepted
+              </Button>
+            )}
+            {showReworkOutcomes && (
+              <div className="op-cockpit-quality-row">
+                <Button type="button" variant="outline-primary" onClick={onReworkAccepted} disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.rework_accepted) < 1}>
+                  Rework accepted
+                </Button>
+                <Button type="button" variant="outline-danger" onClick={onReworkScrap} disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.rework_scrap) < 1}>
+                  Rework scrap
+                </Button>
+              </div>
+            )}
+            {mode === 'paused' && !job.open_pause?.reason && (
+              <Button type="button" variant="outline-primary" className="op-cockpit-btn-secondary" onClick={onReason} disabled={blocked}>
+                Choose a reason
+              </Button>
+            )}
+            {job.quantity_mode === 'SINGLE_UNIT' && mode === 'active' && (
+              <Button type="button" variant="outline-primary" className="op-cockpit-btn-secondary" onClick={onPlus} disabled={blocked}>+1</Button>
+            )}
+          </div>
+          <section className="op-cockpit-events" aria-labelledby="latest-events-heading">
+            <h3 id="latest-events-heading">Latest events</h3>
+            <ul className="op-cockpit-event-list">
+              {recentEvents.length === 0 && <li className="op-cockpit-event-empty">No events yet</li>}
+              {recentEvents.map((event) => (
+                <li key={event.id} className="op-cockpit-event">
+                  <span className={`op-cockpit-event-dot op-cockpit-event-dot-${eventDot(event.event_type)}`} aria-hidden="true" />
+                  <span className="op-cockpit-event-copy">
+                    <span className="op-cockpit-event-time tabular-nums">{describeEvent(event).split(' — ')[0]}</span>
+                    {' '}
+                    {describeEvent(event)}
+                  </span>
+                  {event.event_type === 'JOB_PAUSED' && !job.open_pause?.reason && mode === 'paused' && (
+                    <Button type="button" size="sm" variant="link" onClick={onReason}>Choose a reason</Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <footer className="op-cockpit-footer">
+            <div className="op-cockpit-footer-actions" role="group" aria-label="Job actions">
+              <Button type="button" variant="outline-warning" aria-label="Suspend job" onClick={onSuspend} disabled={blocked}>Suspend</Button>
+              <Button type="button" variant="outline-success" aria-label="Complete job" onClick={onComplete} disabled={blocked}>Complete</Button>
+              <Button type="button" variant="outline-secondary" aria-label="Switch job" onClick={onSwitch} disabled={blocked}>Switch job</Button>
+            </div>
+            <p className="op-cockpit-audit tabular-nums">
+              Logged: {goodLogged} good · {scrapLogged} scrap · {reworkLogged} rework · {runMinutes}m run
+            </p>
+          </footer>
+        </aside>
+      </motion>
+    </motion>
+  )
+}
+
+function CommandBar({
+  job, mode, pauseSeconds, stationName, stationCode, canConfigure, onChangeStation, onBack,
+  learning, blocked, reworkSeconds, onReworkTimeStart, onReworkTimeEnd, shiftProps, historyCount,
+  onHistory, historyActive, onRefresh,
+}) {
+  return (
+    <header className="op-cockpit-command" data-testid="cockpit-command-bar">
+      <h2 className="visually-hidden">{job.job_number}</h2>
+      <motion className="op-cockpit-command-left">
+        <span className="op-cockpit-brand">
+          <LogoMark />
+          <span className="visually-hidden">Shoestring OEE</span>
+        </span>
+        <span className="op-cockpit-ws-pill">
+          {stationName} · {stationCode}
+          {canConfigure && (
+            <button type="button" className="op-cockpit-link" onClick={onChangeStation}>
+              <IconSwap />
+              Switch
+            </button>
+          )}
+        </span>
+        <span className="op-cockpit-job-id ss-mono tabular-nums">{job.job_number}</span>
+        <span className="op-cockpit-job-meta">{job.product_name} · {job.operation_name}</span>
+        <StatusBadge tone={statusTone(job, mode)}>
+          {cockpitStatusLabel(job, mode, pauseSeconds)}
+        </StatusBadge>
+      </motion>
+      <motion className="op-cockpit-command-right">
+        <ShiftCommandPill {...shiftProps} />
+        <Button
+          type="button"
+          variant="outline-secondary"
+          className="op-cockpit-pill"
+          onClick={onHistory}
+          aria-label="History"
+        >
+          {historyActive ? 'Back to work' : `History (${historyCount ?? 0})`}
+        </Button>
+        <TargetLearningPopover
+          learning={learning}
+          blocked={blocked}
+          reworkSeconds={reworkSeconds}
+          onReworkTimeStart={onReworkTimeStart}
+          onReworkTimeEnd={onReworkTimeEnd}
+        />
+        {onRefresh && (
+          <Button type="button" variant="outline-secondary" className="op-cockpit-pill" onClick={onRefresh}>
+            Refresh
+          </Button>
+        )}
+        <button type="button" className="op-cockpit-link op-cockpit-back" onClick={onBack}>All jobs</button>
+      </motion>
+    </header>
+  )
+}
+
+function buildDowntimeRows(pareto, openRow, pauseSeconds) {
+  if (!pareto) return []
+  const base = groupParetoRows(pareto.downtime_by_reason || [], { valueKey: 'minutes' })
+  const active = pareto.active_stop
+  if (!active && !openRow) return base
+  const activeRow = {
+    id: '__active__',
+    name: active?.reason?.name || 'Uncoded',
+    minutes: Math.max(1, Math.floor((active?.seconds || pauseSeconds || 0) / 60)),
+    count: 1,
+    uncoded: active?.uncoded ?? !openRow?.reason,
+    active: true,
+    seconds: active?.seconds || pauseSeconds || 0,
+  }
+  const filtered = base.filter((row) => !row.active)
+  return [activeRow, ...filtered]
+}
+
+function motion({ className, children, ...rest }) {
+  return <div className={className} {...rest}>{children}</div>
+}
+
+function segmentPct(value, total) {
+  if (!total || value <= 0) return 0
+  return Math.min(100, Math.round((value / total) * 1000) / 10)
+}

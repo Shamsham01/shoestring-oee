@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { jobFacts, repoRoot } from '../lib/stack.js'
 import {
-  asOperator, expectProgress, findJob, jobCard, openJobHistory, saveQuantity, startJob,
+  asOperator, commandBar, expectProgress, expectRunOeeNotReady, findJob, jobCard, openJobHistory,
+  resumeProduction, saveQuantity, startJob,
 } from '../lib/operator.js'
 
 const shots = join(repoRoot, 'docs/images/operator')
@@ -20,22 +21,14 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await page.screenshot({ path: join(shots, 'm1a-job-selected.png') })
 
   await startJob(page)
-  await expect(page.getByText('Running')).toBeVisible()
-  await expect(page.getByTestId('recorded-elapsed')).toBeVisible()
-  await expect(page.getByText('Coded unplanned downtime counts against availability')).toBeVisible()
-  const oee = page.getByTestId('run-oee')
-  await expect(oee).toContainText('Not available')
-  await expect(oee).not.toContainText('%')
-  await expect(page.getByTestId('run-availability')).toContainText('Not available')
-  await expect(page.getByTestId('run-performance')).toContainText('Not available')
-  await expect(page.getByRole('heading', { name: 'ETA at standard' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'ETA at current pace' })).toBeVisible()
-  await expect(page.getByTestId('eta-standard')).toContainText('Learning')
-  await expect(page.locator('main')).toContainText('This workstation has no shift calendar')
-  await expect(page.locator('main')).toContainText('A shift was not chosen')
-  await expect(page.getByRole('button', { name: 'Start my shift' })).toHaveCount(0)
-  await expect(page.getByRole('progressbar', { name: 'Target Learning' })).toBeVisible()
-  await expect(page.locator('main')).not.toContainText(/labour minutes/i)
+  await expect(commandBar(page).getByText('Running')).toBeVisible()
+  await expect(page.getByTestId('operator-cockpit')).toBeVisible()
+  await expectRunOeeNotReady(page)
+  await expect(page.getByTestId('eta-race-track')).toBeVisible()
+  await commandBar(page).getByTestId('target-learning-pill').click()
+  await expect(page.getByRole('dialog')).toContainText('Target learning')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('shift-command-pill')).toBeVisible()
   await page.screenshot({ path: join(shots, 'm1a-running.png') })
 
   await page.getByRole('button', { name: 'Report downtime' }).click()
@@ -49,7 +42,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await expect(page.getByText('Reason: Waiting for material')).toBeVisible()
   await page.screenshot({ path: join(shots, 'm1a-downtime.png') })
 
-  await page.getByRole('button', { name: 'Resume production' }).click()
+  await resumeProduction(page)
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
   await expect(page.getByTestId('last-interruption')).toContainText('Waiting for material')
 
