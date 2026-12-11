@@ -1804,12 +1804,6 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       sending.current = false
     }
   }
-  const hint = dialog.method === 'CUMULATIVE'
-    ? `Enter the total completed so far${preview.entered != null ? ` (${preview.entered})` : ''}.`
-    : `Enter units to add${preview.entered != null ? ` (${preview.entered})` : ''}.`
-  const saveHint = preview.added !== null && preview.expected != null
-    ? ` Saves ${preview.added} more for a new total of ${preview.expected}.`
-    : ''
   return (
     <Modal open={open} className="op-dialog op-dialog-compact" labelledBy={titleId} onDismiss={onDismiss}>
       <h1 id={titleId} className="h4">Record output</h1>
@@ -1823,7 +1817,6 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
           Total so far
         </Button>
       </div>
-      <p className="op-dialog-hint">{hint}{saveHint}</p>
       <dl className="op-figures op-figures-4 op-dialog-stats">
         <div><dt>Planned</dt><dd>{preview.planned}</dd></div>
         <div><dt>Already recorded</dt><dd>{preview.recorded}</dd></div>
