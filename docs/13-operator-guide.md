@@ -134,12 +134,26 @@ A quality record does not increase the processed quantity. It cannot be edited o
 
 A supervisor or administrator opens **Dashboard**, then **Quality**, for the totals across jobs. The filters are workstation, job number, product, operation, reason and a date range. A reporting sign-in cannot open that summary.
 
+## Your shift
+
+Signing in does not start a shift. The screen shows the shift the workstation calendar suggests. **Start my shift** confirms that shift. If the calendar is missing, in conflict, or has a gap, the screen says so and does not invent a shift.
+
+![Suggested shift and Start my shift](images/operator/shift-start.png)
+
+Starting or selecting a job joins it, including a job created from a scan. There is no extra join step. Target Learning then counts a later quantity confirmation. The bar shows how many valid observations are in, and it names the staffing. Labour minutes are not shown.
+
+![A joined job in Learning mode](images/operator/shift-joined-learning.png)
+
+**End my shift / Handover** records the end and leaves the job open for the next operator, who starts their own shift and joins the same job. Signing out does not end the shift, does not finish the job, and does not record downtime.
+
+![Handover leaves the job open](images/operator/shift-handover.png)
+
+If the job is running and nobody has joined it, the screen says the production is unattended. A period that needs reconciliation is labelled in words.
+
 ## What this screen does not do
 
-The operator screen does not show OEE, an ETA, a learned target, or a split of time. The name in the top bar is the product name. It is not a calculated figure.
+The operator screen does not show OEE, an ETA, a performance percentage, or labour minutes. The name in the top bar is the product name. It is not a calculated figure.
 
-Shift work is not on this screen. The server can record a confirmed shift, joining and leaving a job, and ending the shift. A later release will put **Start my shift**, handover, and **End my shift** on this screen. Signing in does not start a shift. Signing out does not end one, does not finish the job, and does not record downtime.
-
-Also not on this screen: creating a job, changing the planned quantity, sensors, more than one person on a job, two jobs running at once, or a way to correct a quality record. Scan does not start a job. Those are later work, or they are done by a supervisor elsewhere.
+Also not on this screen: changing the planned quantity, sensors, two jobs running at once, or a way to correct a quality record. A scan of a job number selects it and does not start it. A scan of an item or an order can create a job and start it.
 
 Supervisors create jobs, products, workstations and pause reasons as described in [08](08-admin-configuration-guide.md).

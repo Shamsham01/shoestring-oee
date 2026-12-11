@@ -89,6 +89,70 @@ def _quantity(actor, session, value, at, now):
         method="ADDITIONAL", value=value, occurred_at=at, now=now)
 
 
+def _calendar(site):
+    from apps.calendar.models import CalendarAssignment
+    shift = Shift.objects.create(
+        site=site, name="Days", local_start=time(0, 0), local_end=time(0, 0),
+        effective_from=datetime(2026, 1, 1, tzinfo=UTC).date(), working_days=DAY)
+    CalendarAssignment.objects.create(
+        site=site, name="Days", shift=shift, effective_from=shift.effective_from)
+    return shift
+
+
+@pytest.mark.django_db
+def test_a_quantity_without_participation_is_not_counted(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=90)
+    session = _begin(actor, job, station, start, now)
+    _quantity(actor, session, 1, start + timedelta(seconds=40), now)
+    row = CycleTimeObservation.objects.get()
+    assert row.staffing_arrangement == "UNSTAFFED"
+    assert "staffing_unknown" in row.flags
+    assert row.engine_valid is False
+    assert job_status(job)["valid_observations"] == 0
+
+
+@pytest.mark.django_db
+def test_a_joined_shift_makes_the_observation_count(job, station, actor):
+    """The operator starts the shift, starts the job, then the join arrives.
+
+    The join is a few seconds after the session. Staffing is still known, so
+    the learning count can move.
+    """
+    from apps.participation.services import join_job, start_shift, suggest_shift
+
+    now = timezone.now()
+    shift_at = now - timedelta(seconds=180)
+    session_at = shift_at + timedelta(seconds=20)
+    join_at = session_at + timedelta(seconds=8)
+    quantity_at = session_at + timedelta(seconds=80)
+    _calendar(job.site)
+    _plan(job, 10)
+    suggested = suggest_shift(workstation=station, at=shift_at)
+    assert suggested["status"] == "ok"
+    assert suggested["shift"]["name"] == "Days"
+    start_shift(
+        operator=actor.user, workstation=station, shift_id=suggested["shift"]["id"], at=shift_at)
+    session = _begin(actor, job, station, session_at, now)
+    joined = join_job(operator=actor.user, job=job, workstation=station, at=join_at)
+    assert joined.started_at == session.started_at
+    assert joined.job_id == job.id
+    _quantity(actor, session, 1, quantity_at, now)
+    row = CycleTimeObservation.objects.get()
+    assert row.staffing_arrangement == "ONE"
+    assert row.operator_count == 1
+    assert row.productive_seconds == 80
+    assert "staffing_unknown" not in row.flags
+    assert "mixed_staffing" not in row.flags
+    assert row.engine_valid is True
+    status = job_status(job)
+    assert status["learning_mode"] is True
+    assert status["valid_observations"] == 1
+    assert status["staffing_arrangement"] == "ONE"
+    assert status["min_observations"] == 10
+    assert_no_rates(status)
+
+
 @pytest.mark.django_db
 def test_pause_and_completion_without_quantity_store_no_observation(job, station, actor):
     now = timezone.now()

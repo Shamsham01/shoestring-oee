@@ -341,6 +341,112 @@ describe('operator screen', () => {
         }, ...(world.qualityEvents || [])]
         return json(201, { events: [], session: null, job: world.jobs[body.job], quality: account })
       }
+      if (pathname === '/api/v1/participation/suggested-shift/') {
+        return json(200, world.suggestion || {
+          status: 'ok',
+          shift: { id: 'shift-1', name: 'Days' },
+          segment_kind: 'production',
+          conflicts: [],
+          workstation: { id: 'st-1', code: 'ST-01', name: 'Bench 1' },
+        })
+      }
+      if (pathname === '/api/v1/participation/coverage/') {
+        if (world.coverage) return json(200, world.coverage)
+        const session = world.station.current_session
+        const running = session?.state === 'ACTIVE'
+        return json(200, {
+          production_running: running,
+          unattended: running,
+          session_state: session?.state || null,
+          job: session ? {
+            id: session.job,
+            job_number: world.jobs[session.job]?.job_number || '',
+          } : null,
+          intervals: [],
+          uncertain_intervals: world.uncertainIntervals || [],
+        })
+      }
+      if (pathname === '/api/v1/participation/start/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, body })
+        const interval = {
+          id: 'int-1',
+          operator: { id: 1, username: currentUser.username },
+          scheduled_shift: { id: body.shift, name: world.suggestion?.shift?.name || 'Days' },
+          job: null,
+          ended_at: null,
+          reconciliation: 'confirmed',
+          data_quality: 'CONFIRMED',
+          workstation: { id: 'st-1', code: 'ST-01', name: 'Bench 1' },
+        }
+        const session = world.station.current_session
+        world.coverage = {
+          production_running: session?.state === 'ACTIVE',
+          unattended: false,
+          session_state: session?.state || null,
+          job: session ? { id: session.job, job_number: world.jobs[session.job]?.job_number || '' } : null,
+          intervals: [interval],
+          uncertain_intervals: world.uncertainIntervals || [],
+        }
+        return json(201, interval)
+      }
+      if (pathname === '/api/v1/participation/join/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, body })
+        const current = world.coverage?.intervals?.[0]
+        if (current?.job?.id === body.job) {
+          return json(409, { error: { code: 'already_joined', message: 'This operator is already on that job.', details: null } })
+        }
+        const interval = {
+          id: 'int-joined',
+          operator: current?.operator || { id: 1, username: currentUser.username },
+          scheduled_shift: current?.scheduled_shift || { id: 'shift-1', name: 'Days' },
+          job: { id: body.job, job_number: world.jobs[body.job]?.job_number || 'J-100' },
+          ended_at: null,
+          reconciliation: 'confirmed',
+          data_quality: 'CONFIRMED',
+          workstation: { id: 'st-1', code: 'ST-01', name: 'Bench 1' },
+        }
+        const session = world.station.current_session
+        world.coverage = {
+          ...(world.coverage || {}),
+          production_running: session?.state === 'ACTIVE',
+          unattended: false,
+          intervals: [interval],
+          uncertain_intervals: world.uncertainIntervals || [],
+        }
+        if (world.learning) world.learning = { ...world.learning, staffing_arrangement: 'ONE' }
+        return json(200, interval)
+      }
+      if (pathname === '/api/v1/participation/leave/' && options.method === 'POST') {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, body })
+        const current = world.coverage?.intervals?.[0]
+        const interval = {
+          ...(current || {}),
+          id: 'int-open',
+          job: null,
+          ended_at: null,
+          operator: current?.operator || { username: currentUser.username },
+          scheduled_shift: current?.scheduled_shift || { id: 'shift-1', name: 'Days' },
+        }
+        world.coverage = { ...(world.coverage || {}), intervals: [interval], unattended: false }
+        return json(200, interval)
+      }
+      if (pathname === '/api/v1/participation/end/' && options.method === 'POST') {
+        posts.push({ url: path, body: {} })
+        const session = world.station.current_session
+        const running = session?.state === 'ACTIVE'
+        world.coverage = {
+          production_running: running,
+          unattended: running,
+          session_state: session?.state || null,
+          job: session ? { id: session.job, job_number: world.jobs[session.job]?.job_number || '' } : null,
+          intervals: [],
+          uncertain_intervals: [],
+        }
+        return json(200, { intervals: [] })
+      }
       if (/^\/api\/v1\/learning\/jobs\//.test(pathname)) {
         return json(200, world.learning || {
           learning_mode: true, valid_observations: 3, min_observations: 10, open_rework: false,
@@ -1222,5 +1328,126 @@ describe('operator screen', () => {
     expect(posts[0].body).toMatchObject({
       code: 'NO-SUCH', target: 'item', product: 'p-b', planned_quantity: 1,
     })
+    expect(posts.some((post) => String(post.url).includes('/participation/'))).toBe(false)
+  })
+
+  it('shows the suggested shift and does not invent one when the calendar cannot', async () => {
+    const first = renderScreen()
+    const shift = await screen.findByRole('region', { name: 'Shift' })
+    expect(shift).toHaveTextContent('Suggested shift: Days.')
+    expect(shift).toHaveTextContent('Signing in does not start this shift.')
+    expect(screen.getByRole('button', { name: 'Start my shift' })).toBeInTheDocument()
+    expect(screen.queryByText(/labour/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/performance/i)).not.toBeInTheDocument()
+    first.unmount()
+
+    for (const [status, words] of [
+      ['missing', 'This workstation has no shift calendar. A shift was not chosen.'],
+      ['conflict', 'The shift calendar is in conflict. No shift was chosen.'],
+      ['none', 'No shift is scheduled at this time. A shift was not chosen.'],
+    ]) {
+      world.suggestion = { status, shift: null, conflicts: status === 'conflict' ? [{ level: 'site' }] : [] }
+      const view = renderScreen()
+      expect(await screen.findByText(words)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Start my shift' })).not.toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
+  it('starts the shift, joins the selected job, and hands the job over without ending it', async () => {
+    world.learning = {
+      learning_mode: true, valid_observations: 0, min_observations: 10,
+      staffing_arrangement: 'UNSTAFFED', open_rework: false,
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Start my shift' }))
+    expect(await screen.findByText(/On shift: Days/)).toBeInTheDocument()
+    expect(posts.at(-1).url).toBe('/api/v1/participation/start/')
+    expect(posts.at(-1).body).toEqual({ workstation: 'st-1', shift: 'shift-1' })
+    expect(screen.queryByRole('button', { name: 'Join' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /J-100/ }))
+    expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(posts.some((post) => post.url === '/api/v1/participation/join/' && post.body.job === 'job-1')).toBe(true)
+    })
+    expect(await screen.findByText(/Joined J-100/)).toBeInTheDocument()
+    expect(screen.getByText('Staffing: one operator.')).toBeInTheDocument()
+    expect(screen.getByText('0 of 10 valid observations')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+    expect(posts.filter((post) => String(post.url).includes('/production/'))).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(posts.some((post) => post.url === '/api/v1/production/start/')).toBe(true))
+    expect(posts.filter((post) => post.url === '/api/v1/participation/join/')).toHaveLength(1)
+
+    world.learning = {
+      learning_mode: true, valid_observations: 1, min_observations: 10,
+      staffing_arrangement: 'ONE', open_rework: false,
+    }
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText('1 of 10 valid observations')).toBeInTheDocument()
+    expect(screen.getByText('Staffing: one operator.')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Target Learning' })).toHaveAttribute('value', '1')
+
+    running()
+    world.coverage = {
+      ...world.coverage,
+      production_running: true,
+      unattended: false,
+      job: { id: 'job-1', job_number: 'J-100' },
+    }
+    await user.click(screen.getByRole('button', { name: 'End my shift / Handover' }))
+    expect(await screen.findByRole('heading', { name: 'End my shift / Handover' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'End my shift', exact: true }))
+    await waitFor(() => expect(posts.some((post) => post.url === '/api/v1/participation/end/')).toBe(true))
+    expect(await screen.findByText('Handed over. The job stays open.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'J-100' })).toBeInTheDocument()
+    expect(screen.getByText(/Unattended production/)).toBeInTheDocument()
+    expect(posts.some((post) => String(post.url).includes('/production/complete/'))).toBe(false)
+    expect(posts.some((post) => String(post.url).includes('/auth/logout/'))).toBe(false)
+  })
+
+  it('labels unattended production and a period that needs reconciliation', async () => {
+    world.learning = {
+      learning_mode: true, valid_observations: 0, min_observations: 10,
+      staffing_arrangement: 'UNSTAFFED', open_rework: false,
+    }
+    running()
+    world.coverage = {
+      production_running: true,
+      unattended: true,
+      session_state: 'ACTIVE',
+      job: { id: 'job-1', job_number: 'J-100' },
+      intervals: [],
+      uncertain_intervals: [{
+        id: 'unc-1',
+        reconciliation: 'needs_reconciliation',
+        scheduled_shift: { id: 'shift-1', name: 'Days' },
+        operator: { id: 1, username: 'op1' },
+      }],
+    }
+    renderScreen()
+    await openJob()
+    expect(screen.getByText(/Unattended production/)).toHaveTextContent('J-100 is running and no operator has joined it.')
+    expect(screen.getByText(/Needs reconciliation/)).toHaveTextContent('Days')
+    expect(screen.getByText(/This period was not filled in/)).toBeInTheDocument()
+    expect(screen.getByText('No operator is on this job, so a new observation is not counted yet.')).toBeInTheDocument()
+    expect(screen.queryByText(/labour/i)).not.toBeInTheDocument()
+  })
+
+  it('does not end the shift when the operator logs out', async () => {
+    renderApp('/operator')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Start my shift' }))
+    expect(await screen.findByText(/On shift: Days/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Log out' }))
+    await waitFor(() => {
+      const urls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]))
+      expect(urls.some((url) => url.includes('/auth/logout/'))).toBe(true)
+    })
+    const urls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]))
+    expect(urls.some((url) => url.includes('/participation/end/'))).toBe(false)
   })
 })

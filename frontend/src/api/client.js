@@ -142,6 +142,18 @@ export const api = {
   qualitySummary: (params, signal) => request(query('/quality/summary/', params), { signal }),
   qualityPolicy: (signal) => request('/quality/policy/', { signal }),
   learningJob: (id, signal) => request(`/learning/jobs/${id}/`, { signal }),
+  suggestedShift: (workstation, signal) => request(
+    query('/participation/suggested-shift/', { workstation }), { signal }),
+  participationCoverage: (workstation, signal) => request(
+    query('/participation/coverage/', { workstation }), { signal }),
+  startShift: (workstation, shift) => request('/participation/start/', {
+    method: 'POST', body: { workstation, shift },
+  }),
+  joinJob: (job, workstation) => request('/participation/join/', {
+    method: 'POST', body: { job, workstation },
+  }),
+  leaveJob: (job) => request('/participation/leave/', { method: 'POST', body: { job } }),
+  endShift: () => request('/participation/end/', { method: 'POST', body: {} }),
   learningReview: (signal) => request('/learning/review/', { signal }),
   reviewObservation: (id, body, idempotencyKey) => request(
     `/learning/observations/${id}/review/`,

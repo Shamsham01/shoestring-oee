@@ -14,6 +14,7 @@ import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
 import LearningStatus from '../operator/LearningStatus'
 import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
+import ShiftPanel from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import { loadStation, saveStation } from '../operator/queue'
 import { useCommandQueue } from '../operator/useCommandQueue'
@@ -113,6 +114,9 @@ export default function Operator() {
   const [dialog, setDialog] = useState(null)
   const [workQuality, setWorkQuality] = useState(null)
   const [now, setNow] = useState(() => Date.now())
+  const [shiftBusy, setShiftBusy] = useState(false)
+  const [shiftNotice, setShiftNotice] = useState('')
+  const [shiftError, setShiftError] = useState('')
   const stationRef = useRef(station)
   stationRef.current = station
   const scanSerial = useRef(0)
@@ -250,9 +254,59 @@ export default function Operator() {
     queryFn: ({ signal }) => api.learningJob(selectedId, signal),
     enabled: Boolean(selectedId) && Boolean(job),
   })
+  const shiftReady = Boolean(station?.id) && !showPicker
+  const suggestionQuery = useQuery({
+    queryKey: ['participation', 'suggested', station?.id],
+    queryFn: ({ signal }) => api.suggestedShift(station.id, signal),
+    enabled: shiftReady,
+  })
+  const coverageQuery = useQuery({
+    queryKey: ['participation', 'coverage', station?.id],
+    queryFn: ({ signal }) => api.participationCoverage(station.id, signal),
+    enabled: shiftReady,
+  })
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
   const waiting = commands.items.length
+  const joinSerial = useRef(0)
+
+  useEffect(() => {
+    if (!selectedId || !station?.id || !user?.username || !job || job.id !== selectedId) return undefined
+    if (job.status === 'COMPLETED') return undefined
+    const mine = (coverageQuery.data?.intervals || []).filter(
+      (row) => row.operator?.username === user.username && !row.ended_at,
+    )
+    if (!mine.length) return undefined
+    const onThis = mine.some((row) => row.job?.id === job.id)
+    const others = mine.filter((row) => row.job?.id && row.job.id !== job.id)
+    if (onThis && others.length === 0) return undefined
+    const serial = ++joinSerial.current
+    let cancelled = false
+    ;(async () => {
+      try {
+        if (!onThis) {
+          try {
+            await api.joinJob(job.id, station.id)
+          } catch (error) {
+            if (error.code !== 'already_joined') throw error
+          }
+        }
+        if (cancelled || serial !== joinSerial.current) return
+        for (const row of others) {
+          await api.leaveJob(row.job.id)
+        }
+        if (cancelled || serial !== joinSerial.current) return
+        setShiftError('')
+        queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
+        queryClient.invalidateQueries({ queryKey: ['learning', job.id] })
+      } catch (error) {
+        if (cancelled || serial !== joinSerial.current) return
+        if (error.code === 'shift_not_open' || error.code === 'job_completed') return
+        setShiftError(error.message || 'The job was not joined.')
+      }
+    })()
+    return () => { cancelled = true }
+  }, [selectedId, station?.id, user?.username, job, coverageQuery.data, queryClient])
 
   function chooseStation(next) {
     saveStation(localStorage, next)
@@ -345,6 +399,40 @@ export default function Operator() {
     { key: 'completed', title: 'Completed', query: completedQuery, page: listPage.completed },
   ]
 
+  async function confirmShift() {
+    const shiftId = suggestionQuery.data?.shift?.id
+    if (!station?.id || !shiftId || shiftBusy) return
+    setShiftBusy(true)
+    setShiftError('')
+    setShiftNotice('')
+    try {
+      await api.startShift(station.id, shiftId)
+      await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
+      setShiftNotice('Shift started.')
+    } catch (error) {
+      setShiftError(error.message || 'The shift was not started.')
+    } finally {
+      setShiftBusy(false)
+    }
+  }
+
+  async function handover() {
+    if (shiftBusy) return
+    setShiftBusy(true)
+    setShiftError('')
+    setShiftNotice('')
+    try {
+      await api.endShift()
+      await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
+      if (selectedId) queryClient.invalidateQueries({ queryKey: ['learning', selectedId] })
+      setShiftNotice('Handed over. The job stays open.')
+    } catch (error) {
+      setShiftError(error.message || 'The shift was not ended.')
+    } finally {
+      setShiftBusy(false)
+    }
+  }
+
   if (!user) return <Loading label="Checking your session" />
 
   const stationName = detail?.name || station?.name
@@ -394,6 +482,22 @@ export default function Operator() {
 
       {station && !showPicker && (
         <>
+          <ShiftPanel
+            username={user.username}
+            suggestion={suggestionQuery.data}
+            suggestionLoading={suggestionQuery.isPending}
+            suggestionError={suggestionQuery.error}
+            coverage={coverageQuery.data}
+            coverageLoading={coverageQuery.isPending}
+            coverageError={coverageQuery.error}
+            busy={shiftBusy}
+            notice={shiftNotice}
+            error={shiftError}
+            onStart={confirmShift}
+            onHandover={handover}
+            onRetrySuggestion={() => suggestionQuery.refetch()}
+            onRetryCoverage={() => coverageQuery.refetch()}
+          />
           {stationQuery.isPending && !detail && <Loading label="Loading workstation" />}
           {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
 
@@ -520,6 +624,8 @@ export default function Operator() {
                 jobQuery.refetch()
                 stationQuery.refetch()
                 learningQuery.refetch()
+                suggestionQuery.refetch()
+                coverageQuery.refetch()
                 if (tab === 'quality') {
                   qualityQuery.refetch()
                   qualityEventsQuery.refetch()

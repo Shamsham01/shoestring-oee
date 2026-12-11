@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from apps.calendar.models import CalendarAssignment, Shift
 from apps.events.models import ProductionEvent
@@ -549,6 +550,27 @@ def test_logout_leaves_the_session_and_the_interval(api_client, site, job, make_
     assert interval.ended_at is None
     assert ProductionEvent.objects.count() == events_before
     assert ProductionEvent.objects.filter(job=job, event_type="JOB_PAUSED").count() == 1
+
+
+@pytest.mark.django_db
+def test_the_next_operator_is_not_given_the_earlier_session(site, job, make_user):
+    station = _station(site)
+    shift = _all_day(site)
+    starter = make_user("op-start", "operator")
+    incoming = make_user("op-next", "operator")
+    now = timezone.now()
+    shift_at = now - timedelta(seconds=120)
+    session_at = now - timedelta(seconds=60)
+    join_at = now - timedelta(seconds=5)
+    start_shift(operator=starter, workstation=station, shift_id=shift.id, at=shift_at)
+    started = start_job(
+        actor=Actor(starter), idempotency_key=key(), job_id=job.pk, station_id=station.pk,
+        occurred_at=session_at, now=now)
+    assert started.session.started_by_id == starter.id
+    start_shift(operator=incoming, workstation=station, shift_id=shift.id, at=shift_at)
+    joined = join_job(operator=incoming, job=job, at=join_at)
+    assert joined.started_at == join_at
+    assert joined.started_at > started.session.started_at
 
 
 @pytest.mark.django_db
