@@ -1,0 +1,83 @@
+{% load i18n %}
+<button class="sticky toggle-nav-sidebar" id="toggle-nav-sidebar" aria-label="{% translate 'Toggle navigation' %}"></button>
+<nav class="sticky" id="nav-sidebar" aria-label="{% translate 'Sidebar' %}">
+  <input type="search" id="nav-filter"
+         placeholder="{% translate 'Start typing to filter…' %}"
+         aria-label="{% translate 'Filter navigation items' %}">
+
+  {% for app in available_apps %}
+    {% if app.app_label == "masterdata" %}
+      <p class="ss-side-label">{% translate "Master data" %}</p>
+      <table>
+        <caption class="visually-hidden">{% translate "Master data" %}</caption>
+        <thead class="visually-hidden"><tr><th scope="col">{% translate "Screen" %}</th></tr></thead>
+        <tbody>
+          {% for model in app.models %}{% if model.object_name == "AssemblyCell" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}{% if model.object_name == "Department" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}{% if model.object_name == "Operation" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}{% if model.object_name == "ProductFamily" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}{% if model.object_name == "Product" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}{% if model.object_name == "ReasonCode" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}{% if model.object_name == "Site" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}{% if model.object_name == "Station" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}
+            {% if model.object_name != "AssemblyCell" and model.object_name != "Department" and model.object_name != "Operation" and model.object_name != "ProductFamily" and model.object_name != "Product" and model.object_name != "ReasonCode" and model.object_name != "Site" and model.object_name != "Station" %}
+              {% include "admin/shoestring_nav_model.html" %}
+            {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  {% endfor %}
+
+  <p class="ss-side-label">{% translate "Product catalogue" %}</p>
+  <table>
+    <caption class="visually-hidden">{% translate "Product catalogue" %}</caption>
+    <thead class="visually-hidden"><tr><th scope="col">{% translate "Screen" %}</th></tr></thead>
+    <tbody>
+      <tr class="model-react-import">
+        <th scope="row" id="catalogue-react-import">
+          <a href="/admin">{% translate "Import products" %}</a>
+        </th>
+      </tr>
+      {% for app in available_apps %}
+        {% if app.app_label == "catalogue" %}
+          {% for model in app.models %}{% include "admin/shoestring_nav_model.html" %}{% endfor %}
+        {% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <p class="ss-side-label">{% translate "Production" %}</p>
+  {% for app in available_apps %}{% if app.app_label == "events" %}{% include "admin/shoestring_nav_app.html" %}{% endif %}{% endfor %}
+  {% for app in available_apps %}{% if app.app_label == "jobs" %}{% include "admin/shoestring_nav_app.html" %}{% endif %}{% endfor %}
+  {% for app in available_apps %}{% if app.app_label == "quality" %}{% include "admin/shoestring_nav_app.html" %}{% endif %}{% endfor %}
+
+  {% for app in available_apps %}
+    {% if app.app_label == "auth" %}
+      <p class="ss-side-label">{% translate "Access" %}</p>
+      <table>
+        <caption class="visually-hidden">{% translate "Access" %}</caption>
+        <thead class="visually-hidden"><tr><th scope="col">{% translate "Screen" %}</th></tr></thead>
+        <tbody>
+          {% for model in app.models %}{% if model.object_name == "User" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}{% if model.object_name == "Group" %}{% include "admin/shoestring_nav_model.html" %}{% endif %}{% endfor %}
+          {% for model in app.models %}
+            {% if model.object_name != "User" and model.object_name != "Group" %}
+              {% include "admin/shoestring_nav_model.html" %}
+            {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  {% endfor %}
+
+  {% for app in available_apps %}
+    {% if app.app_label != "masterdata" and app.app_label != "catalogue" and app.app_label != "events" and app.app_label != "jobs" and app.app_label != "quality" and app.app_label != "auth" %}
+      <p class="ss-side-label">{{ app.name }}</p>
+      {% include "admin/shoestring_nav_app.html" %}
+    {% endif %}
+  {% endfor %}
+
+  <p class="ss-side-note">{% translate "Catalogue import runs in the application. These screens keep the same records." %}</p>
+</nav>

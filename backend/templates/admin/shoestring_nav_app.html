@@ -1,0 +1,8 @@
+{% load i18n %}
+<table>
+  <caption class="visually-hidden">{{ app.name }}</caption>
+  <thead class="visually-hidden"><tr><th scope="col">{% translate "Screen" %}</th></tr></thead>
+  <tbody>
+    {% for model in app.models %}{% include "admin/shoestring_nav_model.html" %}{% endfor %}
+  </tbody>
+</table>
