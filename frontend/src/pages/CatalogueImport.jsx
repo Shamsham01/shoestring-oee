@@ -398,12 +398,12 @@ export default function CatalogueImport() {
             <input
               id="catalogue-file"
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               onChange={selectFile}
               aria-describedby="catalogue-file-help"
             />
             <p id="catalogue-file-help">
-              {file ? <span className="ss-mono">{file.name}</span> : 'Choose a UTF-8 CSV file.'}
+              {file ? <span className="ss-mono">{file.name}</span> : 'Choose a .csv or .xlsx catalogue file.'}
               {file ? ` · ${formatSize(file.size)}` : ''}
             </p>
           </li>
@@ -452,6 +452,7 @@ export default function CatalogueImport() {
           and a new product with no family stays unassigned. The import does not invent a family from
           the description or from the item number. A commercial family is not a Target Learning group.
           Rows with a warning are flagged in the preview. A file with an error is not imported.
+          CSV files may be UTF-8 or Windows-encoded; Excel <code>.xlsx</code> workbooks are also accepted.
         </p>
       </div>
       <div className="adm-split">

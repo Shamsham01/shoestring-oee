@@ -1,5 +1,6 @@
 """Product catalogue CSV import. PostgreSQL is required for the locks and constraints."""
 
+import io
 import threading
 import time
 import tracemalloc
@@ -29,15 +30,51 @@ def login(client, user):
     assert client.login(username=user.username, password=TEST_PASSWORD)
 
 
-def csv_file(text, name="catalogue.csv"):
-    return SimpleUploadedFile(name, text.encode("utf-8"), content_type="text/csv")
+def csv_file(text, name="catalogue.csv", encoding="utf-8"):
+    return SimpleUploadedFile(name, text.encode(encoding), content_type="text/csv")
 
 
-def preview(client, text, name="catalogue.csv"):
+def xlsx_file(rows, name="catalogue.xlsx"):
+    """Build an in-memory .xlsx from a list of rows (each row is a list of cell values)."""
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    for row in rows:
+        sheet.append(row)
+    payload = io.BytesIO()
+    book.save(payload)
+    book.close()
+    return SimpleUploadedFile(
+        name,
+        payload.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def preview(client, text, name="catalogue.csv", *, encoding="utf-8", uploaded=None):
+    file = uploaded if uploaded is not None else csv_file(text, name, encoding=encoding)
     return client.post(
         "/api/v1/catalogue/import/preview/",
-        {"file": csv_file(text, name)},
+        {"file": file},
         format="multipart",
+    )
+
+
+def preview_upload(client, uploaded):
+    return client.post(
+        "/api/v1/catalogue/import/preview/",
+        {"file": uploaded},
+        format="multipart",
+    )
+
+
+def commit_upload(client, uploaded, key=None):
+    return client.post(
+        "/api/v1/catalogue/import/commit/",
+        {"file": uploaded},
+        format="multipart",
+        HTTP_IDEMPOTENCY_KEY=key or str(uuid.uuid4()),
     )
 
 
@@ -222,6 +259,94 @@ def test_same_key_replays_and_a_different_file_conflicts(make_user, site):
     other = commit(client, "item_number,description\nSYN-OTHER,Other\n", key="catalogue-same-key")
     assert other.status_code == 409
     assert Product.objects.filter(code="SYN-OTHER").count() == 0
+
+
+def test_cp1252_csv_imports_without_utf8_error(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = (
+        "item_number,description,product_family\n"
+        "SYN-CP,Widget café,Tubing & Fittings\n"
+    )
+    shown = preview(client, text, encoding="cp1252")
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["committable"] is True
+    assert body["created"] == 1
+    assert body["errors"] == 0
+    stored = commit_upload(client, csv_file(text, encoding="cp1252"), key="catalogue-win-csv")
+    assert stored.status_code == 201, stored.content
+    product = Product.objects.get(code="SYN-CP")
+    assert product.description == "Widget café"
+    family = ProductFamily.objects.get(code="Tubing & Fittings")
+    assert family.name == "Tubing & Fittings"
+    assert product.family_id == family.id
+
+
+def test_product_family_accepts_spaces_and_punctuation_round_trip(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    text = (
+        "item_number,description,product_family,product_family_description\n"
+        "PUMP-1,Pump head A,Pump Heads (Gen 2),Pump Heads line\n"
+        "FIT-1,Elbow,Tubing & Fittings,\n"
+    )
+    shown = preview(client, text)
+    assert shown.status_code == 200, shown.content
+    assert shown.json()["committable"] is True
+    assert shown.json()["errors"] == 0
+    stored = commit(client, text, key="catalogue-family-labels")
+    assert stored.status_code == 201, stored.content
+    pump_family = ProductFamily.objects.get(code="Pump Heads (Gen 2)")
+    assert pump_family.name == "Pump Heads line"
+    assert Product.objects.get(code="PUMP-1").family_id == pump_family.id
+    assert ProductFamily.objects.get(code="Tubing & Fittings").name == "Tubing & Fittings"
+    lookup = client.get("/api/v1/products/item/", {"code": "FIT-1"})
+    assert lookup.status_code == 200, lookup.content
+    assert lookup.json()["product"]["family"]["code"] == "Tubing & Fittings"
+
+
+def test_xlsx_preview_commit_and_cell_typing(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    uploaded = xlsx_file([
+        ["item_number", "description", "product_family", "active"],
+        ["SYN-XLS", "Excel widget", "Pump Heads", True],
+        [12345, "Numeric item stored as text", "", False],
+        ["SYN-OFF", "Inactive from zero", "", 0],
+    ])
+    shown = preview_upload(client, uploaded)
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["committable"] is True
+    assert body["created"] == 3
+    rows = [
+        ["item_number", "description", "product_family", "active"],
+        ["SYN-XLS", "Excel widget", "Pump Heads", True],
+        [12345, "Numeric item stored as text", "", False],
+        ["SYN-OFF", "Inactive from zero", "", 0],
+    ]
+    stored = commit_upload(client, xlsx_file(rows), key="catalogue-xlsx")
+    assert stored.status_code == 201, stored.content
+    assert Product.objects.get(code="SYN-XLS").family.code == "Pump Heads"
+    assert Product.objects.get(code="12345").is_active is False
+    assert Product.objects.get(code="SYN-OFF").is_active is False
+
+
+def test_invalid_xlsx_returns_validation_error_not_server_error(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    bogus = SimpleUploadedFile(
+        "broken.xlsx",
+        b"not a zip file",
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    shown = preview_upload(client, bogus)
+    assert shown.status_code == 200
+    body = shown.json()
+    assert body["committable"] is False
+    assert body["errors"] >= 1
+    assert Product.objects.count() == 0
 
 
 def test_utf8_description_and_template(make_user, site):
