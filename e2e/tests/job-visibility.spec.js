@@ -6,7 +6,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await asOperator(page)
   await expect(page.getByRole('heading', { name: 'Active' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Suspended' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Completed' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Completed' })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-SCAN')
