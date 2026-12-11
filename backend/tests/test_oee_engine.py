@@ -1,0 +1,370 @@
+"""Pure OEE and ETA. No database and no Django import."""
+
+import ast
+import inspect
+from datetime import UTC, datetime, timedelta
+from fractions import Fraction
+
+from engines.oee import (
+    CALENDAR_CONFLICT,
+    LEARNING,
+    NO_APPROVED_STANDARD,
+    NO_OUTPUT,
+    NO_PLANNED_PRODUCTION_TIME,
+    NO_PROCESSED_QUANTITY,
+    QUALITY_INVALID,
+    Estimate,
+    Output,
+    Pause,
+    Progress,
+    Remaining,
+    Result,
+    Scope,
+    Span,
+    Standard,
+    availability,
+    eta_at_current_pace,
+    eta_at_standard,
+    evaluate,
+    official_oee,
+    performance,
+    quality_factor,
+    to_public_dict,
+)
+from engines.quality import Counts
+
+ORIGIN = datetime(2026, 1, 14, 8, 0, tzinfo=UTC)
+
+
+def span(start_minute, length):
+    return Span(ORIGIN + timedelta(minutes=start_minute),
+                ORIGIN + timedelta(minutes=start_minute + length))
+
+
+def window(length):
+    return Span(ORIGIN, ORIGIN + timedelta(minutes=length))
+
+
+def running(seconds):
+    """An availability factor whose operating time is already known."""
+
+    return availability("ok", (span(0, seconds // 60),), (), window(seconds // 60))
+
+
+def test_four_hundred_planned_and_three_hundred_operating_is_availability_300_over_400():
+    factor = availability(
+        "ok", (span(0, 400),),
+        (Pause(span(0, 100).start, span(0, 100).end, verified=True),),
+        window(400))
+    assert factor.available is True
+    assert factor.value == Fraction(300, 400)
+    assert factor.planned_seconds == 400 * 60
+    assert factor.operating_seconds == 300 * 60
+    assert factor.reason is None
+
+
+def test_missing_calendar_is_not_available_and_is_not_zero_or_one():
+    factor = availability("missing", (), (), window(400))
+    assert factor.available is False
+    assert factor.reason == NO_PLANNED_PRODUCTION_TIME
+    assert factor.value is None
+    public = to_public_dict(_result(factor))
+    assert public["availability"]["numerator"] is None
+    assert public["availability"]["denominator"] is None
+
+
+def test_a_calendar_conflict_is_not_available():
+    factor = availability("conflict", (span(0, 400),), (), window(400))
+    assert factor.available is False
+    assert factor.reason == CALENDAR_CONFLICT
+    assert factor.value is None
+
+
+def test_overlapping_verified_pauses_are_one_loss():
+    # 30 minutes and another 30 that overlap by 15. The union is 45, not 60.
+    factor = availability(
+        "ok", (span(0, 400),),
+        (
+            Pause(span(0, 30).start, span(0, 30).end, verified=True),
+            Pause(span(15, 30).start, span(15, 30).end, verified=True),
+        ),
+        window(400))
+    assert factor.verified_loss_seconds == 45 * 60
+    assert factor.value == Fraction(355, 400)
+
+
+def test_a_planned_reason_without_a_confirming_calendar_does_not_increase_availability():
+    verified = Pause(span(0, 100).start, span(0, 100).end, verified=True)
+    planned_reason = Pause(
+        span(100, 30).start, span(100, 30).end, verified=False, planned_reason=True)
+    baseline = availability("ok", (span(0, 400),), (verified,), window(400))
+    with_pause = availability(
+        "ok", (span(0, 400),), (verified, planned_reason), window(400))
+    assert baseline.value == Fraction(300, 400)
+    assert with_pause.value == baseline.value
+    assert with_pause.planned_seconds == 400 * 60
+    assert with_pause.unverified_downtime_seconds == 30 * 60
+    # Treating that pause as a planned stop would keep 300 operating minutes
+    # and shrink the 400 minute denominator. That ratio is higher. This one is not.
+    assert with_pause.value < Fraction(300, 370)
+    assert to_public_dict(_result(with_pause))["unverified_downtime_minutes"] == 30
+
+
+def test_an_unverified_pause_does_not_reduce_operating_time():
+    factor = availability(
+        "ok", (span(0, 400),),
+        (Pause(span(0, 30).start, span(0, 30).end, verified=False),),
+        window(400))
+    assert factor.value == Fraction(1)
+    assert factor.operating_seconds == 400 * 60
+    assert factor.unverified_downtime_seconds == 30 * 60
+
+
+def test_ten_units_at_two_minutes_in_twenty_five_operating_minutes_is_20_over_25():
+    factor = performance(
+        running(25 * 60),
+        (Output(ORIGIN, "widget", "op", 10),),
+        (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN - timedelta(days=1)),),
+    )
+    assert factor.available is True
+    assert factor.value == Fraction(20, 25)
+    assert factor.ideal_milliseconds == 20 * 60 * 1000
+    assert factor.standard_version_ids == ("v1",)
+
+
+def test_no_approved_standard_is_not_available_even_when_a_rolling_average_exists():
+    factor = performance(
+        running(25 * 60),
+        (Output(ORIGIN, "widget", "op", 10),),
+        (),
+        rolling_cycle_milliseconds=90_000,
+    )
+    assert factor.available is False
+    assert factor.reason == NO_APPROVED_STANDARD
+    assert factor.value is None
+    assert factor.coverage_numerator == 0
+    assert factor.coverage_denominator == 10
+
+
+def test_mixed_products_use_each_products_own_standard():
+    standards = (
+        _standard("a", "alpha", 2 * 60 * 1000, ORIGIN),
+        _standard("b", "beta", 4 * 60 * 1000, ORIGIN),
+    )
+    outputs = (
+        Output(ORIGIN, "alpha", "op", 10),
+        Output(ORIGIN + timedelta(minutes=1), "beta", "op", 5),
+    )
+    factor = performance(running(50 * 60), outputs, standards)
+    assert factor.value == Fraction(40, 50)
+    assert factor.standard_version_ids == ("a", "b")
+    missing = performance(running(50 * 60), outputs, standards[:1])
+    assert missing.available is False
+    assert missing.reason == NO_APPROVED_STANDARD
+    assert missing.value is None
+    assert (missing.coverage_numerator, missing.coverage_denominator) == (10, 15)
+
+
+def test_a_later_standard_does_not_change_a_result_that_cited_the_previous_version():
+    produced = Output(datetime(2026, 3, 1, 9, 0, tzinfo=UTC), "widget", "op", 10)
+    operating = running(25 * 60)
+    v1 = _standard("v1", "widget", 2 * 60 * 1000, datetime(2026, 1, 1, tzinfo=UTC))
+    first = performance(operating, (produced,), (v1,))
+    v2 = _standard("v2", "widget", 3 * 60 * 1000, datetime(2026, 6, 1, tzinfo=UTC))
+    again = performance(operating, (produced,), (v1, v2))
+    assert first.value == Fraction(20, 25)
+    assert again.value == first.value
+    assert again.standard_version_ids == ("v1",)
+    later = Output(datetime(2026, 7, 1, 9, 0, tzinfo=UTC), "widget", "op", 10)
+    revised = performance(operating, (later,), (v1, v2))
+    assert revised.standard_version_ids == ("v2",)
+    assert revised.value == Fraction(30, 25)
+
+
+def test_a_standard_for_another_cell_is_not_used():
+    produced = Output(ORIGIN, "widget", "op", 10, cell_id="bench-2")
+    other = _standard("v1", "widget", 2 * 60 * 1000, ORIGIN, cell_id="bench-1")
+    factor = performance(running(25 * 60), (produced,), (other,))
+    assert factor.available is False
+    assert factor.reason == NO_APPROVED_STANDARD
+    assert factor.value is None
+
+
+def test_seven_first_pass_good_of_ten_is_quality_7_over_10_and_unclassified_stay_in():
+    factor = quality_factor(Counts(processed=10, first_pass_good=7))
+    assert factor.available is True
+    assert factor.value == Fraction(7, 10)
+    assert factor.reason is None
+    public = to_public_dict(_result(quality=factor))
+    assert public["quality"]["definition"] == "FPY_V1"
+    assert public["quality"]["numerator"] == 7
+    assert public["quality"]["denominator"] == 10
+
+
+def test_invalid_quality_is_not_available():
+    factor = quality_factor(Counts(processed=5, first_pass_good=6))
+    assert factor.available is False
+    assert factor.reason == QUALITY_INVALID
+    assert factor.value is None
+
+
+def test_no_processed_units_has_no_quality_and_no_performance():
+    assert quality_factor(Counts()).reason == NO_PROCESSED_QUANTITY
+    assert quality_factor(Counts()).value is None
+    assert performance(running(25 * 60), (), ()).reason == NO_PROCESSED_QUANTITY
+
+
+def test_oee_is_the_product_only_when_availability_performance_and_quality_exist():
+    avail = availability(
+        "ok", (span(0, 400),),
+        (Pause(span(0, 100).start, span(0, 100).end, verified=True),),
+        window(400))
+    perf = performance(
+        running(25 * 60), (Output(ORIGIN, "widget", "op", 10),),
+        (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),))
+    qual = quality_factor(Counts(processed=10, first_pass_good=7))
+    oee = official_oee(avail, perf, qual)
+    assert avail.value == Fraction(300, 400)
+    assert perf.value == Fraction(20, 25)
+    assert qual.value == Fraction(7, 10)
+    assert oee.available is True
+    assert oee.value == Fraction(300, 400) * Fraction(20, 25) * Fraction(7, 10)
+    withheld = official_oee(
+        avail, performance(running(25 * 60), (Output(ORIGIN, "widget", "op", 10),), ()), qual)
+    assert withheld.available is False
+    assert withheld.reason == NO_APPROVED_STANDARD
+    assert withheld.value is None
+
+
+def test_cross_midnight_planned_time_is_the_length_of_the_instants():
+    # A night shift the calendar has already turned into instants: 22:00 to 06:00.
+    start = datetime(2026, 1, 14, 22, 0, tzinfo=UTC)
+    end = datetime(2026, 1, 15, 6, 0, tzinfo=UTC)
+    night = Span(start, end)
+    full = availability("ok", (night,), (), night)
+    assert full.planned_seconds == 8 * 60 * 60
+    assert full.value == Fraction(1)
+    # The part of that shift that falls after midnight is 6 hours, not 8.
+    after_midnight = Span(datetime(2026, 1, 15, 0, 0, tzinfo=UTC),
+                          datetime(2026, 1, 15, 8, 0, tzinfo=UTC))
+    clipped = availability("ok", (night,), (), after_midnight)
+    assert clipped.planned_seconds == 6 * 60 * 60
+    # A spring-forward night is the shorter pair of instants the calendar returns.
+    spring = Span(datetime(2026, 3, 28, 22, 0, tzinfo=UTC),
+                  datetime(2026, 3, 29, 5, 0, tzinfo=UTC))
+    short = availability("ok", (spring,), (), spring)
+    assert short.planned_seconds == 7 * 60 * 60
+
+
+def test_eta_at_standard_and_eta_at_current_pace_are_different_fields():
+    as_of = datetime(2026, 1, 14, 10, 0, tzinfo=UTC)
+    standard = eta_at_standard(
+        as_of,
+        (Remaining("widget", "op", 20),),
+        (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),),
+        (
+            Span(as_of, as_of + timedelta(minutes=30)),
+            Span(as_of + timedelta(minutes=45), as_of + timedelta(hours=3)),
+        ),
+    )
+    # 20 units * 2 minutes = 40 minutes. 30 minutes of the shift, a 15 minute
+    # break, then 10 more minutes. The finish is 10:55, not 10:40.
+    assert standard.available is True
+    assert standard.finish_at == as_of + timedelta(minutes=55)
+    assert standard.assumes_no_further_downtime is False
+    pace = eta_at_current_pace(as_of, remaining_quantity=20, done=10, productive_seconds=25 * 60)
+    assert pace.available is True
+    assert pace.finish_at == as_of + timedelta(minutes=50)
+    assert pace.assumes_no_further_downtime is True
+    assert pace.finish_at != standard.finish_at
+    assert pace.name == "eta_at_current_pace"
+    assert standard.name == "eta_at_standard"
+
+
+def test_eta_at_standard_is_learning_without_an_approved_standard():
+    estimate = eta_at_standard(
+        ORIGIN, (Remaining("widget", "op", 4),), (), (span(0, 400),))
+    assert estimate.available is False
+    assert estimate.reason == LEARNING
+    assert estimate.finish_at is None
+
+
+def test_eta_at_current_pace_is_absent_until_there_is_output():
+    estimate = eta_at_current_pace(ORIGIN, remaining_quantity=4, done=0, productive_seconds=600)
+    assert estimate.available is False
+    assert estimate.reason == NO_OUTPUT
+    assert estimate.finish_at is None
+    assert estimate.assumes_no_further_downtime is True
+
+
+def test_evaluate_keeps_the_etas_out_of_the_oee_figure():
+    scope = Scope(
+        calendar_status="ok",
+        planned_production=(span(0, 400),),
+        bounds=window(400),
+        pauses=(Pause(span(0, 100).start, span(0, 100).end, verified=True),),
+        outputs=(Output(ORIGIN, "widget", "op", 10),),
+        standards=(_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),),
+        quality=Counts(processed=10, first_pass_good=7),
+        session_spans=(span(0, 25),),
+        done=10,
+        planned_quantity=20,
+        remaining=(Remaining("widget", "op", 10),),
+        as_of=ORIGIN + timedelta(minutes=25),
+        future_planned=(span(25, 375),),
+        rolling_cycle_milliseconds=90_000,
+    )
+    result = evaluate(scope)
+    public = to_public_dict(result)
+    assert result.availability.value == Fraction(300, 400)
+    assert result.performance.value == Fraction(20, 300)
+    assert result.quality.value == Fraction(7, 10)
+    assert result.oee.value == (
+        result.availability.value * result.performance.value * result.quality.value)
+    assert "finish_at" not in public["oee"]
+    assert "numerator" not in public["eta_at_standard"]
+    assert public["eta_at_standard"]["finish_at"] != public["eta_at_current_pace"]["finish_at"]
+    assert public["eta_at_current_pace"]["assumes_no_further_downtime"] is True
+    assert public["progress"] == {"done": 10, "planned": 20, "remaining": 10}
+    assert public["definition"] == "OEE_V1"
+    # The rolling value was on the scope. Performance still cites the approved version.
+    assert public["performance"]["standard_version_ids"] == ["v1"]
+    assert result.performance.standard_version_ids == ("v1",)
+
+
+def test_engine_has_no_django_dependency():
+    import engines.oee as module
+    tree = ast.parse(inspect.getsource(module))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    assert "django" not in imported
+    assert "rest_framework" not in imported
+
+
+def _standard(version_id, product_id, cycle_milliseconds, effective_from, cell_id=None):
+    return Standard(
+        version_id=version_id, product_id=product_id, operation_id="op",
+        cycle_milliseconds=cycle_milliseconds, effective_from=effective_from, cell_id=cell_id)
+
+
+def _result(availability_factor=None, quality=None):
+    """A result shell so a single factor can be serialised."""
+
+    avail = availability_factor or availability("missing", (), (), window(1))
+    perf = performance(avail, (), ())
+    qual = quality or quality_factor(Counts())
+    return Result(
+        calendar_status="missing" if not avail.available else "ok",
+        availability=avail,
+        performance=perf,
+        quality=qual,
+        oee=official_oee(avail, perf, qual),
+        unverified_downtime_seconds=avail.unverified_downtime_seconds,
+        eta_at_standard=Estimate("eta_at_standard", False, "learning", None, None, False),
+        eta_at_current_pace=Estimate("eta_at_current_pace", False, "no_output", None, None, True),
+        progress=Progress(0, 1),
+    )

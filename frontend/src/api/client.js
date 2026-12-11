@@ -142,6 +142,9 @@ export const api = {
   qualitySummary: (params, signal) => request(query('/quality/summary/', params), { signal }),
   qualityPolicy: (signal) => request('/quality/policy/', { signal }),
   learningJob: (id, signal) => request(`/learning/jobs/${id}/`, { signal }),
+  jobRunPerformance: (id, signal) => request(`/oee/jobs/${id}/`, { signal }),
+  workstationPeriodPerformance: (id, params, signal) => request(
+    query(`/oee/workstations/${id}/`, params), { signal }),
   learningReview: (signal) => request('/learning/review/', { signal }),
   reviewObservation: (id, body, idempotencyKey) => request(
     `/learning/observations/${id}/review/`,

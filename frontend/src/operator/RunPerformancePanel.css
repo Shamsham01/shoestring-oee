@@ -1,0 +1,89 @@
+.run-performance {
+  display: grid;
+  gap: 0.75rem;
+  margin-block-start: 1rem;
+}
+
+.run-performance h3,
+.run-performance h4,
+.run-performance p {
+  margin: 0;
+}
+
+.run-factors,
+.run-etas {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.run-factors {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.run-etas {
+  grid-template-columns: 1fr 1fr;
+}
+
+.run-factor,
+.run-eta {
+  min-block-size: 48px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-card);
+  color: var(--ss-text);
+}
+
+.run-factor-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin-block: 0.25rem;
+}
+
+.run-factor[data-testid="run-oee"][data-state="ready"] .run-factor-value {
+  font-size: 1.75rem;
+  color: var(--ss-primary);
+}
+
+.run-factor[data-state="missing"],
+.run-eta[data-state="missing"] {
+  background: var(--ss-idle-bg);
+  color: var(--ss-idle-text);
+}
+
+.run-factor[data-state="ready"],
+.run-eta[data-state="ready"] {
+  background: var(--ss-good-bg);
+  color: var(--ss-good-text);
+}
+
+.run-eta[data-state="learning"],
+.run-unverified {
+  background: var(--ss-warning-bg);
+  color: var(--ss-warning-text);
+}
+
+.run-unverified {
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--ss-radius-card);
+}
+
+.run-factor-note {
+  color: inherit;
+}
+
+.run-progress progress {
+  accent-color: var(--ss-primary);
+  inline-size: 100%;
+  block-size: 1rem;
+}
+
+@container operator (inline-size <= 42rem) {
+  .run-factors {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .run-etas {
+    grid-template-columns: 1fr;
+  }
+}
