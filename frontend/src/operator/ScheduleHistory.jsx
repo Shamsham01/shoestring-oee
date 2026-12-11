@@ -1,5 +1,6 @@
 import { Button } from 'react-bootstrap'
 import StatusBadge from '../components/StatusBadge'
+import { IconCheck } from '../components/icons'
 import { statusLabel } from './words'
 
 function finishedWhen(job) {
@@ -11,11 +12,25 @@ function finishedWhen(job) {
   }).format(when)
 }
 
-export default function ScheduleHistory({ entries, busy, onOpen }) {
+export default function ScheduleHistory({ entries, busy, onOpen, showEmpty = false }) {
   const rows = entries || []
-  if (!rows.length) return null
+  if (!rows.length) {
+    if (!showEmpty) return null
+    return (
+      <section className="op-schedule-history" aria-labelledby="schedule-history-heading">
+        <h2 id="schedule-history-heading">History</h2>
+        <div className="op-empty">
+          <span className="op-empty-icon" aria-hidden="true"><IconCheck /></span>
+          <p className="op-empty-title">No finished jobs today</p>
+          <p className="op-empty-text">
+            Jobs you finish from your schedule will appear here so you can review them.
+          </p>
+        </div>
+      </section>
+    )
+  }
   return (
-    <section className="op-panel op-schedule-history" aria-labelledby="schedule-history-heading">
+    <section className="op-schedule-history" aria-labelledby="schedule-history-heading">
       <h2 id="schedule-history-heading">History</h2>
       <p className="op-scan-note">
         Finished jobs from your schedule today. Open one to review output, scrap, and events.
