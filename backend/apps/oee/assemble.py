@@ -42,6 +42,16 @@ _NONE = "UNSTAFFED"
 
 
 def workstation_period(station_id, start, end) -> dict:
+    return workstation_parts(station_id, start, end)["public"]
+
+
+def workstation_parts(station_id, start, end) -> dict:
+    """The public OEE read plus the inputs a dashboard rollup needs.
+
+    ``recorded_downtime_seconds`` is the recorded pause time inside the window.
+    It is not the verified Availability loss.
+    """
+
     station = _station(station_id)
     as_of = timezone.now()
     calendar = _calendar(station, start, end)
@@ -78,7 +88,26 @@ def workstation_period(station_id, start, end) -> dict:
         as_of=as_of,
         future_planned=future,
     ))
-    return _envelope("workstation_period", station, None, Span(start, end), as_of, result)
+    return {
+        "public": _envelope("workstation_period", station, None, Span(start, end), as_of, result),
+        "result": result,
+        "quality": quality,
+        "outputs": outputs,
+        "recorded_downtime_seconds": _recorded_seconds(pauses, start, end),
+        "station": station,
+    }
+
+
+def _recorded_seconds(pauses, start, end) -> int:
+    total = 0
+    for pause in pauses:
+        begin = max(pause.start, start)
+        finish = min(pause.end, end)
+        if finish <= begin:
+            continue
+        delta = finish - begin
+        total += delta.days * 86400 + delta.seconds
+    return total
 
 
 def job_run(job_id) -> dict:

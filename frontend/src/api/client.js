@@ -167,6 +167,9 @@ export const api = {
   jobRunPerformance: (id, signal) => request(`/oee/jobs/${id}/`, { signal }),
   workstationPeriodPerformance: (id, params, signal) => request(
     query(`/oee/workstations/${id}/`, params), { signal }),
+  dashboardHome: (params, signal) => request(query('/dashboards/home/', params), { signal }),
+  dashboardCharts: (params, signal) => request(query('/dashboards/charts/', params), { signal }),
+  dashboardLive: (signal) => request('/dashboards/live/', { signal }),
   learningReview: (signal) => request('/learning/review/', { signal }),
   reviewObservation: (id, body, idempotencyKey) => request(
     `/learning/observations/${id}/review/`,

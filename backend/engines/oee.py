@@ -294,6 +294,121 @@ def official_oee(availability_factor: Factor, performance_factor: Factor,
     return Factor(available=True, value=value, reason=None)
 
 
+def rollup(results: tuple[Result, ...], qualities: tuple[Counts, ...]) -> Result:
+    """Combine workstation results by summing the engine's own inputs.
+
+    A factor that is not available on any result stays not available, with that
+    reason. Percentages are not averaged. Quality calls ``quality_factor`` on
+    the summed counts. OEE calls ``official_oee``.
+    """
+
+    if len(results) != len(qualities):
+        raise ValueError("Each result needs the quality counts it was built from.")
+    avail = _rollup_availability(tuple(result.availability for result in results))
+    perf = _rollup_performance(tuple(result.performance for result in results))
+    qual = _rollup_quality(tuple(result.quality for result in results), qualities)
+    if any(result.calendar_status == _CONFLICT for result in results):
+        calendar_status = _CONFLICT
+    elif results and all(result.calendar_status == _OK for result in results):
+        calendar_status = _OK
+    else:
+        calendar_status = _MISSING
+    done = sum(result.progress.done for result in results)
+    planned = sum(result.progress.planned for result in results)
+    return Result(
+        calendar_status=calendar_status,
+        availability=avail,
+        performance=perf,
+        quality=qual,
+        oee=official_oee(avail, perf, qual),
+        unverified_downtime_seconds=sum(
+            result.unverified_downtime_seconds for result in results),
+        eta_at_standard=Estimate("eta_at_standard", False, None, None, None, False),
+        eta_at_current_pace=Estimate(
+            "eta_at_current_pace", False, None, None, None, True),
+        progress=Progress(done=done, planned=planned),
+    )
+
+
+def _rollup_availability(factors: tuple[Factor, ...]) -> Factor:
+    if not factors:
+        return _unavailable(NO_PLANNED_PRODUCTION_TIME)
+    missing = [factor for factor in factors if not factor.available or factor.value is None]
+    unverified = sum(factor.unverified_downtime_seconds for factor in factors)
+    if missing:
+        return _unavailable(missing[0].reason or NO_PLANNED_PRODUCTION_TIME,
+                            unverified_downtime_seconds=unverified)
+    planned = sum(factor.planned_seconds or 0 for factor in factors)
+    operating = sum(factor.operating_seconds or 0 for factor in factors)
+    verified = sum(factor.verified_loss_seconds for factor in factors)
+    if planned <= 0:
+        return _unavailable(NO_PLANNED_PRODUCTION_TIME, unverified_downtime_seconds=unverified)
+    return Factor(
+        available=True,
+        value=Fraction(operating, planned),
+        reason=None,
+        planned_seconds=planned,
+        operating_seconds=operating,
+        verified_loss_seconds=verified,
+        unverified_downtime_seconds=unverified,
+    )
+
+
+def _rollup_performance(factors: tuple[Factor, ...]) -> Factor:
+    if not factors:
+        return _unavailable(NO_PROCESSED_QUANTITY)
+    missing = [factor for factor in factors if not factor.available or factor.value is None]
+    if missing:
+        return _unavailable(missing[0].reason or NO_APPROVED_STANDARD)
+    ideal = 0
+    operating = 0
+    covered = 0
+    total = 0
+    versions: list[str] = []
+    for factor in factors:
+        ideal += factor.ideal_milliseconds or 0
+        operating += factor.operating_seconds or 0
+        covered += factor.coverage_numerator or 0
+        total += factor.coverage_denominator or 0
+        for version_id in factor.standard_version_ids:
+            if version_id not in versions:
+                versions.append(version_id)
+    if operating <= 0:
+        return _unavailable(NO_OPERATING_TIME)
+    if total <= 0:
+        return _unavailable(NO_PROCESSED_QUANTITY)
+    return Factor(
+        available=True,
+        value=Fraction(ideal, operating * 1000),
+        reason=None,
+        operating_seconds=operating,
+        ideal_milliseconds=ideal,
+        standard_version_ids=tuple(versions),
+        coverage_numerator=covered,
+        coverage_denominator=total,
+    )
+
+
+def _rollup_quality(factors: tuple[Factor, ...], qualities: tuple[Counts, ...]) -> Factor:
+    if not factors:
+        return _unavailable(NO_PROCESSED_QUANTITY)
+    missing = [factor for factor in factors if not factor.available or factor.value is None]
+    if missing:
+        return _unavailable(missing[0].reason or QUALITY_INVALID)
+    return quality_factor(_sum_counts(qualities))
+
+
+def _sum_counts(rows: tuple[Counts, ...]) -> Counts:
+    return Counts(
+        processed=sum(row.processed for row in rows),
+        first_pass_good=sum(row.first_pass_good for row in rows),
+        rework_required=sum(row.rework_required for row in rows),
+        first_pass_scrap=sum(row.first_pass_scrap for row in rows),
+        rework_accepted=sum(row.rework_accepted for row in rows),
+        rework_scrap=sum(row.rework_scrap for row in rows),
+    )
+
+
 def resolve_standard(standards: tuple[Standard, ...], product_id: str, operation_id: str,
                      at: datetime, cell_id: str | None, staffing: str | None) -> Standard | None:
     """The approved version in force at ``at`` for this product and operation.
