@@ -150,6 +150,13 @@ def _event_data(event):
     station = event.station
     reason = event.reason
     method = payload.get("method")
+    reason_name = None if reason is None else reason.name
+    note = payload.get("suspend_reason_note")
+    if isinstance(note, str) and note.strip():
+        if reason is not None and reason.code == "S-OTH":
+            reason_name = note.strip()
+        elif reason_name:
+            reason_name = f"{reason_name}: {note.strip()}"
     return {
         "id": event.id,
         "event_type": event.event_type,
@@ -168,7 +175,7 @@ def _event_data(event):
         "operator_name": _operator_name(event.recorded_by),
         "reason": None if reason is None else reason.id,
         "reason_code": None if reason is None else reason.code,
-        "reason_name": None if reason is None else reason.name,
+        "reason_name": reason_name,
         "quantity": event.quantity,
         "quantity_category": event.quantity_category,
         "quantity_method": method if isinstance(method, str) else None,
@@ -592,6 +599,12 @@ class ReasonCodeListView(_Page):
             raise ApiError("Unknown reason kind.", code="validation_error", status_code=400,
                            details={"field": "kind"})
         rows = ReasonCode.objects.filter(kind=kind, is_active=True)
+        if kind == ReasonCode.Kind.SUSPEND:
+            site = Site.objects.order_by("pk").first()
+            if site is not None:
+                from apps.masterdata.suspend_reasons import ensure_suspend_reasons
+                ensure_suspend_reasons(site)
+                rows = ReasonCode.objects.filter(kind=kind, is_active=True)
         operator_only = (request.user.groups.filter(name="operator").exists()
                          and not request.user.groups.filter(
                              name__in=["supervisor", "administrator"]).exists()
@@ -730,7 +743,8 @@ class SuspendView(_CommandView):
     def post(self, request):
         fields = _validated(SuspendSerializer, _object(request, SuspendSerializer().fields))
         result = suspend_job(actor=_actor(request), idempotency_key=_key(request),
-                             session_id=fields["session"], reason_id=fields["reason"],
+                             session_id=fields["session"], reason_id=fields.get("reason"),
+                             reason_text=fields.get("reason_text"),
                              occurred_at=fields.get("occurred_at"))
         return _command_response(result)
 
