@@ -13,10 +13,13 @@ import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 import Operator from './pages/Operator'
 import OperatorHistory from './pages/OperatorHistory'
+import AndonTv from './pages/AndonTv'
 
 export default function App() {
   return (
     <Routes>
+      <Route path="/tv" element={<RequireAuth roles={AREA_ROLES.andon}><AndonTv /></RequireAuth>} />
+      <Route path="/tv/:slug" element={<RequireAuth roles={AREA_ROLES.andon}><AndonTv /></RequireAuth>} />
       <Route element={<Layout />}>
         <Route index element={<Home />} />
         <Route path="login" element={<Login />} />

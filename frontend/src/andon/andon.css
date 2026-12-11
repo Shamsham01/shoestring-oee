@@ -1,0 +1,362 @@
+.andon-shell {
+  --andon-bg: #0b1220;
+  --andon-panel: #111827;
+  --andon-text: #f8fafc;
+  --andon-muted: #94a3b8;
+  --andon-border: #1f2937;
+  --andon-good: #10b981;
+  --andon-warn: #f59e0b;
+  --andon-bad: #ef4444;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--andon-bg);
+  color: var(--andon-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.andon-shell.theme-light {
+  --andon-bg: #f1f5f9;
+  --andon-panel: #ffffff;
+  --andon-text: #0f172a;
+  --andon-muted: #475569;
+  --andon-border: #cbd5e1;
+}
+
+.andon-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid var(--andon-border);
+  background: color-mix(in srgb, var(--andon-panel) 92%, transparent);
+  transition: transform 0.25s ease, opacity 0.25s ease;
+  z-index: 5;
+}
+
+.andon-toolbar.is-hidden {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.andon-toolbar-lead,
+.andon-toolbar-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.andon-switcher select {
+  background: var(--andon-panel);
+  color: var(--andon-text);
+  border: 1px solid var(--andon-border);
+  border-radius: 6px;
+  padding: 0.25rem 0.5rem;
+}
+
+.andon-scope {
+  margin: 0;
+  color: var(--andon-muted);
+  font-size: 0.875rem;
+}
+
+.andon-shift-pill,
+.andon-live-dot {
+  font-size: 0.8125rem;
+  color: var(--andon-muted);
+}
+
+.andon-live-dot {
+  color: var(--andon-good);
+}
+
+.andon-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem;
+}
+
+.andon-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.andon-ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--andon-border);
+  border-radius: 10px;
+  background: var(--andon-panel);
+}
+
+.andon-ribbon-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.andon-ribbon-label {
+  display: block;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--andon-muted);
+}
+
+.andon-ribbon-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.andon-ribbon-value.is-good { color: var(--andon-good); }
+.andon-ribbon-value.is-bad { color: var(--andon-bad); }
+
+.andon-stops-pill {
+  margin: 0;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--andon-bad) 20%, transparent);
+  color: #fecaca;
+  font-weight: 600;
+}
+
+.andon-grid {
+  flex: 1;
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(var(--andon-cols, 3), minmax(0, 1fr));
+  align-content: stretch;
+}
+
+.andon-grid.is-fill {
+  min-height: 0;
+  height: 100%;
+}
+
+.andon-tile-link {
+  text-decoration: none;
+  color: inherit;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+.andon-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.65rem 0.75rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid var(--andon-border);
+  background: var(--andon-panel);
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.andon-tile.is-spotlight {
+  padding: 1rem 1.25rem;
+  min-height: 40dvh;
+}
+
+.andon-tile.is-spotlight .andon-oee {
+  font-size: 2.5rem;
+}
+
+.andon-accent.is-running {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: var(--andon-good);
+}
+
+.andon-tile.is-downtime {
+  border-color: var(--andon-bad);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--andon-bad) 35%, transparent);
+}
+
+.andon-tile-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.andon-status-badge {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.andon-status-badge.is-running { color: var(--andon-good); }
+.andon-status-badge.is-downtime { color: var(--andon-bad); }
+.andon-status-badge.is-suspended { color: var(--andon-warn); }
+.andon-status-badge.is-idle { color: var(--andon-muted); }
+
+.andon-oee {
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.andon-oee.is-good { color: var(--andon-good); }
+.andon-oee.is-warn { color: var(--andon-warn); }
+.andon-oee.is-bad { color: var(--andon-bad); }
+
+.andon-tile-name {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.andon-tile-code,
+.andon-tile-place,
+.andon-idle-msg {
+  margin: 0;
+  color: var(--andon-muted);
+  font-size: 0.8125rem;
+}
+
+.andon-alert {
+  margin-top: 0.25rem;
+  padding: 0.5rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--andon-bad) 18%, transparent);
+}
+
+.andon-alert-reason {
+  margin: 0;
+  font-weight: 700;
+}
+
+.andon-alert-timer {
+  margin: 0.25rem 0 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+}
+
+.andon-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--andon-border) 80%, transparent);
+  overflow: hidden;
+}
+
+.andon-progress-bar {
+  height: 100%;
+  background: var(--andon-good);
+}
+
+.andon-pace-pill {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-right: 0.35rem;
+}
+
+.andon-pace-pill.is-ahead { background: color-mix(in srgb, var(--andon-good) 25%, transparent); }
+.andon-pace-pill.is-behind { background: color-mix(in srgb, var(--andon-bad) 25%, transparent); }
+
+.andon-carousel-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.andon-carousel-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.75rem;
+}
+
+.andon-carousel-progress {
+  height: 4px;
+  background: var(--andon-border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.andon-carousel-progress div {
+  height: 100%;
+  background: var(--andon-good);
+  transition: width 0.3s ease;
+}
+
+.andon-carousel-controls {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: center;
+}
+
+.andon-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 45%);
+  z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.andon-drawer {
+  width: min(420px, 100%);
+  height: 100%;
+  overflow: auto;
+  background: var(--andon-panel);
+  color: var(--andon-text);
+  padding: 1rem;
+  border-left: 1px solid var(--andon-border);
+}
+
+.andon-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.andon-checkboxes label {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  margin-bottom: 0.35rem;
+}
+
+.andon-drawer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 1rem;
+}
+
+.andon-primary {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+.andon-admin-actions {
+  position: fixed;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 4;
+}

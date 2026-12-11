@@ -354,6 +354,7 @@ def _live_index(stations) -> dict:
         row.station_id: row
         for row in WorkstationState.objects.filter(station_id__in=ids).select_related(
             "current_session__job__product",
+            "current_session__job__operation",
             "current_session__job__state",
         )
     }
