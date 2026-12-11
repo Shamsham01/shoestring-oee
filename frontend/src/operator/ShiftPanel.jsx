@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Button } from 'react-bootstrap'
+import { Button, Form } from 'react-bootstrap'
 import ErrorAlert from '../components/ErrorAlert'
+import { formatWhen } from './words'
 
 const SUGGESTION = {
   missing: 'This workstation has no shift calendar. A shift was not chosen.',
@@ -29,6 +30,7 @@ function suggestionText(suggestion) {
 export default function ShiftPanel({
   displayName,
   username,
+  canReconcile,
   suggestion,
   suggestionLoading,
   suggestionError,
@@ -40,12 +42,17 @@ export default function ShiftPanel({
   error,
   onStart,
   onHandover,
+  onReconcile,
   onRetrySuggestion,
   onRetryCoverage,
 }) {
   const titleId = useId()
   const dialogRef = useRef(null)
+  const reconcileDialogRef = useRef(null)
   const [confirming, setConfirming] = useState(false)
+  const [reconciling, setReconciling] = useState(null)
+  const [reconcileEndLocal, setReconcileEndLocal] = useState('')
+  const [reconcileError, setReconcileError] = useState('')
   const mine = openIntervalFor(coverage, username)
   const onShift = Boolean(mine)
   const shiftName = mine?.scheduled_shift?.name || ''
@@ -63,6 +70,42 @@ export default function ShiftPanel({
     dialog.showModal()
     return undefined
   }, [confirming])
+
+  useEffect(() => {
+    const dialog = reconcileDialogRef.current
+    if (!reconciling || !dialog || dialog.open) return undefined
+    dialog.showModal()
+    return undefined
+  }, [reconciling])
+
+  function openReconcile(row) {
+    const iso = row.ended_at || row.suggested_end_at
+    setReconcileEndLocal(isoToDatetimeLocal(iso))
+    setReconcileError('')
+    setReconciling(row)
+  }
+
+  function closeReconcile() {
+    reconcileDialogRef.current?.close()
+    setReconciling(null)
+    setReconcileError('')
+  }
+
+  async function submitReconcile() {
+    if (!reconciling || !onReconcile) return
+    const endedAt = datetimeLocalToIso(reconcileEndLocal)
+    if (!endedAt) {
+      setReconcileError('Choose an end time.')
+      return
+    }
+    setReconcileError('')
+    try {
+      await onReconcile({ interval_id: reconciling.id, ended_at: endedAt })
+      closeReconcile()
+    } catch (err) {
+      setReconcileError(err.message || 'The interval was not reconciled.')
+    }
+  }
 
   return (
     <section className="op-shift-bar" aria-labelledby={titleId}>
@@ -128,6 +171,18 @@ export default function ShiftPanel({
           {row.scheduled_shift?.name ? ` ${row.scheduled_shift.name}.` : ''}
           {' '}
           This period was not filled in.
+          {canReconcile && (
+            <Button
+              type="button"
+              variant="outline-dark"
+              size="sm"
+              className="ms-2 op-reconcile-action"
+              onClick={() => openReconcile(row)}
+              disabled={busy}
+            >
+              Reconcile
+            </Button>
+          )}
         </p>
       ))}
       {notice && <p className="op-shift-bar-hint" role="status">{notice}</p>}
@@ -157,6 +212,44 @@ export default function ShiftPanel({
           </div>
         </dialog>
       )}
+      {reconciling && (
+        <dialog
+          ref={reconcileDialogRef}
+          className="op-dialog"
+          aria-labelledby="reconcile-title"
+          onClose={() => {
+            setReconciling(null)
+            setReconcileError('')
+          }}
+        >
+          <h2 id="reconcile-title">Reconcile participation</h2>
+          <p>
+            <strong>{reconciling.operator?.display_name || reconciling.operator?.username}</strong>
+            {' · '}
+            {reconciling.scheduled_shift?.name || 'Shift'}
+            {' · '}
+            Started {formatWhen(reconciling.started_at)}
+          </p>
+          <Form.Group controlId="reconcile-ended-at" className="mb-3">
+            <Form.Label>End time</Form.Label>
+            <Form.Control
+              type="datetime-local"
+              value={reconcileEndLocal}
+              onChange={(event) => setReconcileEndLocal(event.target.value)}
+              disabled={busy}
+            />
+          </Form.Group>
+          {reconcileError && <p className="op-shift-error" role="alert">{reconcileError}</p>}
+          <div className="op-dialog-actions">
+            <Button type="button" variant="outline-secondary" onClick={closeReconcile} disabled={busy}>
+              Cancel
+            </Button>
+            <Button type="button" variant="primary" onClick={submitReconcile} disabled={busy}>
+              Confirm &amp; clear
+            </Button>
+          </div>
+        </dialog>
+      )}
     </section>
   )
 }
@@ -171,4 +264,19 @@ function uniqueIntervals(rows) {
     kept.push(row)
   }
   return kept
+}
+
+function isoToDatetimeLocal(iso) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function datetimeLocalToIso(local) {
+  if (!local) return null
+  const date = new Date(local)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toISOString()
 }

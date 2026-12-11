@@ -10,9 +10,14 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import IsProduction
+from apps.accounts.permissions import IsProduction, IsSupervisor
 from apps.core.errors import ApiError
-from apps.participation.serializers import JoinSerializer, LeaveSerializer, StartSerializer
+from apps.participation.serializers import (
+    JoinSerializer,
+    LeaveSerializer,
+    ReconcileSerializer,
+    StartSerializer,
+)
 from apps.participation.services import (
     ParticipationError,
     coverage,
@@ -22,6 +27,7 @@ from apps.participation.services import (
     leave_job,
     present,
     quantity_attribution,
+    reconcile_interval,
     start_shift,
     suggest_shift,
 )
@@ -141,6 +147,25 @@ class EndShiftView(_Command):
         _body(request, ())
         rows = _call(lambda: end_shift(operator=request.user))
         return Response({"intervals": [_call(lambda row=row: present(row)) for row in rows]})
+
+
+class ReconcileView(_Command):
+    permission_classes = [IsAuthenticated, IsSupervisor]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "commands"
+
+    @extend_schema(
+        summary="Confirm an uncertain participation interval",
+        request=ReconcileSerializer,
+    )
+    def post(self, request):
+        data = _validated(ReconcileSerializer, _body(request, ReconcileSerializer().fields))
+        row = _call(lambda: reconcile_interval(
+            interval_id=data["interval_id"],
+            ended_at=data.get("ended_at"),
+            actor=request.user,
+        ))
+        return Response(row)
 
 
 class CoverageView(_Participation):
