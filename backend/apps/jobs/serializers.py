@@ -77,8 +77,19 @@ class SessionSerializer(serializers.Serializer):
 
 class SuspendSerializer(serializers.Serializer):
     session = serializers.UUIDField()
-    reason = serializers.UUIDField()
+    reason = serializers.UUIDField(required=False, allow_null=True)
+    reason_text = serializers.CharField(required=False, allow_blank=True, max_length=200)
     occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        reason = attrs.get("reason")
+        text = (attrs.get("reason_text") or "").strip()
+        if reason is None and not text:
+            raise serializers.ValidationError(
+                "A reason or reason_text is required to suspend the job.")
+        if text:
+            attrs["reason_text"] = text
+        return attrs
 
 
 class PauseReasonSerializer(serializers.Serializer):

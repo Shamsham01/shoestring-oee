@@ -292,6 +292,7 @@ class Suspend:
     session_id: Hashable
     at: datetime
     reason_id: Hashable | None = None
+    reason_note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -451,10 +452,12 @@ def _suspend(state: ProductionState, c: Suspend, limits: QuantityLimits):
     _check_id(c.reason_id, "reason")
     # `reason` stays MANUAL or SWITCH. The operator's reason is a separate id so a
     # job switch, which does not ask for one, still ends as SUSPENDED_SWITCH.
+    payload = {"reason": str(SuspendReason.MANUAL),
+               "suspend_reason_id": str(c.reason_id)}
+    if c.reason_note:
+        payload["suspend_reason_note"] = c.reason_note
     yield Event(EventType.SESSION_SUSPENDED, c.at, session.job_id, session.station_id,
-                session.id, {"reason": str(SuspendReason.MANUAL),
-                             "suspend_reason_id": str(c.reason_id)},
-                reason_id=c.reason_id)
+                session.id, payload, reason_id=c.reason_id)
 
 
 def _record_quantity(state: ProductionState, c: RecordQuantity, limits: QuantityLimits):
