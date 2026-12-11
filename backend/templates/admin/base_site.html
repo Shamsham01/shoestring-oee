@@ -1,0 +1,73 @@
+{% extends "admin/base.html" %}
+{% load i18n static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<script>
+(function () {
+  var key = "shoestring-theme";
+  try {
+    var chosen = localStorage.getItem(key);
+    if (chosen === "dark" || chosen === "light") {
+      document.documentElement.dataset.theme = chosen;
+      localStorage.setItem("theme", chosen);
+    }
+  } catch (error) {}
+  window.addEventListener("load", function () {
+    document.querySelectorAll(".theme-toggle").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var mode = document.documentElement.dataset.theme;
+        var stored = mode;
+        if (mode === "auto") {
+          stored = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (stored === "dark" || stored === "light") {
+          try { localStorage.setItem(key, stored); } catch (error) {}
+        }
+      });
+    });
+  });
+})();
+</script>
+{% endblock %}
+
+{% block responsive %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'shoestring/admin.css' %}">
+{% endblock %}
+
+{% block branding %}
+<div id="site-name">
+  <a href="{% url 'admin:index' %}">
+    <svg class="ss-logo" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#0F766E" />
+      <path d="M8 19.5c2.2-6 5.2-8 8-5.2 1.6 1.6 1.2 4.2-.2 5.7-1.8 1.8-4.2 1.2-5.2-.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
+      <path d="M16.2 14.8c2.4-1.2 4.6-.4 5.6 1.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
+      <circle cx="23" cy="17.2" r="1.35" fill="#fff" />
+    </svg>
+    {{ site_title }}
+  </a>
+</div>
+{% endblock %}
+
+{% block welcome-msg %}
+<span class="ss-user-name">{% firstof user.get_short_name user.get_username %}</span>
+{% endblock %}
+
+{% block userlinks %}
+{% if site_url %}
+  <a href="{{ site_url }}">{% translate "Back to app" %}</a>
+{% endif %}
+{% if user.has_usable_password %}
+  <a href="{% url 'admin:password_change' %}">{% translate "Change password" %}</a>
+{% endif %}
+<form id="logout-form" method="post" action="{% url 'admin:logout' %}">
+  {% csrf_token %}
+  <button type="submit">{% translate "Log out" %}</button>
+</form>
+{% include "admin/color_theme_toggle.html" %}
+{% endblock %}
+
+{% block nav-global %}{% endblock %}
