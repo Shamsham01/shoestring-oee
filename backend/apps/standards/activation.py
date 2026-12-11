@@ -12,12 +12,12 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.standards.capture import observation_is_valid, rolling_for, valid_count
 from apps.standards.models import (
     CycleTimeObservation,
     ProposedStandard,
     StandardVersion,
 )
+from apps.standards.validity import observation_is_valid, rolling_for, valid_count
 
 AUTO_APPROVAL_KEY_PREFIX = "auto-activate:"
 

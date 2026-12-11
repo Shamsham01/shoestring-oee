@@ -31,13 +31,14 @@ from apps.jobs.services import (
     _uuid,
 )
 from apps.standards.activation import activate_proposal
-from apps.standards.capture import _ensure_proposal, valid_count
+from apps.standards.capture import _ensure_proposal
 from apps.standards.models import (
     CycleTimeObservation,
     ObservationReview,
     ProposedStandard,
     ReworkInterval,
 )
+from apps.standards.validity import valid_count
 from engines.learning import EXCLUSION_FLAGS
 
 
