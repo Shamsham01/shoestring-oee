@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 from django.core.exceptions import ValidationError
+from django.utils.text import slugify
 
 from apps.core.errors import ApiError
 from apps.masterdata.models import AssemblyCell, Department, Station
