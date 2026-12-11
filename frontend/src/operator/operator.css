@@ -558,9 +558,33 @@
 .op-field .form-control,
 .op-field .form-select,
 .op-dialog .form-control,
-.op-dialog .form-select {
+.op-dialog .form-select,
+.operator.operator-cockpit-mode .form-control,
+.operator.operator-cockpit-mode .form-select,
+.operator.operator-cockpit-mode textarea {
   min-height: 56px;
   font-size: 1.1rem;
+}
+
+:root[data-theme='dark'] .operator :where(.form-control, .form-select, textarea, input[type='number'], input[type='text']) {
+  color: #f8fafc;
+  background-color: #0f172a;
+  border-color: #475569;
+  opacity: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme='dark'] .operator :where(.form-control, .form-select, textarea, input)::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+:root[data-theme='dark'] .operator :where(.form-control, .form-select, textarea, input):focus {
+  color: #f8fafc;
+  background-color: #1e293b;
+  border-color: #2dd4bf;
+  box-shadow: 0 0 0 0.2rem color-mix(in srgb, #2dd4bf 25%, transparent);
 }
 
 .op-work-toolbar {

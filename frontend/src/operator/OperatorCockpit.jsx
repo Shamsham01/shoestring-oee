@@ -1,5 +1,5 @@
 import { Alert, Button } from 'react-bootstrap'
-import { LogoMark, IconSwap } from '../components/icons'
+import { IconSwap } from '../components/icons'
 import StatusBadge from '../components/StatusBadge'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
@@ -20,6 +20,7 @@ import {
   statusLabel,
   goodByDefault,
   qualityAvailable,
+  qualityUnitCaption,
 } from './words'
 import './operator-cockpit.css'
 
@@ -141,6 +142,9 @@ function CockpitEtaTrack({ result, liveRefreshing }) {
   const showActual = actualPct != null
   const pillTone = actualStatus === 'behind' ? 'behind' : 'ahead'
   const deltaDisplay = deltaLabel?.replace('ahead', 'ahead').replace('behind', 'behind')
+  const noStandardNote = trackMuted && learning
+    ? 'Standard pace available once a standard is set'
+    : ''
 
   return (
     <section className="op-cockpit-eta" data-testid="eta-race-track" data-state={trackMuted ? 'muted' : 'ready'}>
@@ -164,47 +168,73 @@ function CockpitEtaTrack({ result, liveRefreshing }) {
           pct={standardAvailable ? standardPct : 0}
           showCar={standardAvailable && standardPct != null}
           color="#2563EB"
-          eta={stdEtaText}
+          etaLabel={stdEtaText ? `Std ETA ${stdEtaText}` : ''}
           muted={trackMuted}
+          inlineNote={noStandardNote}
+          dataCar="standard"
         />
         <EtaLane
           label="Act"
           pct={showActual && race.done > 0 ? actualPct : 0}
-          showCar={showActual}
+          showCar={showActual && race.done > 0}
           color={actualColor}
-          eta={paceEtaText}
+          etaLabel={paceEtaText ? `Act ETA ${paceEtaText}` : ''}
           muted={trackMuted}
           status={actualStatus}
+          dataCar="actual"
         />
-        <span className="op-cockpit-eta-flag" aria-hidden="true">🏁</span>
       </div>
       <footer className="op-cockpit-eta-ticks tabular-nums" aria-hidden="true">
-        <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+        <span />
+        <div className="op-cockpit-eta-ticks-rail">
+          <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+        </div>
+        <span />
       </footer>
-      {trackMuted && (
-        <p className="op-cockpit-eta-note">
-          {learning ? 'Standard pace available once a standard is set' : 'Standard pace not available for this run'}
-        </p>
-      )}
     </section>
   )
 }
 
-function EtaLane({ label, pct, showCar, color, eta, muted, status }) {
+function EtaLane({
+  label, pct, showCar, color, etaLabel, muted, status, inlineNote, dataCar,
+}) {
   const safe = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0
   return (
     <div className={`op-cockpit-eta-lane${status ? ` op-cockpit-eta-lane-${status}` : ''}`}>
       <span className="op-cockpit-eta-lane-label">{label}</span>
       <div className={`op-cockpit-eta-track${muted ? ' is-muted' : ''}`}>
         {showCar && (
-          <span className="op-cockpit-eta-car" style={{ left: `calc(${safe}% - 18px)` }}>
+          <span
+            className="op-cockpit-eta-trail"
+            style={{
+              width: `${safe}%`,
+              background: `color-mix(in srgb, ${color} 28%, transparent)`,
+            }}
+            aria-hidden="true"
+          />
+        )}
+        {inlineNote && (
+          <span className="op-cockpit-eta-inline-note">{inlineNote}</span>
+        )}
+        {showCar && (
+          <span
+            className="op-cockpit-eta-car"
+            style={{ left: `calc(${safe}% - 18px)` }}
+            data-car={dataCar}
+            {...(status && status !== 'neutral' ? { 'data-status': status } : {})}
+          >
             <svg viewBox="0 0 36 20" width="36" height="20" aria-hidden="true">
               <path fill={color} d="M4 11h1.6l1-1.8 2.6-.5 1.4-2h4.2l1 1.6h4.8l.8 1.8H30l1 1.2v2H28l-.6-1.2H9.8L9 14.2H6.8v-1.6L4 11zm3.4-1 0.8-.6h3.6l0.6 1H7.4zm16.2-.4h3.2l0.4 1h-2.6l-1-1zm-10.2.2h5.8l0.4 1h-4.8l-0.6-1z" />
             </svg>
           </span>
         )}
-        {eta && <span className="op-cockpit-eta-badge ss-mono tabular-nums">{label} ETA {eta}</span>}
+        <span className="op-cockpit-eta-finish" aria-hidden="true">
+          <svg viewBox="0 0 12 16" width="10" height="14" aria-hidden="true">
+            <path fill="var(--op-text-secondary)" d="M0 0h6v2H2v2h4v2H2v2h4v2H0V0zm6 0h6l-6 4.2V0z" opacity="0.85" />
+          </svg>
+        </span>
       </div>
+      <span className="op-cockpit-eta-eta-col ss-mono tabular-nums">{etaLabel}</span>
     </div>
   )
 }
@@ -390,6 +420,7 @@ export default function OperatorCockpit({
           <div className="op-cockpit-row-a">
             <article className="op-cockpit-card op-cockpit-progress" data-testid="cockpit-progress">
               <p className="visually-hidden" data-testid="progress">{progressText(job)}</p>
+              <h3 className="op-cockpit-card-title">Job progress</h3>
               <div className="op-cockpit-progress-head">
                 <p className="op-cockpit-progress-main tabular-nums">
                   {quantityWithUnit(done, uom)}
@@ -441,7 +472,7 @@ export default function OperatorCockpit({
               <OeeCell
                 title="Quality"
                 factor={performance?.quality}
-                caption={countText(performance?.quality?.numerator, performance?.quality?.denominator, uom) || 'good of processed'}
+                caption={qualityUnitCaption(performance?.quality, bars?.quality, uom) || 'good of processed'}
                 testId="run-quality"
               />
               {performanceFailed && !performance && (
@@ -595,10 +626,6 @@ function CommandBar({
     <header className="op-cockpit-command" data-testid="cockpit-command-bar">
       <h2 className="visually-hidden">{job.job_number}</h2>
       <motion className="op-cockpit-command-left">
-        <span className="op-cockpit-brand">
-          <LogoMark />
-          <span className="visually-hidden">Shoestring OEE</span>
-        </span>
         <span className="op-cockpit-ws-pill">
           {stationName} · {stationCode}
           {canConfigure && (

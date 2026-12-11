@@ -281,3 +281,21 @@ export function interruptionSeconds(row, { now, fetchedAt }) {
   return row.duration_seconds + Math.max(0, Math.floor((now - fetchedAt) / 1000))
 }
 
+/** OEE quality ratios are reduced fractions (100/100 → 1/1); prefer bar unit counts for captions. */
+export function qualityUnitCaption(factor, barsQuality, unit) {
+  const bar = barsQuality
+  if (bar && Number.isFinite(bar.good) && Number.isFinite(bar.processed)) {
+    const good = Math.trunc(bar.good)
+    const processed = Math.trunc(bar.processed)
+    if (processed >= 0 && good >= 0) {
+      const suffix = unit ? ` ${unit}` : ''
+      return `${good} of ${processed}${suffix}`
+    }
+  }
+  if (!factor?.available) return ''
+  const { numerator, denominator } = factor
+  if (!Number.isInteger(numerator) || !Number.isInteger(denominator)) return ''
+  const suffix = unit ? ` ${unit}` : ''
+  return `${numerator} of ${denominator}${suffix}`
+}
+

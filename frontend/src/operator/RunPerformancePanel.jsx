@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { quantityWithUnit, runRateText } from '../lib/uom'
 import { computeRaceMetrics, formatRacePct } from './runPerformanceRace'
+import { qualityUnitCaption } from './words'
 import './RunPerformancePanel.css'
 
 const REASONS = {
@@ -451,11 +452,7 @@ export default function RunPerformancePanel({
           title="Quality"
           factor={result.quality}
           testId="run-quality"
-          detail={countText(
-            result.quality?.numerator,
-            result.quality?.denominator,
-            uom,
-          )}
+          detail={qualityUnitCaption(result.quality, panel.bars?.quality, uom)}
         />
       </div>
       <LossBars bars={panel.bars} view={scope} unitOfMeasure={uom} />

@@ -247,7 +247,13 @@ export default function Operator() {
   const historyQuery = useQuery({
     queryKey: ['events', selectedId],
     queryFn: ({ signal }) => api.events(selectedId, signal),
-    enabled: Boolean(selectedId) && tab === 'history',
+    enabled: Boolean(selectedId)
+      && Boolean(jobQuery.data)
+      && jobQuery.data.status !== 'NOT_STARTED',
+    refetchInterval: jobQuery.data && stationQuery.data
+      ? operatorLiveInterval(panelMode(jobQuery.data, stationQuery.data)) || false
+      : false,
+    refetchIntervalInBackground: false,
   })
   const stationList = useQuery({
     queryKey: ['stations', stationSearch],
@@ -921,6 +927,7 @@ export default function Operator() {
                 performanceQuery.refetch()
                 qualityQuery.refetch()
                 qualityEventsQuery.refetch()
+                historyQuery.refetch()
               }}
               onRecordQuality={(path, fields, occurredAt) => commands.perform(path, {
                 workstation: station.id,

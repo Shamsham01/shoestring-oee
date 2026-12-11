@@ -808,6 +808,17 @@ describe('operator screen', () => {
 
   it('groups running actions above suspend and complete', async () => {
     running()
+    world.events = [{
+      id: 'ev-qty',
+      event_type: 'QUANTITY_RECORDED',
+      occurred_at: '2026-12-09T10:15:00.000Z',
+      operator_name: 'Op One',
+      station_name: 'Bench 1',
+      quantity: 10,
+      quantity_method: 'CUMULATIVE',
+      quantity_entered: 10,
+      reason_name: null,
+    }]
     renderScreen()
     const user = await openJob()
     expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
@@ -831,6 +842,10 @@ describe('operator screen', () => {
     expect(screen.getByText('Running')).toBeInTheDocument()
     expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('Planned')
     expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('Remaining')
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Latest events' }).closest('section'))
+        .toHaveTextContent('Quantity recorded')
+    })
   })
 
   it('marks rework time from the running job', async () => {

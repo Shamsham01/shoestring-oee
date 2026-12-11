@@ -15,7 +15,8 @@
   --op-scrap: #dc2626;
   --op-scrap-bg: #fee2e2;
   background: var(--op-canvas);
-  min-height: 100dvh;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -45,19 +46,21 @@
 .op-cockpit {
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
+  flex: 1;
+  min-height: 0;
   color: var(--op-text);
 }
 
 .op-cockpit-command {
-  flex: 0 0 auto;
-  min-height: 52px;
-  max-height: 56px;
+  --op-cockpit-command-height: 2.75rem;
+  flex: 0 0 var(--op-cockpit-command-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 16px;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: var(--op-cockpit-command-height);
+  max-height: var(--op-cockpit-command-height);
   border-bottom: 1px solid var(--op-border);
   background: var(--op-card);
 }
@@ -71,24 +74,26 @@
   min-width: 0;
 }
 
-.op-cockpit-brand .ss-logo {
-  width: 28px;
-  height: 28px;
-}
-
 .op-cockpit-ws-pill,
 .op-cockpit-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 999px;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
   border: 1px solid var(--op-border);
   background: var(--op-subtle);
   color: var(--op-text);
   font-size: 0.8125rem;
   font-weight: 600;
-  min-block-size: 44px;
+  min-block-size: 28px;
+  line-height: 1.2;
+}
+
+.op-cockpit-pill.btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  min-block-size: 28px;
 }
 
 .op-cockpit-pill-muted {
@@ -128,8 +133,9 @@
   background: none;
   color: var(--op-accent);
   font-weight: 600;
-  min-block-size: 44px;
+  min-block-size: 28px;
   padding: 0 4px;
+  font-size: 0.8125rem;
 }
 
 .op-cockpit-alert {
@@ -144,8 +150,8 @@
 .op-cockpit-body {
   flex: 1 1 auto;
   display: grid;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 10px;
+  padding: 10px 12px;
   min-height: 0;
   overflow: auto;
 }
@@ -153,7 +159,9 @@
 @media (min-width: 1024px) {
   .op-cockpit-body {
     grid-template-columns: minmax(0, 1fr) minmax(300px, 0.34fr);
-    height: calc(100dvh - 56px);
+    flex: 1;
+    min-height: 0;
+    height: calc(100dvh - var(--ss-header-block) - var(--op-cockpit-command-height, 2.75rem));
     overflow: hidden;
   }
 
@@ -191,11 +199,27 @@
   padding: 10px 12px;
 }
 
+.op-cockpit-card-title {
+  margin: 0 0 4px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--op-text-secondary);
+}
+
+.op-cockpit-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 12px;
+}
+
 .op-cockpit-progress-main {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 1.35rem;
   font-weight: 800;
-  line-height: 1.15;
+  line-height: 1.2;
 }
 
 .op-cockpit-progress-head {
@@ -206,10 +230,11 @@
 }
 
 .op-cockpit-pct-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 3px 8px;
+  border-radius: 6px;
   background: var(--op-subtle);
   font-weight: 700;
+  font-size: 0.75rem;
 }
 
 .op-cockpit-segment-bar {
@@ -305,8 +330,8 @@
   border: 1px solid var(--op-border);
   border-radius: 12px;
   background: var(--op-card);
-  padding: 8px 12px 6px;
-  min-height: 124px;
+  padding: 8px 10px 6px;
+  min-height: 0;
 }
 
 .op-cockpit-eta-head {
@@ -324,8 +349,8 @@
 
 .op-cockpit-pace-pill {
   margin-left: auto;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 3px 8px;
+  border-radius: 6px;
   font-size: 0.75rem;
   font-weight: 700;
 }
@@ -342,12 +367,12 @@
 
 .op-cockpit-eta-lanes {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
 .op-cockpit-eta-lane {
   display: grid;
-  grid-template-columns: 32px 1fr;
+  grid-template-columns: 28px minmax(0, 1fr) 5.5rem;
   align-items: center;
   gap: 8px;
   min-height: 32px;
@@ -362,39 +387,80 @@
 .op-cockpit-eta-track {
   position: relative;
   height: 32px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--op-subtle);
   border: 1px solid var(--op-border);
+  overflow: hidden;
 }
 
 .op-cockpit-eta-track.is-muted {
-  opacity: 0.65;
+  opacity: 0.72;
+}
+
+.op-cockpit-eta-trail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 0;
+  border-radius: 8px 0 0 8px;
+  pointer-events: none;
+}
+
+.op-cockpit-eta-inline-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--op-text-secondary);
+  z-index: 1;
+  line-height: 1.2;
 }
 
 .op-cockpit-eta-car {
   position: absolute;
-  top: 6px;
-  z-index: 2;
-}
-
-.op-cockpit-eta-badge {
-  position: absolute;
-  right: 6px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 12px;
+  z-index: 2;
+  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--op-text) 20%, transparent));
+}
+
+.op-cockpit-eta-finish {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.op-cockpit-eta-eta-col {
+  font-size: 0.6875rem;
   font-weight: 600;
-  background: color-mix(in srgb, var(--op-card) 88%, transparent);
-  padding: 2px 6px;
-  border-radius: 6px;
+  color: var(--op-text-secondary);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .op-cockpit-eta-ticks {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 5.5rem;
+  gap: 8px;
   font-size: 10px;
   color: var(--op-text-secondary);
-  margin-top: 4px;
+  margin-top: 2px;
+}
+
+.op-cockpit-eta-ticks-rail {
+  display: flex;
+  justify-content: space-between;
 }
 
 .op-cockpit-pareto-card {
