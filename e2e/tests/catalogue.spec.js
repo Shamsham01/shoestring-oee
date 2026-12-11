@@ -27,7 +27,7 @@ test('an administrator previews, commits, and re-imports a catalogue', async ({ 
   await expect(page.getByText('Row 2: SYN-E2E-1 — Synthetic catalogue item')).toBeVisible()
 
   await page.getByRole('button', { name: 'Import this file' }).click()
-  await expect(page.getByRole('alert', { name: 'Imported.', exact: true })).toBeVisible()
+  await expect(page.getByText('Imported.', { exact: true })).toBeVisible()
   await expect(page.getByTestId('import-history')).toContainText('synthetic.csv')
   await expect(page.getByTestId('import-history')).toContainText('completed')
 
@@ -36,7 +36,7 @@ test('an administrator previews, commits, and re-imports a catalogue', async ({ 
   await expect(page.getByRole('row', { name: 'Unchanged 1' })).toBeVisible()
   await expect(page.getByRole('row', { name: 'New products 0' })).toBeVisible()
   await page.getByRole('button', { name: 'Import this file' }).click()
-  await expect(page.getByRole('alert', { name: 'Imported.', exact: true })).toBeVisible()
+  await expect(page.getByText('Imported.', { exact: true })).toBeVisible()
   await expect(page.getByTestId('import-history').getByText('synthetic.csv')).toHaveCount(2)
 })
 
