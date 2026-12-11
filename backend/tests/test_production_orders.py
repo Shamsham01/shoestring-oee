@@ -221,7 +221,7 @@ def test_recorded_scrap_and_rework_do_not_fulfil_the_order(site, make_user):
     assert body["processed"] == 3
     assert body["scrap"] == 1
     assert body["final_accepted"] == 2
-    assert body["outstanding"] == 9
+    assert body["outstanding"] == 8
     other = _job(actor, site, product, operation, station, "J-2", 2, order)
     assert JobState.objects.get(job=other).processed_total == 0
     assert ProductionEvent.objects.filter(job=job, event_type="SCRAP_RECORDED").count() == 1

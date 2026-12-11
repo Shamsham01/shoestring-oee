@@ -526,7 +526,7 @@ def test_good_by_default_is_stamped_on_new_jobs_and_leaves_history_alone(site, m
     rework = _reason(site, "REWORK", "ASM2", ["REWORK_REQUIRED"])
     _record(operator, later, station, "scrap", 1, scrap)
     _record(operator, later, station, "rework_required", 1, rework)
-    _record(operator, later, station, "rework_accepted", 1, rework)
+    _record(operator, later, station, "rework_accepted", 1)
     with pytest.raises(ApiError) as other:
         _record(operator, explicit_job, station, "rework_completed", 1, rework)
     assert other.value.get_codes() == "policy_command_not_permitted"
