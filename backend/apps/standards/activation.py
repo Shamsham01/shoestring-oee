@@ -12,6 +12,8 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.events.models import EventType, ProductionEvent, QuantityCategory
+from apps.jobs.models import JobState, JobStatus, ProductionSession
 from apps.standards.models import (
     CycleTimeObservation,
     ProposedStandard,
@@ -20,6 +22,12 @@ from apps.standards.models import (
 from apps.standards.validity import observation_is_valid, rolling_for, valid_count
 
 AUTO_APPROVAL_KEY_PREFIX = "auto-activate:"
+
+_OPEN_JOB_STATUSES = (
+    JobStatus.NOT_STARTED,
+    JobStatus.IN_PROGRESS,
+    JobStatus.SUSPENDED,
+)
 
 
 def system_user():
@@ -46,6 +54,55 @@ def sample_ids(proposal) -> list[str]:
     valid = [row for row in rows if observation_is_valid(row)]
     chosen = valid[-settings.LEARNING_ROLLING_SAMPLE_SIZE:]
     return [str(row.id) for row in chosen]
+
+
+def initial_auto_effective_from(
+        *,
+        product_id,
+        operation_id,
+        observation_ids: list[str],
+        now,
+):
+    """Earliest timestamp that v1 AUTO must cover so mid-job outputs resolve a standard."""
+    earliest = None
+    if observation_ids:
+        obs_at = (
+            CycleTimeObservation.objects.filter(id__in=observation_ids)
+            .order_by("occurred_at")
+            .values_list("occurred_at", flat=True)
+            .first()
+        )
+        if obs_at is not None:
+            earliest = obs_at
+    job_ids = JobState.objects.filter(
+        status__in=_OPEN_JOB_STATUSES,
+        job__product_id=product_id,
+        job__operation_id=operation_id,
+    ).values_list("job_id", flat=True)
+    if job_ids:
+        event_at = (
+            ProductionEvent.objects.filter(
+                job_id__in=job_ids,
+                event_type=EventType.QUANTITY_RECORDED,
+                quantity_category=QuantityCategory.PROCESSED,
+            )
+            .order_by("occurred_at")
+            .values_list("occurred_at", flat=True)
+            .first()
+        )
+        if event_at is not None:
+            earliest = event_at if earliest is None else min(earliest, event_at)
+        session_at = (
+            ProductionSession.objects.filter(job_id__in=job_ids)
+            .order_by("started_at")
+            .values_list("started_at", flat=True)
+            .first()
+        )
+        if session_at is not None:
+            earliest = session_at if earliest is None else min(earliest, session_at)
+    if earliest is None:
+        return now
+    return min(now, earliest)
 
 
 def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: str,
@@ -86,6 +143,16 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
             return None, False
         version_number = 1 if previous is None else previous.version_number + 1
         now = timezone.now()
+        observations = sample_ids(proposal)
+        if version_number == 1 and policy == "AUTO":
+            effective_from = initial_auto_effective_from(
+                product_id=proposal.product_id,
+                operation_id=proposal.operation_id,
+                observation_ids=observations,
+                now=now,
+            )
+        else:
+            effective_from = now
         try:
             version = StandardVersion.objects.create(
                 product_id=proposal.product_id,
@@ -94,11 +161,11 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
                 staffing_arrangement=proposal.staffing_arrangement,
                 version_number=version_number,
                 cycle_milliseconds=rolling,
-                effective_from=now,
+                effective_from=effective_from,
                 approved_by=approved_by,
                 approved_at=now,
                 policy=policy,
-                observation_ids=sample_ids(proposal),
+                observation_ids=observations,
                 proposal=proposal,
                 approval_key=approval_key,
             )
