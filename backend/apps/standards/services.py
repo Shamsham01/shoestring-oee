@@ -11,8 +11,6 @@ from __future__ import annotations
 import uuid
 
 from django.conf import settings
-from django.db import transaction
-from django.utils import timezone
 
 from apps.core.errors import ApiError
 from apps.events.services import record_event
@@ -32,13 +30,13 @@ from apps.jobs.services import (
     _run,
     _uuid,
 )
-from apps.standards.capture import _ensure_proposal, observation_is_valid, rolling_for, valid_count
+from apps.standards.activation import activate_proposal
+from apps.standards.capture import _ensure_proposal, valid_count
 from apps.standards.models import (
     CycleTimeObservation,
     ObservationReview,
     ProposedStandard,
     ReworkInterval,
-    StandardVersion,
 )
 from engines.learning import EXCLUSION_FLAGS
 
@@ -180,19 +178,19 @@ def approve_proposal(*, actor, idempotency_key: str, proposal_id):
         raise ApiError(
             "Only manual approval is enabled.", code="permission_denied", status_code=403)
     key = _check_key(idempotency_key)
-    proposal_id = _uuid(proposal_id, "proposal")
-    with transaction.atomic():
-        existing = StandardVersion.objects.filter(approval_key=key).first()
-        if existing is not None:
-            if existing.proposal_id != proposal_id:
-                raise ApiError("This idempotency key was already used for a different command.",
-                               code="idempotency_conflict", status_code=409)
-            return existing, False
-        proposal = (ProposedStandard.objects.select_for_update()
-                    .filter(pk=proposal_id).first())
-        if proposal is None:
-            raise ApiError("Unknown proposal.", code="not_found", status_code=404,
-                           details={"field": "proposal"})
+    proposal_uuid = _uuid(proposal_id, "proposal")
+    proposal = ProposedStandard.objects.filter(pk=proposal_uuid).first()
+    if proposal is None:
+        raise ApiError("Unknown proposal.", code="not_found", status_code=404,
+                       details={"field": "proposal"})
+    version, created = activate_proposal(
+        proposal_id=proposal_uuid,
+        approved_by=actor.user,
+        policy="MANUAL",
+        approval_key=key,
+        initial_only=False,
+    )
+    if version is None:
         if proposal.status != ProposedStandard.Status.PROPOSED:
             raise ApiError("This proposal is not waiting for approval.",
                            code="invalid_state", status_code=409)
@@ -202,47 +200,13 @@ def approve_proposal(*, actor, idempotency_key: str, proposal_id):
         if count < settings.LEARNING_MIN_OBSERVATIONS:
             raise ApiError("There are not enough valid observations to approve.",
                            code="not_ready", status_code=409)
-        rolling = rolling_for(
-            proposal.product_id, proposal.operation_id, proposal.cell_id,
-            proposal.staffing_arrangement)
-        if rolling is None:
-            raise ApiError("There is no rolling value to approve.",
-                           code="not_ready", status_code=409)
-        previous = (StandardVersion.objects.filter(
-            product_id=proposal.product_id, operation_id=proposal.operation_id,
-            cell_id=proposal.cell_id, staffing_arrangement=proposal.staffing_arrangement,
-        ).order_by("-version_number").first())
-        version_number = 1 if previous is None else previous.version_number + 1
-        now = timezone.now()
-        sample = _sample_ids(proposal)
-        version = StandardVersion.objects.create(
-            product_id=proposal.product_id,
-            operation_id=proposal.operation_id,
-            cell_id=proposal.cell_id,
-            staffing_arrangement=proposal.staffing_arrangement,
-            version_number=version_number,
-            cycle_milliseconds=rolling,
-            effective_from=now,
-            approved_by=actor.user,
-            approved_at=now,
-            policy="MANUAL",
-            observation_ids=sample,
-            proposal=proposal,
-            approval_key=key,
-        )
-        proposal.status = ProposedStandard.Status.SUPERSEDED
-        proposal.save(update_fields=["status"])
-    return version, True
-
-
-def _sample_ids(proposal) -> list[str]:
-    rows = CycleTimeObservation.objects.filter(
-        product_id=proposal.product_id, operation_id=proposal.operation_id,
-        cell_id=proposal.cell_id, staffing_arrangement=proposal.staffing_arrangement,
-    ).order_by("occurred_at", "slice_index")
-    valid = [row for row in rows if observation_is_valid(row)]
-    chosen = valid[-settings.LEARNING_ROLLING_SAMPLE_SIZE:]
-    return [str(row.id) for row in chosen]
+        raise ApiError("There is no rolling value to approve.",
+                       code="not_ready", status_code=409)
+    if not created:
+        if version.approval_key != key:
+            raise ApiError("This idempotency key was already used for a different command.",
+                           code="idempotency_conflict", status_code=409)
+    return version, created
 
 
 def _closed_overlap(session_id, start, end) -> bool:

@@ -25,6 +25,7 @@ from apps.jobs.models import PauseInterval, ProductionSession
 from apps.jobs.projector import ProjectionInconsistent, is_service_event
 from apps.masterdata.models import Product
 from apps.participation.models import DataQuality, ParticipationInterval
+from apps.standards.activation import try_auto_activate_initial_standard
 from apps.standards.models import (
     CycleTimeObservation,
     ObservationReview,
@@ -165,11 +166,12 @@ def valid_count(product_id, operation_id, cell_id, staffing) -> int:
 
 
 def _ensure_proposal(row: CycleTimeObservation) -> None:
-    """Open one proposal when the sample is ready. Approval stays a separate action.
+    """Open one proposal when the sample is ready, then auto-activate the first version.
 
     The id is the key plus how many versions already exist, so a rebuild finds
     the same row. A later version does not open a new proposal for an
-    observation that was already in the approved sample.
+    observation that was already in the approved sample. Recalibration stays on
+    the manual supervisor path once a version exists.
     """
     rows = _valid_rows(row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)
     if len(rows) < settings.LEARNING_MIN_OBSERVATIONS:
@@ -181,6 +183,12 @@ def _ensure_proposal(row: CycleTimeObservation) -> None:
             product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id,
             staffing_arrangement=row.staffing_arrangement,
             status=ProposedStandard.Status.PROPOSED).exists():
+        try_auto_activate_initial_standard(
+            product_id=row.product_id,
+            operation_id=row.operation_id,
+            cell_id=row.cell_id,
+            staffing=row.staffing_arrangement,
+        )
         return
     version_count = StandardVersion.objects.filter(
         product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id,
@@ -204,6 +212,12 @@ def _ensure_proposal(row: CycleTimeObservation) -> None:
         staffing_arrangement=row.staffing_arrangement,
         status=ProposedStandard.Status.PROPOSED,
         opened_at=row.occurred_at,
+    )
+    try_auto_activate_initial_standard(
+        product_id=row.product_id,
+        operation_id=row.operation_id,
+        cell_id=row.cell_id,
+        staffing=row.staffing_arrangement,
     )
 
 

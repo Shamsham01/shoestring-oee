@@ -85,9 +85,9 @@ describe('recorded interruptions', () => {
           standards: [{
             product_code: 'WIDGET', product_name: 'Widget', operation_name: 'Assemble',
             assembly_area: 'Cell 1', staffing_arrangement: 'ONE',
-            valid_observations: 10, min_observations: 10, learning_mode: true,
-            rolling_cycle_seconds: '12.000', approved_cycle_seconds: null,
-            approved_version: null, proposal_id: 'prop-1',
+            valid_observations: 12, min_observations: 10, learning_mode: false,
+            rolling_cycle_seconds: '11.500', approved_cycle_seconds: '12.000',
+            approved_version: 1, proposal_id: 'prop-2',
           }],
           observations: [{
             id: 'obs-1', job_number: 'J-100', product_code: 'WIDGET',
@@ -98,10 +98,10 @@ describe('recorded interruptions', () => {
           }],
         })
       }
-      if (parsed.pathname === '/api/v1/learning/proposals/prop-1/approve/') {
+      if (parsed.pathname === '/api/v1/learning/proposals/prop-2/approve/') {
         return json(201, {
           version: {
-            id: 'ver-1', version_number: 1, cycle_seconds: '12.000',
+            id: 'ver-2', version_number: 2, cycle_seconds: '11.500',
             effective_from: '2026-12-11T00:00:00.000Z', policy: 'MANUAL',
           },
         })
@@ -199,21 +199,20 @@ describe('recorded interruptions', () => {
     expect(screen.queryByText(/\bOEE\b/)).not.toBeInTheDocument()
   })
 
-  it('shows a proposed cycle time and leaves approval to a person', async () => {
+  it('describes automatic activation and keeps recalibration approval manual', async () => {
     renderDashboard()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('tab', { name: 'Target Learning' }))
-    expect(await screen.findByText('Learning mode')).toBeInTheDocument()
-    expect(screen.getByText('10 of 10')).toBeInTheDocument()
+    expect(await screen.findByText(/activates automatically once there are 10 valid/i)).toBeInTheDocument()
+    expect(screen.getByText('12 of 10')).toBeInTheDocument()
     expect(screen.getByText('12.000 s')).toBeInTheDocument()
-    expect(screen.getByText('None approved')).toBeInTheDocument()
-    expect(screen.getByText(/do not approve it/)).toBeInTheDocument()
+    expect(screen.queryByText('Learning mode')).not.toBeInTheDocument()
     expect(screen.queryByText(/\bOEE\b/)).not.toBeInTheDocument()
     expect(screen.queryByText(/performance/i)).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Approve standard' }))
+    await user.click(screen.getByRole('button', { name: 'Approve recalibration' }))
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/api/v1/learning/proposals/prop-1/approve/'),
+        expect.stringContaining('/api/v1/learning/proposals/prop-2/approve/'),
         expect.objectContaining({ method: 'POST' }),
       )
     })

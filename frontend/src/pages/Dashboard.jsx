@@ -342,9 +342,10 @@ function LearningBoard() {
     <>
       <h1>Target Learning</h1>
       <p>
-        Learning mode stays on until a person approves a standard for that exact article.
-        {body.min_observations} valid observations can propose a cycle time. They do not approve it.
-        The numbers below are cycle times for that article.
+        The first standard for an article activates automatically once there are
+        {' '}{body.min_observations} valid observations for that staffing arrangement.
+        A supervisor still approves later recalibration proposals. The numbers below are cycle
+        times for that article.
       </p>
       <ul className="learn-bars" aria-label="Articles in learning">
         {(body.standards || []).map((row) => (
@@ -357,7 +358,13 @@ function LearningBoard() {
               aria-label={`${row.product_code} ${row.valid_observations} valid of ${row.min_observations} required`}
             />
             <span>{row.valid_observations} valid, {row.min_observations} required</span>
-            <span>{row.approved_cycle_seconds ? 'Approved' : row.proposal_id ? 'Proposed' : 'In learning'}</span>
+            <span>
+              {row.approved_cycle_seconds
+                ? 'Approved'
+                : row.proposal_id
+                  ? 'Awaiting recalibration approval'
+                  : 'In learning'}
+            </span>
           </li>
         ))}
       </ul>
@@ -386,7 +393,13 @@ function LearningBoard() {
               <td>{staffingLabel(row.staffing_arrangement)}</td>
               <td>{row.valid_observations} of {row.min_observations}</td>
               <td>{row.rolling_cycle_seconds == null ? 'No rolling value' : cycleLabel(row.rolling_cycle_seconds)}</td>
-              <td>{row.approved_cycle_seconds == null ? 'None approved' : cycleLabel(row.approved_cycle_seconds)}</td>
+              <td>
+                {row.approved_cycle_seconds == null
+                  ? (row.valid_observations >= row.min_observations
+                    ? 'Activates automatically at threshold'
+                    : 'None approved')
+                  : cycleLabel(row.approved_cycle_seconds)}
+              </td>
               <td>
                 {row.proposal_id ? (
                   <Button
@@ -395,9 +408,11 @@ function LearningBoard() {
                     onClick={() => approve.mutate(row.proposal_id)}
                     disabled={approve.isPending}
                   >
-                    Approve standard
+                    Approve recalibration
                   </Button>
-                ) : 'Waiting for a proposal'}
+                ) : row.approved_cycle_seconds
+                  ? 'Standard active'
+                  : 'Collecting observations'}
               </td>
             </tr>
           ))}

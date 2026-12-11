@@ -11,10 +11,19 @@ export default function LearningStatus({ learning }) {
   const minimum = Math.max(1, Number(learning.min_observations) || 1)
   const shown = Math.min(valid, minimum)
   const staffing = STAFFING[learning.staffing_arrangement] || ''
+  const learningMode = learning.learning_mode !== false
+  const autoNote = learningMode && (
+    <p className="op-learning-auto">
+      When this job reaches {minimum} valid observations, the learned standard activates
+      automatically and True OEE, Performance, and ETA at standard appear here.
+    </p>
+  )
   return (
     <section className="op-learning" aria-labelledby="learning-heading">
       <h3 id="learning-heading">Target Learning</h3>
-      {learning.learning_mode && <p className="op-learning-mode">Learning mode</p>}
+      {learningMode
+        ? <p className="op-learning-mode">Learning mode</p>
+        : <p className="op-learning-active">Standard active for this article and staffing.</p>}
       <p id="learning-count">{valid} of {minimum} valid observations</p>
       <progress
         max={minimum}
@@ -22,6 +31,7 @@ export default function LearningStatus({ learning }) {
         aria-labelledby="learning-heading"
         aria-describedby="learning-count"
       />
+      {autoNote}
       {staffing && <p className="op-learning-staffing">{staffing}</p>}
     </section>
   )

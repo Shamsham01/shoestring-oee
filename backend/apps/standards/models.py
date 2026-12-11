@@ -219,7 +219,9 @@ class StandardVersion(models.Model):
                 name="uniq_standard_version",
                 nulls_distinct=False,
             ),
-            models.CheckConstraint(condition=Q(policy="MANUAL"), name="standard_policy_manual"),
+            models.CheckConstraint(
+                condition=Q(policy__in=["MANUAL", "AUTO"]),
+                name="standard_policy_known"),
             models.CheckConstraint(
                 condition=Q(version_number__gte=1), name="standard_version_positive"),
             models.CheckConstraint(

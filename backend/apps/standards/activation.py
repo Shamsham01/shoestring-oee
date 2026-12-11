@@ -1,0 +1,139 @@
+"""Activate a proposed standard into an immutable version.
+
+The first standard for a scope can be activated automatically once the minimum
+number of valid observations is reached. Later recalibration proposals stay on
+the manual supervisor path.
+"""
+
+from __future__ import annotations
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from apps.standards.capture import observation_is_valid, rolling_for, valid_count
+from apps.standards.models import (
+    CycleTimeObservation,
+    ProposedStandard,
+    StandardVersion,
+)
+
+AUTO_APPROVAL_KEY_PREFIX = "auto-activate:"
+
+
+def system_user():
+    User = get_user_model()
+    user, created = User.objects.get_or_create(
+        username="system-target-learning",
+        defaults={"is_active": False},
+    )
+    if created:
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+    return user
+
+
+def auto_approval_key(proposal_id) -> str:
+    return f"{AUTO_APPROVAL_KEY_PREFIX}{proposal_id}"
+
+
+def sample_ids(proposal) -> list[str]:
+    rows = CycleTimeObservation.objects.filter(
+        product_id=proposal.product_id, operation_id=proposal.operation_id,
+        cell_id=proposal.cell_id, staffing_arrangement=proposal.staffing_arrangement,
+    ).order_by("occurred_at", "slice_index")
+    valid = [row for row in rows if observation_is_valid(row)]
+    chosen = valid[-settings.LEARNING_ROLLING_SAMPLE_SIZE:]
+    return [str(row.id) for row in chosen]
+
+
+def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: str,
+                      initial_only: bool = False) -> tuple[StandardVersion | None, bool]:
+    """Create the next standard version from a proposed row.
+
+    ``initial_only`` limits automatic activation to the first version for a scope.
+    Returns ``(None, False)`` when activation is not applicable.
+    """
+    with transaction.atomic():
+        existing = StandardVersion.objects.filter(approval_key=approval_key).first()
+        if existing is not None:
+            return existing, False
+        proposal = (ProposedStandard.objects.select_for_update()
+                    .filter(pk=proposal_id).first())
+        if proposal is None:
+            return None, False
+        if proposal.status != ProposedStandard.Status.PROPOSED:
+            linked = StandardVersion.objects.filter(proposal_id=proposal.id).first()
+            if linked is not None:
+                return linked, False
+            return None, False
+        previous = (StandardVersion.objects.filter(
+            product_id=proposal.product_id, operation_id=proposal.operation_id,
+            cell_id=proposal.cell_id, staffing_arrangement=proposal.staffing_arrangement,
+        ).order_by("-version_number").first())
+        if initial_only and previous is not None:
+            return None, False
+        count = valid_count(
+            proposal.product_id, proposal.operation_id, proposal.cell_id,
+            proposal.staffing_arrangement)
+        if count < settings.LEARNING_MIN_OBSERVATIONS:
+            return None, False
+        rolling = rolling_for(
+            proposal.product_id, proposal.operation_id, proposal.cell_id,
+            proposal.staffing_arrangement)
+        if rolling is None:
+            return None, False
+        version_number = 1 if previous is None else previous.version_number + 1
+        now = timezone.now()
+        try:
+            version = StandardVersion.objects.create(
+                product_id=proposal.product_id,
+                operation_id=proposal.operation_id,
+                cell_id=proposal.cell_id,
+                staffing_arrangement=proposal.staffing_arrangement,
+                version_number=version_number,
+                cycle_milliseconds=rolling,
+                effective_from=now,
+                approved_by=approved_by,
+                approved_at=now,
+                policy=policy,
+                observation_ids=sample_ids(proposal),
+                proposal=proposal,
+                approval_key=approval_key,
+            )
+        except IntegrityError:
+            raced = StandardVersion.objects.filter(
+                product_id=proposal.product_id, operation_id=proposal.operation_id,
+                cell_id=proposal.cell_id, staffing_arrangement=proposal.staffing_arrangement,
+                version_number=version_number,
+            ).first()
+            if raced is not None:
+                return raced, False
+            raced = StandardVersion.objects.filter(approval_key=approval_key).first()
+            if raced is not None:
+                return raced, False
+            raise
+        proposal.status = ProposedStandard.Status.SUPERSEDED
+        proposal.save(update_fields=["status"])
+        return version, True
+
+
+def try_auto_activate_initial_standard(*, product_id, operation_id, cell_id, staffing) -> None:
+    """Activate the open proposal when this scope has no approved version yet."""
+    if StandardVersion.objects.filter(
+            product_id=product_id, operation_id=operation_id, cell_id=cell_id,
+            staffing_arrangement=staffing).exists():
+        return
+    proposal = ProposedStandard.objects.filter(
+        product_id=product_id, operation_id=operation_id, cell_id=cell_id,
+        staffing_arrangement=staffing, status=ProposedStandard.Status.PROPOSED).first()
+    if proposal is None:
+        return
+    activate_proposal(
+        proposal_id=proposal.id,
+        approved_by=system_user(),
+        policy="AUTO",
+        approval_key=auto_approval_key(proposal.id),
+        initial_only=True,
+    )
