@@ -7,13 +7,14 @@ import pytest
 
 from apps.oee.operator import operator_panel
 
-from .test_oee_api import AS_OF, _days, _plan, _run, _standard
 from .test_interruptions import _event, _pause, _reason, _resume, _start
+from .test_oee_api import AS_OF, _days, _plan, _standard
 from .test_production_api import login
 
 
 @pytest.mark.django_db
-def test_operator_panel_pareto_groups_downtime_and_scrap(api_client, operator, job, station, reasons):
+def test_operator_panel_pareto_groups_downtime_and_scrap(
+        api_client, operator, job, station, reasons):
     _days(job.site)
     _plan(job, 20)
     _standard(job, operator.user, cycle_ms=120_000, effective=datetime(2026, 6, 1, tzinfo=UTC))
