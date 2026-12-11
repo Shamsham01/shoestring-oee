@@ -639,6 +639,13 @@ describe('operator screen', () => {
       row.processed_total = next
       return { events: [], session: world.station.current_session, job: row }
     }
+    if (path.endsWith('/suspend/')) {
+      row.status = 'SUSPENDED'
+      row.current_session = null
+      row.current_session_status = null
+      world.station.current_session = null
+      return { events: [], session: null, job: row }
+    }
     if (path.endsWith('/complete/')) {
       if (body.final_quantity) {
         const added = body.final_quantity.method === 'CUMULATIVE'
@@ -953,6 +960,40 @@ describe('operator screen', () => {
     expect(posts[1].body).toEqual(stored[0].body)
     expect(posts[0].body.reason).toBe('suspend-1')
     expect(posts[0].body.occurred_at).toBe('2026-12-09T10:15:00.000Z')
+  })
+
+  it('allows a free-text suspend reason when none are configured', async () => {
+    world.reasons = world.reasons.filter((reason) => reason.kind !== 'SUSPEND')
+    running({ processed_total: 7 })
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Suspend job' }))
+    expect(await screen.findByText(/Type why this job is stopping/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Reason'), 'Waiting on parts')
+    await user.click(screen.getByRole('button', { name: 'Confirm suspend' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].body).toEqual({
+      session: 'sess-1', reason_text: 'Waiting on parts', occurred_at: '2026-12-09T10:15:00.000Z',
+    })
+  })
+
+  it('starts the shift and joins when a supervisor starts a job', async () => {
+    currentUser = SUPERVISOR
+    world.coverage = {
+      production_running: false,
+      unattended: false,
+      session_state: null,
+      job: null,
+      intervals: [],
+      uncertain_intervals: [],
+    }
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(posts.some((row) => row.url?.includes('/production/start/'))).toBe(true))
+    await waitFor(() => expect(posts.some((row) => row.url?.includes('/participation/start/'))).toBe(true))
+    await waitFor(() => expect(posts.some((row) => row.url?.includes('/participation/join/'))).toBe(true))
+    expect(await screen.findByText(/Shift started so Target Learning can count observations/)).toBeInTheDocument()
   })
 
   it('offers no production actions on a finished job', async () => {

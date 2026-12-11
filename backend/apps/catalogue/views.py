@@ -25,8 +25,9 @@ _FILE = [MultiPartParser, FormParser]
 def _uploaded(request):
     uploaded = request.FILES.get("file")
     if uploaded is None:
-        raise ApiError("Choose a CSV file.", code="validation_error", status_code=400,
-                       details={"field": "file"})
+        raise ApiError(
+            "Choose a CSV or Excel (.xlsx) file.",
+            code="validation_error", status_code=400, details={"field": "file"})
     return uploaded
 
 
@@ -45,7 +46,7 @@ class PreviewView(APIView):
     permission_classes = [IsAuthenticated, IsAdministrator]
     parser_classes = _FILE
 
-    @extend_schema(summary="Preview a product catalogue CSV without writing")
+    @extend_schema(summary="Preview a product catalogue CSV or Excel file without writing")
     def post(self, request):
         return Response(preview_catalogue(uploaded=_uploaded(request)))
 
@@ -54,7 +55,7 @@ class CommitView(APIView):
     permission_classes = [IsAuthenticated, IsAdministrator]
     parser_classes = _FILE
 
-    @extend_schema(summary="Commit a previewed product catalogue CSV")
+    @extend_schema(summary="Commit a previewed product catalogue CSV or Excel file")
     def post(self, request):
         payload, status = commit_catalogue(
             user=request.user,

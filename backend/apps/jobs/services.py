@@ -41,7 +41,8 @@ from apps.jobs.projector import (
     projection_is_stale,
     rebuild_locked,
 )
-from apps.masterdata.models import AssemblyCell, Operation, Product, ReasonCode, Station
+from apps.masterdata.models import AssemblyCell, Operation, Product, ReasonCode, Site, Station
+from apps.masterdata.suspend_reasons import ensure_suspend_reasons, other_suspend_reason
 from engines import production as engine
 
 logger = logging.getLogger(__name__)
@@ -326,8 +327,8 @@ def resume_job(*, actor: Actor, idempotency_key: str, session_id, occurred_at=No
         lambda session, at: engine.Resume(str(session.pk), at))
 
 
-def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id,
-                occurred_at=None, now=None) -> CommandResult:
+def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id=None,
+                reason_text=None, occurred_at=None, now=None) -> CommandResult:
     """End the session and keep the job open. The reason is stored on that event.
 
     It is not a pause classification and it is not a planned stop. Job switching
@@ -338,9 +339,10 @@ def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id,
     _require_production(actor)
     key = _check_key(idempotency_key)
     session_id = _uuid(session_id, "session")
-    reason = _suspend_reason(actor, reason_id)
+    reason, reason_note = _resolve_suspend_reason(actor, reason_id, reason_text)
     fingerprint = _request_fingerprint("suspend", actor, {
         "session_id": str(session_id), "reason_id": str(reason.pk),
+        "reason_note": reason_note or "",
         "occurred_at": _client_time(occurred_at),
     })
     replay = _committed_replay(key, fingerprint)
@@ -352,10 +354,29 @@ def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id,
         if reason.site_id != session.job.site_id:
             raise ApiError("The reason is not at this job's site.", code="site_mismatch",
                            status_code=409, details={"field": "reason"})
-        return engine.Suspend(str(session.pk), moment, str(reason.pk))
+        return engine.Suspend(str(session.pk), moment, str(reason.pk), reason_note)
 
     return _run_session(key, fingerprint, session_id, at, late, actor, build,
                         client_occurred_at=_client_time(occurred_at))
+
+
+def _resolve_suspend_reason(actor: Actor, reason_id, reason_text):
+    site = Site.objects.order_by("pk").first()
+    if site is None:
+        raise ApiError("No site is configured.", code="not_found", status_code=404)
+    ensure_suspend_reasons(site)
+    text = (reason_text or "").strip()
+    if reason_id in (None, ""):
+        if not text:
+            raise _invalid("A reason is required to suspend the job.", field="reason")
+        return other_suspend_reason(site), text
+    reason = _suspend_reason(actor, reason_id)
+    if text and reason.code == "S-OTH":
+        return reason, text
+    if text:
+        raise _invalid("reason_text is only used with the Other suspend reason.",
+                       field="reason_text")
+    return reason, None
 
 
 def _suspend_reason(actor: Actor, reason_id):

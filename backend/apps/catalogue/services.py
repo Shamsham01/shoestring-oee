@@ -14,7 +14,7 @@ from __future__ import annotations
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
-from apps.catalogue.csvimport import SAMPLE_LIMIT, parse_csv, read_upload, short_name
+from apps.catalogue.csvimport import SAMPLE_LIMIT, parse_catalogue, read_upload, short_name
 from apps.catalogue.models import CatalogueImport
 from apps.core.errors import ApiError
 from apps.jobs.services import _check_key
@@ -303,7 +303,7 @@ def _stored_payload(audit, replay):
 def preview_catalogue(*, uploaded):
     site = installation_site()
     raw, checksum = read_upload(uploaded)
-    parsed = parse_csv(raw, file_name_of_safe(uploaded))
+    parsed = parse_catalogue(raw, file_name_of_safe(uploaded))
     plan = _plan(site, parsed)
     return _payload(plan, checksum, parsed.file_name)
 
@@ -330,7 +330,7 @@ def commit_catalogue(*, user, uploaded, idempotency_key):
                         code="idempotency_conflict", status_code=409,
                         details={"field": "Idempotency-Key"})
                 return _stored_payload(existing, replay=True), existing.status
-            parsed = parse_csv(raw, file_name)
+            parsed = parse_catalogue(raw, file_name)
             plan = _plan(site, parsed)
             finished = timezone.now()
             status = "completed" if plan.error_count == 0 else "rejected"

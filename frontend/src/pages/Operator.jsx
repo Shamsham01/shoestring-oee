@@ -98,6 +98,7 @@ export default function Operator() {
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const canConfigure = hasAnyRole(user, SUPERVISOR)
+  const operatorOnly = hasAnyRole(user, [ROLES.OPERATOR]) && !hasAnyRole(user, SUPERVISOR)
   const [station, setStation] = useState(() => loadStation(localStorage))
   const [picking, setPicking] = useState(false)
   const showPicker = picking || (canConfigure && !station)
@@ -504,6 +505,60 @@ export default function Operator() {
     }
   }
 
+  async function ensureParticipationForJob(target) {
+    if (!station?.id || !user?.username || !canConfigure) return
+    let coverage
+    try {
+      coverage = await api.participationCoverage(station.id)
+    } catch {
+      return
+    }
+    const mine = (coverage?.intervals || []).filter(
+      (row) => row.operator?.username === user.username && !row.ended_at,
+    )
+    if (mine.some((row) => row.job?.id === target.id)) return
+    const joinOnly = async () => {
+      try {
+        await api.joinJob(target.id, station.id)
+        setShiftError('')
+        await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
+        await queryClient.invalidateQueries({ queryKey: ['learning', target.id] })
+      } catch (error) {
+        if (error.code !== 'already_joined' && error.code !== 'shift_not_open') {
+          setShiftError(error.message || 'The job was not joined.')
+        }
+      }
+    }
+    if (mine.length) {
+      await joinOnly()
+      return
+    }
+    let suggestion
+    try {
+      suggestion = await api.suggestedShift(station.id)
+    } catch {
+      return
+    }
+    if (suggestion?.status !== 'ok' || !suggestion.shift?.id) {
+      setShiftNotice('Start my shift when the calendar allows it so Target Learning can count observations.')
+      return
+    }
+    try {
+      await api.startShift(station.id, suggestion.shift.id)
+      await api.joinJob(target.id, station.id)
+      setShiftError('')
+      setShiftNotice('Shift started so Target Learning can count observations.')
+      await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
+      await queryClient.invalidateQueries({ queryKey: ['learning', target.id] })
+    } catch (error) {
+      if (error.code === 'already_on_shift') {
+        await joinOnly()
+        return
+      }
+      setShiftError(error.message || 'The shift was not started.')
+    }
+  }
+
   async function startJob(target, openAfter = false) {
     const current = detail?.current_session
     if (current && current.job !== target.id && (current.state === 'ACTIVE' || current.state === 'PAUSED')) {
@@ -516,6 +571,7 @@ export default function Operator() {
     })
     if (outcome.ok) {
       setDialog(null)
+      await ensureParticipationForJob(target)
       if (openAfter && outcome.result?.job) selectJob(outcome.result.job)
     }
   }
@@ -751,7 +807,7 @@ export default function Operator() {
                 occurredAt: null,
               })}
               onSuspend={() => setDialog({
-                type: 'suspend', reasonId: '', error: '', occurredAt: clock.now().toISOString(),
+                type: 'suspend', reasonId: '', reasonText: '', error: '', occurredAt: clock.now().toISOString(),
               })}
               onScrap={() => setWorkQuality('scrap')}
               onRework={() => setWorkQuality(
@@ -850,7 +906,10 @@ export default function Operator() {
       <SuspendDialog
         dialog={dialog?.type === 'suspend' ? dialog : null}
         job={job}
-        reasons={pageRows(suspendReasonsQuery.data).filter((reason) => reason.operator_selectable)}
+        station={detail}
+        reasons={pageRows(suspendReasonsQuery.data).filter(
+          (reason) => !operatorOnly || reason.operator_selectable,
+        )}
         loading={suspendReasonsQuery.isPending}
         error={suspendReasonsQuery.error}
         busy={blocked}
@@ -1653,21 +1712,46 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
   )
 }
 
-function SuspendDialog({ dialog, job, reasons, loading, error, busy, onDismiss, onChange, onSubmit }) {
+function SuspendDialog({ dialog, job, station, reasons, loading, error, busy, onDismiss, onChange, onSubmit }) {
   const titleId = useId()
   const sending = useRef(false)
   if (!dialog || !job) return null
+  const other = reasons.find((reason) => reason.code === 'S-OTH')
+  const freeTextOnly = !loading && !reasons.length
+  const otherChosen = Boolean(other && dialog.reasonId === other.id)
+  const showText = freeTextOnly || otherChosen
   async function submit() {
     if (sending.current || busy) return
+    const sessionId = sessionIdFor(job, station)
+      || (typeof job.current_session === 'object' ? job.current_session?.id : job.current_session)
+    if (!sessionId) return
+    const text = (dialog.reasonText || '').trim()
+    if (freeTextOnly) {
+      if (!text) {
+        onChange((current) => current && ({ ...current, error: 'Enter a reason.' }))
+        return
+      }
+      sending.current = true
+      try {
+        await onSubmit({ session: sessionId, reason_text: text }, dialog.occurredAt)
+      } finally {
+        sending.current = false
+      }
+      return
+    }
     if (!dialog.reasonId) {
       onChange((current) => current && ({ ...current, error: 'Choose a reason.' }))
       return
     }
-    const session = job.current_session
-    if (!session) return
+    if (otherChosen && !text) {
+      onChange((current) => current && ({ ...current, error: 'Enter a short reason.' }))
+      return
+    }
     sending.current = true
     try {
-      await onSubmit({ session, reason: dialog.reasonId }, dialog.occurredAt)
+      const body = { session: sessionId, reason: dialog.reasonId }
+      if (otherChosen) body.reason_text = text
+      await onSubmit(body, dialog.occurredAt)
     } finally {
       sending.current = false
     }
@@ -1682,24 +1766,40 @@ function SuspendDialog({ dialog, job, reasons, loading, error, busy, onDismiss, 
       </dl>
       {loading && <Loading label="Loading reasons" />}
       {error && <ErrorAlert error={error} />}
-      {!loading && !reasons.length && <p>No suspension reasons are available yet. A supervisor can allow them.</p>}
-      <Form.Group className="mb-3" controlId="suspend-reason">
-        <Form.Label>Reason</Form.Label>
-        <Form.Select
-          value={dialog.reasonId}
-          onChange={(event) => onChange((current) => current && ({
-            ...current, reasonId: event.target.value, error: '',
-          }))}
-        >
-          <option value="">Choose a reason</option>
-          {reasons.map((reason) => (
-            <option key={reason.id} value={reason.id}>{reason.name}</option>
-          ))}
-        </Form.Select>
-      </Form.Group>
+      {freeTextOnly && (
+        <p>Type why this job is stopping. Standard reasons will appear once a supervisor configures them.</p>
+      )}
+      {!freeTextOnly && (
+        <Form.Group className="mb-3" controlId="suspend-reason">
+          <Form.Label>Reason</Form.Label>
+          <Form.Select
+            value={dialog.reasonId}
+            onChange={(event) => onChange((current) => current && ({
+              ...current, reasonId: event.target.value, error: '',
+            }))}
+          >
+            <option value="">Choose a reason</option>
+            {reasons.map((reason) => (
+              <option key={reason.id} value={reason.id}>{reason.name}</option>
+            ))}
+          </Form.Select>
+        </Form.Group>
+      )}
+      {showText && (
+        <Form.Group className="mb-3" controlId="suspend-reason-text">
+          <Form.Label>{freeTextOnly ? 'Reason' : 'Details'}</Form.Label>
+          <Form.Control
+            value={dialog.reasonText || ''}
+            onChange={(event) => onChange((current) => current && ({
+              ...current, reasonText: event.target.value, error: '',
+            }))}
+            autoFocus={freeTextOnly}
+          />
+        </Form.Group>
+      )}
       {dialog.error && <Alert variant="danger">{dialog.error}</Alert>}
       <div className="op-dialog-actions">
-        <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
+        <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus={!freeTextOnly}>Cancel</Button>
         <Button type="button" variant="primary" disabled={busy} onClick={submit}>Confirm suspend</Button>
       </div>
     </Modal>

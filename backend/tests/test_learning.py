@@ -155,6 +155,33 @@ def test_a_joined_shift_makes_the_observation_count(job, station, actor):
 
 
 @pytest.mark.django_db
+def test_supervisor_shift_and_join_before_quantity_counts_learning(job, station, make_user):
+    """Supervisors/admins must be on shift and on the job for observations to count."""
+    from apps.participation.services import join_job, start_shift, suggest_shift
+
+    supervisor = Actor(make_user("learn-admin", "administrator"))
+    now = timezone.now()
+    shift_at = now - timedelta(seconds=200)
+    session_at = shift_at + timedelta(seconds=30)
+    quantity_at = session_at + timedelta(seconds=90)
+    _calendar(job.site)
+    _plan(job, 10)
+    suggested = suggest_shift(workstation=station, at=shift_at)
+    start_shift(
+        operator=supervisor.user, workstation=station, shift_id=suggested["shift"]["id"],
+        at=shift_at)
+    session = _begin(supervisor, job, station, session_at, now)
+    join_job(
+        operator=supervisor.user, job=job, workstation=station,
+        at=session_at + timedelta(seconds=5))
+    _quantity(supervisor, session, 1, quantity_at, now)
+    row = CycleTimeObservation.objects.get()
+    assert row.staffing_arrangement == "ONE"
+    assert row.engine_valid is True
+    assert job_status(job)["valid_observations"] == 1
+
+
+@pytest.mark.django_db
 def test_pause_and_completion_without_quantity_store_no_observation(job, station, actor):
     now = timezone.now()
     start = now - timedelta(seconds=180)
