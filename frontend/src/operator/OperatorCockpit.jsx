@@ -472,7 +472,7 @@ export default function OperatorCockpit({
               <OeeCell
                 title="Quality"
                 factor={performance?.quality}
-                caption={qualityUnitCaption(performance?.quality, bars?.quality, uom) || 'good of processed'}
+                caption={qualityUnitCaption(performance?.quality, bars?.quality, uom, quality) || 'good of processed'}
                 testId="run-quality"
               />
               {performanceFailed && !performance && (

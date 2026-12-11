@@ -124,10 +124,17 @@ function renderCockpit(overrides = {}) {
 }
 
 describe('qualityUnitCaption', () => {
-  it('prefers bar unit counts over reduced OEE fractions', () => {
+  it('prefers quality account first-pass yield over reduced OEE fractions', () => {
     const factor = { available: true, numerator: 1, denominator: 1 }
-    const bars = { good: 100, processed: 100 }
-    expect(qualityUnitCaption(factor, bars, 'pcs')).toBe('100 of 100 pcs')
+    const bars = { good: 2, processed: 100 }
+    const account = { processed: 100, first_pass_good: 100 }
+    expect(qualityUnitCaption(factor, bars, 'pcs', account)).toBe('100 of 100 pcs')
+  })
+
+  it('falls back to bar counts when no quality account', () => {
+    const factor = { available: true, numerator: 7, denominator: 10 }
+    const bars = { good: 7, processed: 10 }
+    expect(qualityUnitCaption(factor, bars, 'pcs')).toBe('7 of 10 pcs')
   })
 })
 
