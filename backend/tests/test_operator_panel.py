@@ -42,7 +42,12 @@ def test_operator_panel_run_scope_returns_hourly_and_bars(api_client, operator, 
     assert body["hourly"]
     assert body["hourly"][0]["label"]
     assert body["bars"]["downtime"]["operating_minutes"] is not None
-    assert body["bars"]["quality"]["processed"] == 10
+    quality_bar = body["bars"]["quality"]
+    assert quality_bar["processed"] == 10
+    assert quality_bar["good"] + quality_bar["scrap"] <= quality_bar["processed"]
+    q_factor = body["performance"]["quality"]
+    assert q_factor["available"] is True
+    assert q_factor["numerator"] <= q_factor["denominator"]
     pareto = body["bars"]["pareto"]
     assert "downtime_by_reason" in pareto
     assert "scrap_by_reason" in pareto

@@ -27,8 +27,15 @@ export default function TargetLearningPopover({
       if (panel?.contains(event.target)) return
       setOpen(false)
     }
+    function onKey(event) {
+      if (event.key === 'Escape') setOpen(false)
+    }
     document.addEventListener('pointerdown', onDoc)
-    return () => document.removeEventListener('pointerdown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDoc)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [open, popoverId])
 
   if (!learning) return null

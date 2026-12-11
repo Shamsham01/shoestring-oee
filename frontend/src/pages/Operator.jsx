@@ -247,7 +247,13 @@ export default function Operator() {
   const historyQuery = useQuery({
     queryKey: ['events', selectedId],
     queryFn: ({ signal }) => api.events(selectedId, signal),
-    enabled: Boolean(selectedId) && tab === 'history',
+    enabled: Boolean(selectedId)
+      && Boolean(jobQuery.data)
+      && jobQuery.data.status !== 'NOT_STARTED',
+    refetchInterval: jobQuery.data && stationQuery.data
+      ? operatorLiveInterval(panelMode(jobQuery.data, stationQuery.data)) || false
+      : false,
+    refetchIntervalInBackground: false,
   })
   const stationList = useQuery({
     queryKey: ['stations', stationSearch],
@@ -921,6 +927,7 @@ export default function Operator() {
                 performanceQuery.refetch()
                 qualityQuery.refetch()
                 qualityEventsQuery.refetch()
+                historyQuery.refetch()
               }}
               onRecordQuality={(path, fields, occurredAt) => commands.perform(path, {
                 workstation: station.id,
@@ -1797,13 +1804,10 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       sending.current = false
     }
   }
-  const phrase = dialog.method === 'CUMULATIVE'
-    ? `I have completed ${preview.entered ?? '…'} altogether.`
-    : `I have completed ${preview.entered ?? '…'} more.`
   return (
-    <Modal open={open} labelledBy={titleId} onDismiss={onDismiss}>
+    <Modal open={open} className="op-dialog op-dialog-compact" labelledBy={titleId} onDismiss={onDismiss}>
       <h1 id={titleId} className="h4">Record output</h1>
-      <div role="tablist" aria-label="Quantity entry" className="d-flex gap-2 mb-3">
+      <div role="tablist" aria-label="Quantity entry" className="d-flex gap-2 mb-2 op-dialog-tabs">
         <Button type="button" role="tab" aria-selected={dialog.method === 'ADDITIONAL'} variant={dialog.method === 'ADDITIONAL' ? 'primary' : 'outline-primary'}
           onClick={() => onChange((current) => ({ ...current, method: 'ADDITIONAL', error: '', confirm: false }))}>
           Add units
@@ -1813,20 +1817,13 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
           Total so far
         </Button>
       </div>
-      <p>{phrase}</p>
-      <dl className="op-figures">
+      <dl className="op-figures op-figures-4 op-dialog-stats">
         <div><dt>Planned</dt><dd>{preview.planned}</dd></div>
         <div><dt>Already recorded</dt><dd>{preview.recorded}</dd></div>
         <div><dt>Quantity entered</dt><dd data-testid="quantity-entry">{dialog.digits || '0'}</dd></div>
         <div><dt>Expected new total</dt><dd data-testid="expected-total">{preview.expected ?? '—'}</dd></div>
       </dl>
-      {preview.added !== null && (
-        <p>
-          This records {preview.added} more, for a total of {preview.expected}.
-          It does not add the entered number on top of that total.
-        </p>
-      )}
-      <div className="op-pad mb-3">
+      <div className="op-pad op-pad-compact">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'].map((key) => (
           <Button key={key} type="button" variant="outline-secondary" onClick={() => press(key)}>
             {key === 'clear' ? 'Clear' : key === 'back' ? 'Delete' : key}

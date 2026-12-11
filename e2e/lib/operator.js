@@ -141,8 +141,7 @@ export async function saveQuantity(page, digits, { method = 'ADDITIONAL', confir
   for (const digit of digits) {
     await dialog.getByRole('button', { name: digit, exact: true }).click()
   }
-  const phrase = method === 'CUMULATIVE' ? /altogether\./ : /more\./
-  await expect(dialog.getByText(phrase)).toBeVisible()
+  await expect(dialog.getByTestId('quantity-entry')).toHaveText(digits)
   await expect(dialog.getByTestId('expected-total')).not.toHaveText('—')
   await dialog.getByRole('button', { name: 'Save quantity' }).click()
   if (confirm) {

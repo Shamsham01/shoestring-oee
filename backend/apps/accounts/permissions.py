@@ -25,3 +25,4 @@ IsProduction = require_roles(Role.OPERATOR, Role.SUPERVISOR, Role.ADMINISTRATOR)
 # Live shop-floor overview. Cost exports stay on IsSupervisor.
 IsDashboardViewer = require_roles(
     Role.OPERATOR, Role.SUPERVISOR, Role.ADMINISTRATOR, Role.REPORTING)
+IsAndonViewer = require_roles(Role.OPERATOR, Role.SUPERVISOR, Role.ADMINISTRATOR)

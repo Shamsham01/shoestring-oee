@@ -808,6 +808,17 @@ describe('operator screen', () => {
 
   it('groups running actions above suspend and complete', async () => {
     running()
+    world.events = [{
+      id: 'ev-qty',
+      event_type: 'QUANTITY_RECORDED',
+      occurred_at: '2026-12-09T10:15:00.000Z',
+      operator_name: 'Op One',
+      station_name: 'Bench 1',
+      quantity: 10,
+      quantity_method: 'CUMULATIVE',
+      quantity_entered: 10,
+      reason_name: null,
+    }]
     renderScreen()
     const user = await openJob()
     expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
@@ -831,6 +842,10 @@ describe('operator screen', () => {
     expect(screen.getByText('Running')).toBeInTheDocument()
     expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('Planned')
     expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('Remaining')
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Latest events' }).closest('section'))
+        .toHaveTextContent('Quantity recorded')
+    })
   })
 
   it('marks rework time from the running job', async () => {
@@ -957,8 +972,8 @@ describe('operator screen', () => {
     await user.click(await screen.findByRole('button', { name: 'Record output' }))
     await user.click(await screen.findByRole('button', { name: '1' }))
     await user.click(screen.getByRole('button', { name: '0' }))
-    expect(screen.getByText('I have completed 10 more.')).toBeInTheDocument()
     expect(screen.getByTestId('expected-total')).toHaveTextContent('45')
+    expect(screen.queryByText(/This records \d+ more/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Save quantity' }))
     expect(await screen.findByText(/above the plan of 40/)).toBeInTheDocument()
     expect(posts).toHaveLength(0)

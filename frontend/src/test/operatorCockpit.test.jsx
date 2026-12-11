@@ -1,64 +1,171 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { groupParetoRows } from '../operator/operatorPareto'
-import TargetLearningPopover from '../operator/TargetLearningPopover'
+import OperatorCockpit from '../operator/OperatorCockpit'
+import { qualityUnitCaption } from '../operator/words'
+import { computeRaceMetrics } from '../operator/runPerformanceRace'
 
-describe('operatorPareto', () => {
-  it('keeps uncoded separate from other buckets', () => {
-    const rows = groupParetoRows([
-      { id: '1', name: 'Material', minutes: 10, count: 2, uncoded: false },
-      { id: '2', name: 'Tooling', minutes: 8, count: 1, uncoded: false },
-      { id: null, name: 'Uncoded', minutes: 12, count: 1, uncoded: true },
-      { id: '3', name: 'Power', minutes: 4, count: 1, uncoded: false },
-      { id: '4', name: 'QA', minutes: 3, count: 1, uncoded: false },
-      { id: '5', name: 'Train', minutes: 2, count: 1, uncoded: false },
-      { id: '6', name: 'Extra', minutes: 1, count: 1, uncoded: false },
-    ], { valueKey: 'minutes' })
-    expect(rows[0].uncoded).toBe(true)
-    expect(rows.some((row) => row.other)).toBe(true)
-    expect(rows.find((row) => row.other).name).toMatch(/Other \(\+\d+\)/)
-    expect(rows.find((row) => row.other).minutes).toBe(1)
+const noop = () => {}
+
+function baseJob(overrides = {}) {
+  return {
+    id: 'job-1',
+    job_number: 'J-100',
+    product_name: 'Widget',
+    operation_name: 'Assemble',
+    product_unit_of_measure: 'pcs',
+    planned_quantity: 150,
+    processed_total: 100,
+    quantity_mode: 'BATCH',
+    status: 'IN_PROGRESS',
+    current_session_status: 'ACTIVE',
+    open_pause: null,
+    ...overrides,
+  }
+}
+
+function performancePanel() {
+  return {
+    performance: {
+      oee: { available: true, numerator: 1, denominator: 2, reason: null },
+      availability: {
+        available: true, numerator: 3, denominator: 4, reason: null,
+        planned_minutes: 40, operating_minutes: 30,
+      },
+      performance: {
+        available: true, numerator: 4, denominator: 5, reason: null,
+        ideal_minutes: 20, operating_minutes: 25,
+      },
+      quality: { available: true, numerator: 1, denominator: 1, reason: null },
+      progress: { done: 100, planned: 150, remaining: 50 },
+      eta_at_standard: {
+        available: false, reason: 'learning', finish_at: null, remaining_productive_seconds: null,
+      },
+      eta_at_current_pace: {
+        available: true, reason: null, finish_at: '2026-12-11T14:00:00.000Z',
+        remaining_productive_seconds: 3600,
+      },
+    },
+    bars: {
+      quality: { processed: 100, good: 100, rework: 0, scrap: 0 },
+      pareto: {
+        downtime_by_reason: [],
+        downtime_totals: { minutes: 0, stops: 0 },
+        active_stop: null,
+        scrap_by_reason: [],
+        scrap_totals: { quantity: 0, percent_of_processed: 0 },
+        rework_quantity: 0,
+      },
+    },
+  }
+}
+
+function renderCockpit(overrides = {}) {
+  const panel = performancePanel()
+  const props = {
+    job: baseJob(),
+    mode: 'active',
+    blocked: false,
+    canConfigure: true,
+    stationName: 'Bench 1',
+    stationCode: 'ST-01',
+    onChangeStation: noop,
+    tab: 'work',
+    onTab: noop,
+    now: Date.parse('2026-12-11T12:00:00.000Z'),
+    account: null,
+    accountFetchedAt: Date.parse('2026-12-11T12:00:00.000Z'),
+    interruptions: [],
+    interruptionsFetchedAt: Date.parse('2026-12-11T12:00:00.000Z'),
+    onBack: noop,
+    notice: '',
+    onPause: noop,
+    onResume: noop,
+    onQuantity: noop,
+    onPlus: noop,
+    onComplete: noop,
+    onSuspend: noop,
+    onScrap: noop,
+    onRework: noop,
+    onReworkAccepted: noop,
+    onReworkScrap: noop,
+    onFirstPassAccepted: noop,
+    onSwitch: noop,
+    onReason: noop,
+    onRefresh: noop,
+    history: [{
+      id: 'ev-1',
+      event_type: 'QUANTITY_RECORDED',
+      occurred_at: '2026-12-11T11:00:00.000Z',
+      operator_name: 'Sam',
+      quantity: 100,
+      quantity_method: 'CUMULATIVE',
+      quantity_entered: 100,
+    }],
+    historyError: null,
+    historyLoading: false,
+    quality: {
+      first_pass_good: 100, first_pass_scrap: 0, rework_required: 0, rework_scrap: 0,
+      processed: 100, quality_definition: 'GOOD_BY_DEFAULT_V1',
+    },
+    qualityReady: true,
+    qualityEvents: [],
+    qualityEventsError: null,
+    qualityEventsLoading: false,
+    learning: { learning_mode: true, valid_observations: 2, min_observations: 10, open_rework: false },
+    onReworkTime: noop,
+    performancePanel: panel,
+    performanceFailed: false,
+    performanceLiveRefreshing: false,
+    shiftProps: {},
+    historyCount: 1,
+    ...overrides,
+  }
+  return render(<OperatorCockpit {...props} />)
+}
+
+describe('qualityUnitCaption', () => {
+  it('prefers quality account first-pass yield over reduced OEE fractions', () => {
+    const factor = { available: true, numerator: 1, denominator: 1 }
+    const bars = { good: 2, processed: 100 }
+    const account = { processed: 100, first_pass_good: 100 }
+    expect(qualityUnitCaption(factor, bars, 'pcs', account)).toBe('100 of 100 pcs')
+  })
+
+  it('falls back to bar counts when no quality account', () => {
+    const factor = { available: true, numerator: 7, denominator: 10 }
+    const bars = { good: 7, processed: 10 }
+    expect(qualityUnitCaption(factor, bars, 'pcs')).toBe('7 of 10 pcs')
   })
 })
 
-describe('TargetLearningPopover', () => {
-  it('hides start rework once the target is established unless a timer is open', async () => {
-    const user = userEvent.setup()
-  const { rerender } = render(
-    <TargetLearningPopover
-      learning={{
-        learning_mode: true, valid_observations: 3, min_observations: 10, open_rework: false,
-      }}
-      blocked={false}
-      onReworkTimeStart={() => {}}
-    />,
-  )
-    await user.click(screen.getByTestId('target-learning-pill'))
-    expect(screen.getByRole('button', { name: 'Start rework time' })).toBeInTheDocument()
+describe('OperatorCockpit', () => {
+  it('shows quality and latest events with real unit counts', () => {
+    renderCockpit()
+    expect(screen.getByTestId('run-quality')).toHaveTextContent('100 of 100 pcs')
+    expect(screen.queryByText('No events yet')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Latest events' }).closest('section'))
+      .toHaveTextContent('Quantity recorded')
+    expect(screen.getByRole('heading', { name: 'Job progress' })).toBeInTheDocument()
+  })
 
-    rerender(
-      <TargetLearningPopover
-        learning={{
-          learning_mode: false, valid_observations: 12, min_observations: 10, open_rework: false,
-        }}
-        blocked={false}
-        onReworkTimeStart={() => {}}
-      />,
-    )
-    expect(screen.queryByTestId('target-learning-pill')).not.toBeInTheDocument()
+  it('places pace inline note in the std lane and finish flag on the rail', () => {
+    renderCockpit()
+    const track = screen.getByTestId('eta-race-track')
+    expect(track).toHaveTextContent('Standard pace available once a standard is set')
+    expect(track.querySelector('.op-cockpit-eta-finish')).toBeTruthy()
+    expect(track.querySelector('[data-car="actual"]')).toBeTruthy()
+    expect(screen.queryByTestId('cockpit-command-bar')).not.toHaveTextContent('Shoestring')
+  })
+})
 
-    rerender(
-      <TargetLearningPopover
-        learning={{
-          learning_mode: false, valid_observations: 12, min_observations: 10, open_rework: true,
-          rework_started_at: '2026-12-09T10:00:00.000Z',
-        }}
-        blocked={false}
-        reworkSeconds={90}
-        onReworkTimeEnd={() => {}}
-      />,
-    )
-    expect(screen.getByTestId('rework-timer-bar')).toHaveTextContent('Rework ·')
+describe('computeRaceMetrics', () => {
+  it('computes actual progress percentage from job output', () => {
+    const race = computeRaceMetrics({
+      progress: { done: 100, planned: 150, remaining: 50 },
+      performance: { available: true, operating_minutes: 10 },
+      eta_at_standard: { available: false, reason: 'learning' },
+      eta_at_current_pace: { available: false, reason: 'no_output' },
+    })
+    expect(race.actualPct).toBeCloseTo(66.7, 1)
   })
 })

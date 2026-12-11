@@ -305,8 +305,16 @@
 .ss-main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow: auto;
   padding: 1.25rem 1.5rem 2.5rem;
+}
+
+.ss-main:has(> .operator.operator-cockpit-mode) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
 }
 
 .ss-crumbs {

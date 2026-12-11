@@ -1,0 +1,252 @@
+"""Live Andon TV payloads: scoped workstation tiles with shift OEE and downtime detail."""
+
+from __future__ import annotations
+
+from django.utils import timezone
+
+from apps.core.errors import ApiError
+from apps.jobs.models import JobState, SessionState
+from apps.oee.assemble import job_parts, workstation_parts
+from apps.oee.dashboard import (
+    _FACTORS,
+    _counts,
+    _evaluate,
+    _Fact,
+    _losses,
+    _rolled_factors,
+    _site,
+    _stations,
+    _with_label,
+    current_shift_window,
+)
+from apps.oee.models import AndonView
+from apps.oee.operator_pareto import job_loss_pareto
+from apps.oee.overview import _department, _interruption, _job_payload, _live_index
+
+_ANDON_STATES = ("RUNNING", "DOWNTIME", "SUSPENDED", "IDLE")
+_OVERVIEW_TO_ANDON = {
+    "running": "RUNNING",
+    "downtime": "DOWNTIME",
+    "paused": "SUSPENDED",
+    "idle": "IDLE",
+}
+
+
+def live_for_view(view: AndonView | None = None, *, now=None) -> dict:
+    now = now or timezone.now()
+    site = _site()
+    if site is None:
+        raise ApiError("No site is configured.", code="not_found", status_code=404)
+    all_stations = _stations(site)
+    stations = _resolve_stations(view, all_stations, site.id)
+    facts = [_evaluate(station, "current_shift", now) for station in stations]
+    by_station = {fact.station.id: fact for fact in facts}
+    live = _live_index(stations)
+    tiles = [
+        _tile(station, by_station.get(station.id), live.get(station.id), now)
+        for station in stations
+    ]
+    scoped_facts = [fact for fact in facts if fact is not None]
+    summary = _summary(scoped_facts, tiles, live)
+    shift = _shift_banner(stations, now)
+    losses = _losses(scoped_facts) if scoped_facts else _losses([])
+    return {
+        "definition": "ANDON_LIVE_V1",
+        "as_of": now.isoformat(),
+        "view": None if view is None else _view_ref(view),
+        "shift": shift,
+        "summary": summary,
+        "losses": losses,
+        "tiles": tiles,
+    }
+
+
+def _resolve_stations(view: AndonView | None, all_stations: list, site_id) -> list:
+    if view is None:
+        return all_stations
+    if view.scope_type == "SITE":
+        return all_stations
+    if view.scope_type == "DEPARTMENT":
+        dept_id = view.department_id
+        return [row for row in all_stations if _department(row) and _department(row).id == dept_id]
+    if view.scope_type == "ZONE":
+        zone_id = view.zone_id
+        return [row for row in all_stations if row.cell_id == zone_id]
+    ordered = list(
+        view.workstation_links.select_related("station").order_by("position", "pk"))
+    if ordered:
+        return [link.station for link in ordered if link.station.is_active]
+    return []
+
+
+def _view_ref(view: AndonView) -> dict:
+    return {
+        "id": str(view.id),
+        "name": view.name,
+        "slug": view.slug,
+        "scope_type": view.scope_type,
+        "layout_mode": view.layout_mode,
+        "theme": view.theme,
+        "rotate_seconds": view.rotate_seconds,
+        "refresh_seconds": view.refresh_seconds,
+        "display_options": view.display_options,
+    }
+
+
+def _shift_banner(stations, now):
+    window = None
+    status = "missing"
+    for station in stations:
+        candidate, stat = current_shift_window(station, now)
+        if candidate is not None:
+            window = candidate
+            status = stat
+            break
+    site = _site()
+    return {
+        "status": status,
+        "start": None if window is None else window[0].isoformat(),
+        "end": None if window is None else window[1].isoformat(),
+        "time_zone": None if site is None else site.time_zone,
+    }
+
+
+def _summary(facts: list[_Fact], tiles: list, live) -> dict:
+    states = [tile["status"] for tile in tiles]
+    status = {
+        "RUNNING": states.count("RUNNING"),
+        "DOWNTIME": states.count("DOWNTIME"),
+        "SUSPENDED": states.count("SUSPENDED"),
+        "IDLE": states.count("IDLE"),
+    }
+    factors = _rolled_factors(facts) if facts else {
+        name: _with_label({"available": False, "numerator": None, "denominator": None,
+                           "reason": "no_planned_production_time"})
+        for name in _FACTORS
+    }
+    counts = _counts(facts) if facts else None
+    processed = None if counts is None else counts.get("output")
+    planned = _planned_from_tiles(tiles)
+    active_stops = status["DOWNTIME"]
+    return {
+        "oee": factors["oee"],
+        "availability": factors["availability"],
+        "performance": factors["performance"],
+        "quality": factors["quality"],
+        "status": status,
+        "processed": processed,
+        "planned": planned,
+        "unit_of_measure": None if counts is None else counts.get("unit_of_measure"),
+        "active_stops": active_stops,
+    }
+
+
+def _planned_from_tiles(tiles) -> int | None:
+    total = 0
+    any_planned = False
+    for tile in tiles:
+        job = tile.get("job")
+        if not job:
+            continue
+        planned = job.get("planned")
+        if planned is None:
+            return None
+        total += int(planned)
+        any_planned = True
+    return total if any_planned else 0
+
+
+def _tile(station, fact, snapshot, now) -> dict:
+    snapshot = snapshot or {"state": "idle", "session": None, "pause": None, "operators": []}
+    overview_state = snapshot["state"]
+    status = _OVERVIEW_TO_ANDON.get(overview_state, "IDLE")
+    session = snapshot["session"]
+    pause = snapshot["pause"]
+    performance = _tile_performance(station, session, fact, now)
+    job = _tile_job(session, status)
+    interruption = _interruption(pause, overview_state)
+    downtime = None
+    if status == "DOWNTIME" and pause is not None:
+        reason = pause.reason
+        downtime = {
+            "reason": "UNCODED STOP" if reason is None else reason.name,
+            "started_at": pause.started_at.isoformat(),
+            "classification": pause.classification,
+        }
+    elif interruption is not None and status == "SUSPENDED":
+        downtime = {
+            "reason": interruption["reason"],
+            "started_at": pause.started_at.isoformat() if pause is not None else None,
+            "classification": interruption.get("classification"),
+        }
+    top_losses = _top_losses(performance, session)
+    run_performance = performance
+    department = _department(station)
+    area = station.cell
+    oee_public = run_performance or {}
+    factors = {
+        name: _with_label(oee_public.get(name) or {
+            "available": False, "numerator": None, "denominator": None, "reason": None,
+        })
+        for name in _FACTORS
+    }
+    return {
+        "workstation": {
+            "id": str(station.id),
+            "code": station.code,
+            "name": station.name,
+            "department_id": None if department is None else str(department.id),
+            "department_name": "Unassigned" if department is None else department.name,
+            "zone_id": None if area is None else str(area.id),
+            "zone_name": "Unassigned" if area is None else area.name,
+        },
+        "status": status,
+        "job": job,
+        "operators": list(snapshot.get("operators") or []),
+        "downtime": downtime,
+        "run_performance": performance,
+        **factors,
+        "top_losses": top_losses,
+    }
+
+
+def _tile_job(session, status):
+    if status == "IDLE" or session is None:
+        return None
+    payload = _job_payload(session)
+    if payload is None:
+        return None
+    try:
+        state = session.job.state
+    except JobState.DoesNotExist:
+        state = None
+    operation = session.job.operation
+    payload["operation_name"] = operation.name if operation else ""
+    payload["operation_code"] = operation.code if operation else ""
+    if status == "SUSPENDED" and state is not None:
+        payload["remaining"] = max(0, state.current_planned_quantity - state.processed_total)
+    return payload
+
+
+def _tile_performance(station, session, fact, now):
+    try:
+        if session is not None and session.state in {SessionState.ACTIVE, SessionState.PAUSED}:
+            return job_parts(str(session.job_id))["public"]
+        if fact is not None and fact.window is not None:
+            start, _end = fact.window
+            return workstation_parts(station.id, start, now)["public"]
+    except ApiError:
+        return None
+    return None
+
+
+def _top_losses(performance, session) -> list:
+    if performance is None or session is None:
+        return []
+    try:
+        parts = job_parts(str(session.job_id))
+        pareto = job_loss_pareto(parts)
+    except ApiError:
+        return []
+    rows = pareto.get("rows") or []
+    return rows[:3]

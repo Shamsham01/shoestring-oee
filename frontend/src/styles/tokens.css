@@ -66,6 +66,7 @@
   --ss-shadow: 0 1px 2px rgb(15 23 42 / 0.06);
   --ss-focus: #0d9488;
   --ss-header-pad: 1.25rem;
+  --ss-header-block: calc(0.6rem * 2 + 2.75rem);
 
   --bs-body-bg: var(--ss-canvas);
   --bs-body-color: var(--ss-text);
