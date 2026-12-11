@@ -6,6 +6,7 @@ POSTGRES_PASSWORD.
 """
 
 import os
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -150,6 +151,64 @@ def job_creation_roles(value):
 
 JOB_CREATION_ROLES = job_creation_roles(
     env("JOB_CREATION_ROLES", "operator,supervisor,administrator"))
+
+# Target Learning (docs/04 section 4.4, docs/15 M5). Approval is manual.
+# Automatic approval is refused at startup. These numbers do not calculate OEE.
+_LEARNING_STATISTICS = ("median", "mean")
+LEARNING_STATISTIC = env("LEARNING_STATISTIC", "median")
+if LEARNING_STATISTIC not in _LEARNING_STATISTICS:
+    raise ImproperlyConfigured(
+        "LEARNING_STATISTIC must be median or mean "
+        f"(got {LEARNING_STATISTIC!r}).")
+if env("LEARNING_APPROVAL_POLICY", "MANUAL") != "MANUAL":
+    raise ImproperlyConfigured(
+        "LEARNING_APPROVAL_POLICY must be MANUAL. Automatic approval is not enabled.")
+LEARNING_APPROVAL_POLICY = "MANUAL"
+if env("LEARNING_OUTLIER_METHOD", "mad") != "mad":
+    raise ImproperlyConfigured(
+        "LEARNING_OUTLIER_METHOD must be mad. Other methods are not enabled.")
+LEARNING_OUTLIER_METHOD = "mad"
+LEARNING_MIN_OBSERVATIONS = env_int("LEARNING_MIN_OBSERVATIONS", 10)
+LEARNING_ROLLING_SAMPLE_SIZE = env_int("LEARNING_ROLLING_SAMPLE_SIZE", 20)
+LEARNING_OUTLIER_K = env_int("LEARNING_OUTLIER_K", 3)
+LEARNING_OUTLIER_MIN_SAMPLE = env_int("LEARNING_OUTLIER_MIN_SAMPLE", 4)
+LEARNING_MIN_QUANTITY = env_int("LEARNING_MIN_QUANTITY", 1)
+
+
+def _env_non_negative_int(name, default):
+    value = env(name, "") or str(default)
+    try:
+        number = int(value)
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be a whole number, got {value!r}") from None
+    if number < 0:
+        raise ImproperlyConfigured(f"{name} must be zero or more, got {number}")
+    return number
+
+
+def _env_optional_decimal(name):
+    raw = env(name, "") or ""
+    if raw == "":
+        return None
+    try:
+        number = Decimal(raw)
+    except InvalidOperation:
+        raise ImproperlyConfigured(f"{name} must be a decimal, got {raw!r}") from None
+    if number < 0:
+        raise ImproperlyConfigured(f"{name} must be zero or more, got {number}")
+    return number
+
+
+# 0 means no day limit. The rolling sample size still limits the statistic.
+LEARNING_WINDOW_DAYS = _env_non_negative_int("LEARNING_WINDOW_DAYS", 0)
+# 0 means any unassigned pause in the window flags the observation.
+LEARNING_UNASSIGNED_DOWNTIME_FRACTION = _env_optional_decimal(
+    "LEARNING_UNASSIGNED_DOWNTIME_FRACTION")
+if LEARNING_UNASSIGNED_DOWNTIME_FRACTION is None:
+    LEARNING_UNASSIGNED_DOWNTIME_FRACTION = Decimal(0)
+# Empty means the coefficient-of-variation gate is off. No default threshold
+# is invented.
+LEARNING_MAX_CV_FOR_PROPOSAL = _env_optional_decimal("LEARNING_MAX_CV_FOR_PROPOSAL")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

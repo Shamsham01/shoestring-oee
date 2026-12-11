@@ -106,8 +106,18 @@ export default function Dashboard() {
         >
           Quality
         </Button>
+        <Button
+          type="button"
+          role="tab"
+          className="ss-touch"
+          aria-selected={view === 'learning'}
+          variant={view === 'learning' ? 'primary' : 'outline-primary'}
+          onClick={() => setView('learning')}
+        >
+          Target Learning
+        </Button>
       </div>
-      {view === 'quality' ? <QualityBoard /> : (
+      {view === 'learning' ? <LearningBoard /> : view === 'quality' ? <QualityBoard /> : (
     <>
       <h1>Recorded interruptions</h1>
       <p>
@@ -216,6 +226,138 @@ export default function Dashboard() {
       )}
     </>
       )}
+    </>
+  )
+}
+
+const INFO_FLAGS = new Set([
+  'no_calendar_exclusion', 'uncertain_shift_attribution', 'crosses_shift',
+  'unclosed_rework', 'staffing_split',
+])
+
+function staffingLabel(value) {
+  if (value === 'ONE') return 'One operator'
+  if (value === 'TWO_OR_MORE') return 'Two or more operators'
+  if (value === 'UNSTAFFED') return 'No operator recorded'
+  return value
+}
+
+function cycleLabel(seconds) {
+  if (seconds === null || seconds === undefined || seconds === '') return 'No rolling value'
+  return `${seconds} s`
+}
+
+function LearningBoard() {
+  const client = useQueryClient()
+  const review = useQuery({
+    queryKey: ['learning-review'],
+    queryFn: ({ signal }) => api.learningReview(signal),
+  })
+  const approve = useMutation({
+    mutationFn: (proposalId) => api.approveProposal(proposalId, crypto.randomUUID()),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['learning-review'] }),
+  })
+  const reviewFlag = useMutation({
+    mutationFn: ({ id, flag, decision }) => api.reviewObservation(
+      id, { flag, decision, reason: '' }, crypto.randomUUID()),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['learning-review'] }),
+  })
+  if (review.isPending) return <Loading label="Loading Target Learning" />
+  if (review.error) return <ErrorAlert error={review.error} onRetry={() => review.refetch()} />
+  const body = review.data
+  return (
+    <>
+      <h1>Target Learning</h1>
+      <p>
+        Learning mode stays on until a person approves a standard for that exact article.
+        {body.min_observations} valid observations can propose a cycle time. They do not approve it.
+        The numbers below are cycle times for that article.
+      </p>
+      {approve.error && <ErrorAlert error={approve.error} />}
+      {reviewFlag.error && <ErrorAlert error={reviewFlag.error} />}
+      <Table responsive bordered>
+        <caption className="visually-hidden">Proposed and approved cycle times</caption>
+        <thead>
+          <tr>
+            <th>Article</th>
+            <th>Staffing</th>
+            <th>Valid observations</th>
+            <th>Rolling cycle time</th>
+            <th>Approved cycle time</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(body.standards || []).map((row) => (
+            <tr key={`${row.product_code}-${row.operation_name}-${row.assembly_area}-${row.staffing_arrangement}`}>
+              <td>
+                {row.product_code} · {row.operation_name}
+                {row.assembly_area ? ` · ${row.assembly_area}` : ''}
+                {row.learning_mode && <div>Learning mode</div>}
+              </td>
+              <td>{staffingLabel(row.staffing_arrangement)}</td>
+              <td>{row.valid_observations} of {row.min_observations}</td>
+              <td>{row.rolling_cycle_seconds == null ? 'No rolling value' : cycleLabel(row.rolling_cycle_seconds)}</td>
+              <td>{row.approved_cycle_seconds == null ? 'None approved' : cycleLabel(row.approved_cycle_seconds)}</td>
+              <td>
+                {row.proposal_id ? (
+                  <Button
+                    type="button"
+                    className="ss-touch"
+                    onClick={() => approve.mutate(row.proposal_id)}
+                    disabled={approve.isPending}
+                  >
+                    Approve standard
+                  </Button>
+                ) : 'Waiting for a proposal'}
+              </td>
+            </tr>
+          ))}
+          {(body.standards || []).length === 0 && (
+            <tr><td colSpan={6}>No observations have been stored yet.</td></tr>
+          )}
+        </tbody>
+      </Table>
+      <h2>Recent observations</h2>
+      <Table responsive bordered>
+        <thead>
+          <tr>
+            <th>When</th>
+            <th>Job</th>
+            <th>Quantity</th>
+            <th>Productive seconds</th>
+            <th>Flags</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(body.observations || []).map((row) => (
+            <tr key={row.id}>
+              <td>{formatWhen(row.occurred_at)}</td>
+              <td>{row.job_number}</td>
+              <td>{row.completed_quantity}</td>
+              <td>{row.productive_seconds}</td>
+              <td>
+                {(row.flags || []).length === 0 && 'None'}
+                {(row.flags || []).map((flag) => (
+                  <div key={flag}>
+                    <span>{flag}</span>
+                    {!INFO_FLAGS.has(flag) && (
+                      <>
+                        <Button type="button" className="ss-touch ms-2" variant="outline-primary" onClick={() => reviewFlag.mutate({ id: row.id, flag, decision: 'ACCEPTED' })}>
+                          Accept {flag}
+                        </Button>
+                        <Button type="button" className="ss-touch ms-2" variant="outline-secondary" onClick={() => reviewFlag.mutate({ id: row.id, flag, decision: 'REJECTED' })}>
+                          Reject {flag}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
     </>
   )
 }

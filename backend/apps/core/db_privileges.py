@@ -29,6 +29,9 @@ from django.db import connection
 # Tables the runtime may only read and append to.
 APPEND_ONLY_TABLES = frozenset({
     "events_productionevent", "quality_policy", "orders_productionorderrevision",
+    # An approved standard version is inserted. Its value is never updated.
+    # A review of an observation flag is inserted. It is not rewritten.
+    "standards_standardversion", "standards_observationreview",
 })
 # Tables the runtime may only read.
 READ_ONLY_TABLES = frozenset({"django_migrations"})

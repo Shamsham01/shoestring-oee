@@ -141,6 +141,16 @@ export const api = {
   qualityReasons: (params, signal) => request(query('/quality/reasons/', { page_size: 100, ...params }), { signal }),
   qualitySummary: (params, signal) => request(query('/quality/summary/', params), { signal }),
   qualityPolicy: (signal) => request('/quality/policy/', { signal }),
+  learningJob: (id, signal) => request(`/learning/jobs/${id}/`, { signal }),
+  learningReview: (signal) => request('/learning/review/', { signal }),
+  reviewObservation: (id, body, idempotencyKey) => request(
+    `/learning/observations/${id}/review/`,
+    { method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey } },
+  ),
+  approveProposal: (id, idempotencyKey) => request(
+    `/learning/proposals/${id}/approve/`,
+    { method: 'POST', body: {}, headers: { 'Idempotency-Key': idempotencyKey } },
+  ),
   selectQualityPolicy: (code) => request('/quality/policy/', { method: 'POST', body: { code } }),
   /** Send one stored command. The key and body, including occurred_at, are the caller's. */
   command: (command, signal) => request(command.path, {

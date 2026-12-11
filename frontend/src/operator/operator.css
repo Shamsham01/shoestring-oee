@@ -723,6 +723,52 @@
   }
 }
 
+.op-learning {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--ss-card);
+  border: 1px solid var(--ss-border);
+  border-radius: 0.75rem;
+}
+
+.op-learning h3,
+.op-learning p {
+  margin: 0 0 0.5rem;
+}
+
+.op-learning-mode {
+  color: var(--ss-text);
+  font-weight: 600;
+}
+
+.op-learning progress {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  display: block;
+  width: 100%;
+  height: 1rem;
+  overflow: clip;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ss-border);
+}
+
+.op-learning progress::-webkit-progress-bar {
+  background: var(--ss-border);
+  border-radius: 999px;
+}
+
+.op-learning progress::-webkit-progress-value {
+  background: var(--ss-accent);
+  border-radius: 999px;
+}
+
+.op-learning progress::-moz-progress-bar {
+  background: var(--ss-accent);
+  border-radius: 999px;
+}
+
 @media (forced-colors: active) {
   .op-panel,
   .op-column,
@@ -731,7 +777,8 @@
   .op-empty,
   .op-scan-field,
   .op-saved,
-  .op-downtime {
+  .op-downtime,
+  .op-learning {
     border: 1px solid CanvasText;
   }
 

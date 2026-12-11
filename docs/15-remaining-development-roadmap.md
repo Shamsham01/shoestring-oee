@@ -23,7 +23,7 @@ The milestone numbers in this document (M1 through M8) are this remaining-work s
 
 ## 1. Current status
 
-Reviewed from the models, command services, operator screen, and the Phase 3 design. Empty Django apps (`standards`, `downtime`, `accounts`, `core`) have no tables. The `calendar` app stores the shift calendar. The `participation` app stores operator participation intervals. The event-type list already reserves names for downtime, standards, and corrections; those names are not a working feature.
+Reviewed from the models, command services, operator screen, and the Phase 3 design. Empty Django apps (`downtime`, `accounts`, `core`) have no tables. The `calendar` app stores the shift calendar. The `participation` app stores operator participation intervals. The `standards` app stores rework-time intervals, cycle-time observations, proposals, and manually approved versions. It does not resolve a standard. The event-type list already reserves names for downtime and corrections; those names are not a working feature.
 
 ### Implemented
 
@@ -47,7 +47,7 @@ Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework
 
 ### Not fully implemented
 
-Simplified operator workflows, schedule import, job splitting, a named workstation-transfer policy, the operator screen for shift handover, labour productivity, dynamic Target Learning, the OEE engine, ETA, advanced dashboards, and Power BI. Shift calendars and participation intervals are implemented. They are not an Availability figure, and labour minutes are not OEE Performance.
+Simplified operator workflows, schedule import, job splitting, a named workstation-transfer policy, the operator screen for shift handover, labour productivity, standard resolution, the OEE engine, ETA, advanced dashboards, and Power BI. Target Learning capture, a rework-time marker, a rolling cycle time, and manual approval are implemented. Ten observations do not approve a standard, and no observation resolves to one. Shift calendars and participation intervals are implemented. They are not an Availability figure, and labour minutes are not OEE Performance.
 
 These names exist only as reserved event types or empty apps: `DOWNTIME_STARTED`, `DOWNTIME_ENDED`, `DOWNTIME_REASON_SET`, `STANDARD_PROPOSED`, `STANDARD_APPROVED`, `STANDARD_REVISED`, `EVENT_CORRECTED`, `EVENT_VOIDED`. The audited planned-quantity revision (rule R16, decision 3a-D1) is not built. After the first production event the planned quantity is locked. There is no `ProductionOrder` table. A job has an optional `external_reference` string and nothing else that groups jobs into an order.
 
@@ -89,7 +89,7 @@ M1, M4A, M4B, M5, M6, M7, and M8 stay in that order. Two places in the code make
 
 **Official Availability stays behind a calendar.** M1 suspend and downtime must not mark time as scheduled non-production. `classification_status` stays `UNVERIFIED` until M4A can compare a reason with the calendar. `ReasonCode.is_planned_stop` is not set from the operator screen. Rule R5 and decision 3a-D2 already require this: unverified time is neither confirmed planned nor confirmed unplanned, and official Availability is withheld where that data is missing.
 
-**Participation comes before any stored Target Learning observation.** Rule R11 groups observations by staffing, and staffing comes from participation intervals (rule R7). An observation written before those intervals exist would have no staffing key. Backfilling one later would invent it. M5 may be designed earlier. It does not insert an observation row until M4B is in place, and it does not approve an observation until productive time excludes recorded pauses and identified rework time. Rework duration is not stored today. A quality event has no session and does not move the production clock. The first M5 schema change is a rework-time marker that adds no processed quantity. Approval stays manual and stays off until that accounting exists.
+**Participation comes before any stored Target Learning observation.** Rule R11 groups observations by staffing, and staffing comes from participation intervals (rule R7). An observation written before those intervals exist would have no staffing key. Backfilling one later would invent it. M5 may be designed earlier. It does not insert an observation row until M4B is in place, and it does not approve an observation until productive time excludes recorded pauses and identified rework time. Rework duration is stored as `REWORK_TIME_STARTED` and `REWORK_TIME_ENDED`. Those events have no production session id, add no processed quantity, and do not change quality counts. A quality disposition is still not a timed interval. Approval stays manual. Reaching the minimum number of observations proposes a standard and does not approve it. Resolution stays off.
 
 **The OEE engines stay independently testable.** Availability needs the calendar and the pause intervals. Quality for OEE is the existing `FPY_V1` ratio, which is already computed and is not itself an OEE figure. Performance needs an approved standard version. Official OEE also needs valid quality data. The product of the three is official OEE only when the calendar, an approved standard, and valid quality data all exist for that period. Availability calculation tests may land as soon as M4A is accepted, with fixtures and no screen. Official OEE still waits for approved cycle-time standards and valid quality data. The dashboard milestone still waits until the engines return an explicit "not available" result.
 
@@ -351,6 +351,8 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 **Complexity.** Medium.
 
 ### M5 – Target Learning
+
+**Status.** M5-1, M5-2, and M5-3 are implemented without standard resolution. The operator job screen shows Learning mode and a progress bar of valid observations. A supervisor reviews flags and approves a proposal from Dashboard → Target Learning. The R15 amendment is not approved, so an observation does not resolve to a standard, and official OEE and Performance are not calculated.
 
 **Business objective.** The site can learn a cycle time from its own production, see it beside any approved standard, and adopt a standard only by an explicit decision.
 

@@ -13,6 +13,7 @@ urlpatterns = [
     path("", include("apps.catalogue.urls")),
     path("", include("apps.calendar.urls")),
     path("", include("apps.participation.urls")),
+    path("", include("apps.standards.urls")),
     path("", include("apps.orders.urls")),
     path("system/status/", SystemStatusView.as_view(), name="system-status"),
     path("schema/", SpectacularJSONAPIView.as_view(), name="schema"),

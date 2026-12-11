@@ -6,9 +6,10 @@ sequence, so it is not a second production quantity. An identical retry returns
 the stored event. A different body for the same key conflicts. A quantity that
 does not fit the units already processed is rejected and nothing is stored.
 
-Rework is not a timed interval. The production clock is unchanged. A later
-event can mark a rework interval without adding processed quantity. This
-command does not invent that duration.
+A quality disposition is not a timed interval. The production clock is
+unchanged, and this command does not add processed quantity. Identified rework
+time is a separate marker (REWORK_TIME_STARTED / REWORK_TIME_ENDED). It does
+not change these counts.
 """
 
 from __future__ import annotations

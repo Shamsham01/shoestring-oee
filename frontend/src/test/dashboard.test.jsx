@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -22,6 +22,7 @@ describe('recorded interruptions', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const parsed = new URL(String(url), 'http://test')
       if (parsed.pathname === '/api/v1/auth/me/') return json(200, SUPERVISOR)
+      if (parsed.pathname === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
       if (parsed.pathname === '/api/v1/stations/') {
         return json(200, page([{ id: 'st-1', code: 'ST-01', name: 'Bench 1' }]))
       }
@@ -76,6 +77,33 @@ describe('recorded interruptions', () => {
             id: 'policy-1', code: 'EXPLICIT_CONFIRMATION', version: 'FPY_V1',
             effective_at: '1970-01-01T00:00:00Z',
           }],
+        })
+      }
+      if (parsed.pathname === '/api/v1/learning/review/') {
+        return json(200, {
+          min_observations: 10,
+          standards: [{
+            product_code: 'WIDGET', product_name: 'Widget', operation_name: 'Assemble',
+            assembly_area: 'Cell 1', staffing_arrangement: 'ONE',
+            valid_observations: 10, min_observations: 10, learning_mode: true,
+            rolling_cycle_seconds: '12.000', approved_cycle_seconds: null,
+            approved_version: null, proposal_id: 'prop-1',
+          }],
+          observations: [{
+            id: 'obs-1', job_number: 'J-100', product_code: 'WIDGET',
+            operation_name: 'Assemble', assembly_area: 'Cell 1',
+            staffing_arrangement: 'ONE', completed_quantity: 20, weight: 1,
+            productive_seconds: 60, excluded_pause_seconds: 0, excluded_rework_seconds: 0,
+            occurred_at: '2026-12-10T08:00:00.000Z', flags: ['outlier_slow'], valid: false,
+          }],
+        })
+      }
+      if (parsed.pathname === '/api/v1/learning/proposals/prop-1/approve/') {
+        return json(201, {
+          version: {
+            id: 'ver-1', version_number: 1, cycle_seconds: '12.000',
+            effective_from: '2026-12-11T00:00:00.000Z', policy: 'MANUAL',
+          },
         })
       }
       if (parsed.pathname === '/api/v1/quality/summary/') {
@@ -154,5 +182,25 @@ describe('recorded interruptions', () => {
     expect(screen.getByRole('cell', { name: 'Damaged component' })).toBeInTheDocument()
     expect(screen.getByText(/no correction workflow/i)).toBeInTheDocument()
     expect(screen.queryByText(/\bOEE\b/)).not.toBeInTheDocument()
+  })
+
+  it('shows a proposed cycle time and leaves approval to a person', async () => {
+    renderDashboard()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'Target Learning' }))
+    expect(await screen.findByText('Learning mode')).toBeInTheDocument()
+    expect(screen.getByText('10 of 10')).toBeInTheDocument()
+    expect(screen.getByText('12.000 s')).toBeInTheDocument()
+    expect(screen.getByText('None approved')).toBeInTheDocument()
+    expect(screen.getByText(/do not approve it/)).toBeInTheDocument()
+    expect(screen.queryByText(/\bOEE\b/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/performance/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Approve standard' }))
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/learning/proposals/prop-1/approve/'),
+        expect.objectContaining({ method: 'POST' }),
+      )
+    })
   })
 })

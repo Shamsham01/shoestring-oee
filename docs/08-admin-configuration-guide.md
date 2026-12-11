@@ -2,7 +2,7 @@
 
 For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
 
-> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in operator, supervisor, or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is at `/operator`.** A supervisor or administrator chooses the workstation for that device. An operator selects a job from the list, by search, or by scanning its number, and presses Start. Scanning an item or an order can create the job and start it. Scanning a job number by itself does not start the job. The operator screen shows recorded interruption time while a job is paused or running, and a supervisor reviews those records at **Dashboard**. That time is recorded, not a confirmed availability loss. Downtime recording from sensors, Target Learning and OEE are not available yet. Shift calendars are configured by an administrator (§7) and do not calculate Availability or OEE. Scrap and rework can be recorded through the API (§9). Items that are not built yet are labelled **Planned**. Nothing labelled Planned can be configured yet.
+> **Read this first: what works today.** This release is a foundation. You can install the system, secure it, create users, enter your site's master data (cells, workstations, products, operations, reason codes, jobs) and back it up. You can also store pause reasons, with a classification, and create jobs whose planned quantity defaults to 1 and becomes fixed once any production has been recorded against them. A signed-in operator, supervisor, or administrator can create a job at `/api/v1/jobs/`. A signed-in operator, supervisor or administrator can start, pause, set a pause reason, resume, suspend, record a quantity and complete a job at `/api/v1/production/`, and can read job history and workstation state. **The operator screen is at `/operator`.** A supervisor or administrator chooses the workstation for that device. An operator selects a job from the list, by search, or by scanning its number, and presses Start. Scanning an item or an order can create the job and start it. Scanning a job number by itself does not start the job. The operator screen shows recorded interruption time while a job is paused or running, and a supervisor reviews those records at **Dashboard**. That time is recorded, not a confirmed availability loss. Downtime recording from sensors and OEE are not available yet. Target Learning is on the operator job screen: an article with no approved standard shows Learning mode and how many valid observations exist out of 10. A supervisor approves a proposed cycle time at Dashboard → Target Learning. That approval does not calculate a performance figure or OEE, and it does not apply the standard to other articles. Shift calendars are configured by an administrator (§7) and do not calculate Availability or OEE. Scrap and rework can be recorded through the API (§9). Items that are not built yet are labelled **Planned**. Nothing labelled Planned can be configured yet.
 
 Status labels used throughout:
 
@@ -554,7 +554,7 @@ Good by Default does not add a provisionally accepted column. Record Rework on t
 
 ## 10. Staffing Configuration
 
-**Implemented** for recording who was on a job. **Planned** for staffing-aware targets. Rules R7 and R11. The operator screen does not show this yet. Operators do not edit the shift calendar. Building a job list for a day is job scheduling, and it is not this calendar.
+**Implemented** for recording who was on a job, and for grouping a Target Learning observation as one operator or two or more. Rules R7 and R11. The operator screen does not show shift handover yet, and it does not edit an arrangement. Operators do not edit the shift calendar. Building a job list for a day is job scheduling, and it is not this calendar.
 
 An operator signs in, then confirms the shift the workstation calendar suggests. `GET /api/v1/participation/suggested-shift/?workstation=<id>` returns `ok` and the shift, or `missing`, `conflict`, or `none`. It does not invent a shift, and it does not return a planned-minute total. `POST /api/v1/participation/start/` with that shift id is START MY SHIFT. `POST /api/v1/participation/join/` and `POST /api/v1/participation/leave/` attach and detach the job. `POST /api/v1/participation/end/` is END MY SHIFT / HANDOVER: it stores the actual end, leaves the job unfinished, and does not change quantities, downtime, or quality. The next operator confirms their own shift and joins the same job. Signing in does not open an interval. Signing out does not close one, does not finish the job, and is not downtime.
 
@@ -570,7 +570,7 @@ OEE Performance uses the job's working time, never total labour minutes. Labour 
 
 ## 11. Target Learning Configuration
 
-**Planned (Phases 5 and 6).** Rule R9.
+**Partly implemented.** Rule R9. The operator job screen shows Learning mode and valid observations out of the minimum (default 10) when that article has no approved standard. A running job can mark rework time; that marker adds no processed quantity and does not change quality counts. Supervisors accept or reject a flag, and the observation stays stored. The options below are environment settings, not a form on this screen. Automatic approval is refused. Official OEE is not calculated.
 
 | Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
@@ -583,7 +583,7 @@ Flagged timings are never deleted automatically. A batch counts as one timing, h
 
 ## 12. Standard Approval
 
-**Planned (Phase 6).** Rules R10 and R15.
+**Partly implemented.** Rules R10 and R15. A supervisor approves one proposed cycle time for the exact article (product, operation, assembly area, and staffing). The previous version is not changed. Ten observations do not approve a standard. Fallback levels in the table are not enabled. No observation resolves to a standard. Performance is not calculated.
 
 | Option | What it will do | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|

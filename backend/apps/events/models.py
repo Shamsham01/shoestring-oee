@@ -71,6 +71,11 @@ class EventType(models.TextChoices):
     # Authorised job-plan revision. The quantity columns stay empty: this is not
     # production. The new plan is payload.planned_quantity.
     PLAN_REVISED = "PLAN_REVISED"
+    # A closed interval of time spent reworking. It is not a processed quantity
+    # and it is not a quality disposition. The jobs projector ignores it because
+    # the row has no production session id.
+    REWORK_TIME_STARTED = "REWORK_TIME_STARTED"
+    REWORK_TIME_ENDED = "REWORK_TIME_ENDED"
 
 
 class EventSource(models.TextChoices):

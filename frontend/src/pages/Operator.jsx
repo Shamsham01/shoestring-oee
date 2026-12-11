@@ -12,6 +12,7 @@ import {
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
+import LearningStatus from '../operator/LearningStatus'
 import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
 import ScanDraft from '../operator/ScanFlow'
 import { loadStation, saveStation } from '../operator/queue'
@@ -69,6 +70,7 @@ function applyResult(queryClient, station, result) {
   if (result.quality) queryClient.setQueryData(['quality', result.job.id], result.quality)
   queryClient.invalidateQueries({ queryKey: ['quality', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['quality-events', result.job.id] })
+  queryClient.invalidateQueries({ queryKey: ['learning', result.job.id] })
 }
 
 function Modal({ open, labelledBy, children, onDismiss }) {
@@ -154,7 +156,6 @@ export default function Operator() {
   })
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
-  const searchPending = search.trim() !== debounced
   const listsReady = Boolean(station?.id) && !showPicker && (Boolean(debounced) || Boolean(stationQuery.data))
   const activeQuery = useQuery({
     queryKey: ['jobs', 'active', debounced, listCell, listStation, listPage.active],
@@ -243,6 +244,11 @@ export default function Operator() {
     queryKey: ['quality-reasons'],
     queryFn: ({ signal }) => api.qualityReasons({}, signal),
     enabled: qualityNeeded,
+  })
+  const learningQuery = useQuery({
+    queryKey: ['learning', selectedId],
+    queryFn: ({ signal }) => api.learningJob(selectedId, signal),
+    enabled: Boolean(selectedId) && Boolean(job),
   })
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
@@ -397,7 +403,6 @@ export default function Operator() {
                 search={search}
                 onSearch={setSearch}
                 searching={Boolean(debounced)}
-                pending={searchPending}
                 lists={jobLists}
                 onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
                 onSelect={selectJob}
@@ -501,9 +506,20 @@ export default function Operator() {
                 session: sessionIdFor(job, detail),
                 pauseEvent: job.open_pause?.pause_event,
               })}
+              learning={learningQuery.data}
+              onReworkTime={async (path) => {
+                const outcome = await commands.perform(path, {
+                  session: sessionIdFor(job, detail),
+                })
+                if (outcome?.ok) {
+                  queryClient.invalidateQueries({ queryKey: ['learning', job.id] })
+                  setSaved('Saved.')
+                }
+              }}
               onRefresh={() => {
                 jobQuery.refetch()
                 stationQuery.refetch()
+                learningQuery.refetch()
                 if (tab === 'quality') {
                   qualityQuery.refetch()
                   qualityEventsQuery.refetch()
@@ -746,7 +762,7 @@ function OperatorHome({
   )
 }
 
-function JobSearch({ search, onSearch, searching, pending, lists, onPage, onSelect, onClose }) {
+function JobSearch({ search, onSearch, searching, lists, onPage, onSelect, onClose }) {
   return (
     <section className="op-screen">
       <div className="op-panel op-search-panel">
@@ -765,12 +781,12 @@ function JobSearch({ search, onSearch, searching, pending, lists, onPage, onSele
           />
         </Form.Group>
       </div>
-      <JobBoard lists={lists} searching={searching} pending={pending} onPage={onPage} onSelect={onSelect} />
+      <JobBoard lists={lists} searching={searching} onPage={onPage} onSelect={onSelect} />
     </section>
   )
 }
 
-function JobBoard({ lists, searching, pending = false, onPage, onSelect }) {
+function JobBoard({ lists, searching, onPage, onSelect }) {
   return (
     <div className="op-board">
       {lists.map((list) => (
@@ -781,7 +797,6 @@ function JobBoard({ lists, searching, pending = false, onPage, onSelect }) {
           query={list.query}
           page={list.page}
           searching={searching}
-          pending={pending}
           onPage={(page) => onPage(list.key, page)}
           onSelect={onSelect}
         />
@@ -790,10 +805,9 @@ function JobBoard({ lists, searching, pending = false, onPage, onSelect }) {
   )
 }
 
-function JobGroup({ title, statusKey, query, page, searching, pending = false, onPage, onSelect }) {
+function JobGroup({ title, statusKey, query, page, searching, onPage, onSelect }) {
   const jobs = pageRows(query.data)
   const count = query.data?.count
-  const waiting = query.isPending || pending
   return (
     <section className={`op-column op-column-${statusKey}`} aria-labelledby={`jobs-${statusKey}`}>
       <div className="op-column-head">
@@ -801,18 +815,16 @@ function JobGroup({ title, statusKey, query, page, searching, pending = false, o
           <span className={`op-column-mark op-column-mark-${statusKey}`} aria-hidden="true" />
           {title}
         </h2>
-        {Number.isInteger(count) && !pending && (
+        {Number.isInteger(count) && (
           <span className="op-count" data-testid={`count-${statusKey}`}>{count}</span>
         )}
       </div>
-      {waiting && !query.error && <Loading label={`Loading ${title.toLowerCase()} jobs`} />}
-      {query.error && !pending && <ErrorAlert error={query.error} onRetry={() => query.refetch()} />}
-      {!waiting && !query.error && (
+      {query.isPending && <Loading label={`Loading ${title.toLowerCase()} jobs`} />}
+      {query.error && <ErrorAlert error={query.error} onRetry={() => query.refetch()} />}
+      {!query.isPending && !query.error && (
         <JobButtons jobs={jobs} onSelect={onSelect} statusKey={statusKey} searching={searching} />
       )}
-      {!pending && (
-        <JobPager label={title.toLowerCase()} data={query.data} page={page} onPage={onPage} />
-      )}
+      <JobPager label={title.toLowerCase()} data={query.data} page={page} onPage={onPage} />
     </section>
   )
 }
@@ -930,7 +942,7 @@ function JobPanel({
   onSwitch, onReason, onRefresh,
   onRecordQuality, history, historyError, historyLoading,
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
-  qualityReasons, qualityReasonsError,
+  qualityReasons, qualityReasonsError, learning, onReworkTime,
 }) {
   const reworkAction = job.quality_policy === 'GOOD_BY_DEFAULT'
     ? QUALITY_ACTIONS.rework_completed
@@ -970,6 +982,7 @@ function JobPanel({
           <div><dt>Processed</dt><dd>{job.processed_total}</dd></div>
           <div><dt>Remaining</dt><dd>{remainingQuantity(job)}</dd></div>
         </dl>
+        <LearningStatus learning={learning} />
       </div>
       {job.status === 'SUSPENDED' && (
         <p className="op-note-block">This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it. The quantity already recorded stays with it.</p>
@@ -1043,6 +1056,16 @@ function JobPanel({
                 >
                   Record rework
                 </Button>
+                {mode === 'active' && learning && !learning.open_rework && (
+                  <Button type="button" variant="outline-primary" onClick={() => onReworkTime('/learning/rework-time/start/')} disabled={blocked}>
+                    Start rework time
+                  </Button>
+                )}
+                {sessionOpen && learning?.open_rework && (
+                  <Button type="button" variant="outline-primary" onClick={() => onReworkTime('/learning/rework-time/end/')} disabled={blocked}>
+                    End rework time
+                  </Button>
+                )}
                 {mode === 'paused' && !job.open_pause?.reason && (
                   <Button type="button" variant="outline-primary" onClick={onReason} disabled={blocked}>Choose a reason</Button>
                 )}

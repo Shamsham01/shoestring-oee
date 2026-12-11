@@ -1,0 +1,338 @@
+"""Rework-time markers and Target Learning capture.
+
+A quantity confirmation closes one window. A pause or a completed session with
+no new quantity does not. Ten valid observations can propose a standard. They
+do not approve one, and nothing here resolves a standard.
+"""
+
+import json
+import uuid
+from datetime import UTC, datetime, time, timedelta
+
+import pytest
+from django.utils import timezone
+
+from apps.calendar.models import Shift
+from apps.events.models import ProductionEvent
+from apps.events.services import rebuild_projections
+from apps.jobs.actor import Actor
+from apps.jobs.models import JobState, ProductionJob
+from apps.jobs.services import complete_job, pause_job, record_quantity, resume_job, start_job
+from apps.masterdata.models import AssemblyCell, ProductFamily, Station
+from apps.participation.models import ParticipationInterval
+from apps.quality.models import JobQuality
+from apps.standards.models import (
+    CycleTimeObservation,
+    ProposedStandard,
+    ReworkInterval,
+    StandardVersion,
+)
+from apps.standards.reads import job_status, review_board
+from apps.standards.services import approve_proposal, end_rework_time, start_rework_time
+from engines import learning as learning_engine
+
+from .test_production_api import login, post
+
+DAY = [1, 2, 3, 4, 5, 6, 7]
+
+
+def key():
+    return uuid.uuid4().hex
+
+
+def assert_no_rates(payload):
+    text = json.dumps(payload).lower()
+    assert "oee" not in text
+    assert "performance" not in text
+    assert "availability" not in text
+
+
+@pytest.fixture
+def station(site):
+    return Station.objects.create(site=site, code="ST-A", name="Bench")
+
+
+@pytest.fixture
+def actor(make_user):
+    return Actor(make_user("learn-op", "operator"))
+
+
+@pytest.fixture
+def reviewer(make_user):
+    return Actor(make_user("learn-sup", "supervisor"))
+
+
+def _plan(job, quantity=50):
+    job.planned_quantity = quantity
+    job.save(update_fields=["planned_quantity"])
+
+
+def _staff(job, user, station, start):
+    shift = Shift.objects.create(
+        site=job.site, name=f"Shift {key()[:6]}", local_start=time(0, 0), local_end=time(0, 0),
+        effective_from=datetime(2026, 1, 1, tzinfo=UTC).date(), working_days=DAY)
+    return ParticipationInterval.objects.create(
+        operator=user, scheduled_shift=shift, started_at=start, workstation=station,
+        job=job, data_quality="CONFIRMED")
+
+
+def _begin(actor, job, station, start, now):
+    result = start_job(
+        actor=actor, idempotency_key=key(), job_id=job.id, station_id=station.id,
+        occurred_at=start, now=now)
+    return result.session
+
+
+def _quantity(actor, session, value, at, now):
+    return record_quantity(
+        actor=actor, idempotency_key=key(), session_id=session.id,
+        method="ADDITIONAL", value=value, occurred_at=at, now=now)
+
+
+@pytest.mark.django_db
+def test_pause_and_completion_without_quantity_store_no_observation(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=180)
+    session = _begin(actor, job, station, start, now)
+    pause_job(actor=actor, idempotency_key=key(), session_id=session.id,
+              occurred_at=start + timedelta(seconds=30), now=now)
+    assert CycleTimeObservation.objects.count() == 0
+    resume_job(actor=actor, idempotency_key=key(), session_id=session.id,
+               occurred_at=start + timedelta(seconds=40), now=now)
+    _quantity(actor, session, 1, start + timedelta(seconds=70), now)
+    assert CycleTimeObservation.objects.count() == 1
+    complete_job(
+        actor=actor, idempotency_key=key(), session_id=session.id,
+        short_close_reason="Stopped", occurred_at=start + timedelta(seconds=80), now=now)
+    assert CycleTimeObservation.objects.count() == 1
+    assert ProductionEvent.objects.filter(event_type="JOB_COMPLETED").exists()
+
+
+@pytest.mark.django_db
+def test_one_confirmation_of_twenty_is_one_observation(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=120)
+    _plan(job, 20)
+    family = ProductFamily.objects.create(site=job.site, code="FAM", name="Family")
+    job.product.family = family
+    job.product.save(update_fields=["family"])
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    _quantity(actor, session, 20, start + timedelta(seconds=60), now)
+    rows = list(CycleTimeObservation.objects.all())
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.completed_quantity == 20
+    assert row.weight == 1
+    assert row.productive_seconds == 60
+    assert row.product_id == job.product_id
+    assert row.family_id == family.id
+    assert row.operation_id == job.operation_id
+    assert row.station_id == station.id
+    assert row.cell_id == job.cell_id
+    assert row.staffing_arrangement == "ONE"
+    assert row.engine_valid is True
+    assert "no_calendar_exclusion" in row.flags
+    status = job_status(job)
+    assert status["learning_mode"] is True
+    assert status["valid_observations"] == 1
+    assert status["min_observations"] == 10
+    assert_no_rates(status)
+
+
+@pytest.mark.django_db
+def test_two_confirmations_do_not_share_a_second(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=200)
+    _plan(job)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    _quantity(actor, session, 1, start + timedelta(seconds=60), now)
+    pause_job(actor=actor, idempotency_key=key(), session_id=session.id,
+              occurred_at=start + timedelta(seconds=80), now=now)
+    resume_job(actor=actor, idempotency_key=key(), session_id=session.id,
+               occurred_at=start + timedelta(seconds=100), now=now)
+    _quantity(actor, session, 1, start + timedelta(seconds=160), now)
+    rows = list(CycleTimeObservation.objects.order_by("occurred_at"))
+    assert len(rows) == 2
+    assert rows[0].window_ended_at == rows[1].window_started_at
+    assert rows[0].productive_seconds == 60
+    assert rows[1].productive_seconds == 80
+    assert rows[0].productive_seconds + rows[1].productive_seconds == 140
+    assert sum(row.excluded_pause_seconds for row in rows) == 20
+
+
+@pytest.mark.django_db
+def test_rework_time_changes_neither_processed_quantity_nor_quality(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=180)
+    _plan(job)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    before = JobState.objects.get(job=job).processed_total
+    start_rework_time(
+        actor=actor, idempotency_key=key(), session_id=session.id,
+        occurred_at=start + timedelta(seconds=10), now=now)
+    end_rework_time(
+        actor=actor, idempotency_key=key(), session_id=session.id,
+        occurred_at=start + timedelta(seconds=25), now=now)
+    assert JobState.objects.get(job=job).processed_total == before
+    quality = JobQuality.objects.filter(job=job).first()
+    assert quality is None or quality.rework_required == 0
+    marker = ProductionEvent.objects.get(event_type="REWORK_TIME_STARTED")
+    assert marker.session_id is None
+    assert marker.payload["session_id"] == str(session.id)
+    _quantity(actor, session, 4, start + timedelta(seconds=60), now)
+    row = CycleTimeObservation.objects.get()
+    assert row.productive_seconds == 45
+    assert row.excluded_rework_seconds == 15
+    assert "contains_rework_time" in row.flags
+    assert row.engine_valid is False
+    assert JobState.objects.get(job=job).processed_total == 4
+    quality = JobQuality.objects.get(job=job)
+    assert quality.processed_total == 4
+    assert quality.rework_required == 0
+    assert quality.first_pass_scrap == 0
+
+
+@pytest.mark.django_db
+def test_a_missing_area_is_not_taken_from_the_workstation(site, job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=90)
+    other = AssemblyCell.objects.create(site=site, code="C2", name="Other")
+    station.cell = other
+    station.save(update_fields=["cell"])
+    job.cell = None
+    job.save(update_fields=["cell"])
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    _quantity(actor, session, 1, start + timedelta(seconds=30), now)
+    row = CycleTimeObservation.objects.get()
+    assert row.cell_id is None
+    assert row.station_id == station.id
+
+
+@pytest.mark.django_db
+def test_an_outlier_is_kept(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=30)
+    _plan(job)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    for second in (1, 2, 3, 4):
+        _quantity(actor, session, 1, start + timedelta(seconds=second), now)
+    _quantity(actor, session, 1, start + timedelta(seconds=9), now)
+    rows = list(CycleTimeObservation.objects.order_by("occurred_at"))
+    assert len(rows) == 5
+    assert rows[-1].cycle_milliseconds == 5000
+    assert "outlier_slow" in rows[-1].flags
+    assert rows[-1].engine_valid is False
+    assert CycleTimeObservation.objects.filter(engine_valid=True).count() == 4
+
+
+@pytest.mark.django_db
+def test_ten_observations_propose_and_do_not_approve(job, station, actor, reviewer):
+    now = timezone.now()
+    start = now - timedelta(seconds=700)
+    _plan(job)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    for index in range(10):
+        _quantity(actor, session, 1, start + timedelta(seconds=60 * (index + 1)), now)
+    assert CycleTimeObservation.objects.filter(engine_valid=True).count() == 10
+    assert ProposedStandard.objects.filter(status=ProposedStandard.Status.PROPOSED).count() == 1
+    assert StandardVersion.objects.count() == 0
+    status = job_status(job)
+    assert status["learning_mode"] is True
+    assert status["valid_observations"] == 10
+    proposal = ProposedStandard.objects.get()
+    version, created = approve_proposal(
+        actor=reviewer, idempotency_key=key(), proposal_id=proposal.id)
+    assert created is True
+    assert version.version_number == 1
+    assert version.policy == "MANUAL"
+    assert version.cycle_milliseconds == learning_engine.rolling_milliseconds(
+        [row.cycle_milliseconds for row in CycleTimeObservation.objects.order_by("occurred_at")],
+        sample_size=20, statistic="median")
+    first_value = version.cycle_milliseconds
+    proposal.refresh_from_db()
+    assert proposal.status == ProposedStandard.Status.SUPERSEDED
+    assert job_status(job)["learning_mode"] is False
+    assert StandardVersion.objects.count() == 1
+    later = timezone.now()
+    _quantity(actor, session, 1, later, later)
+    assert ProposedStandard.objects.filter(status=ProposedStandard.Status.PROPOSED).count() == 1
+    second, _created = approve_proposal(
+        actor=reviewer, idempotency_key=key(),
+        proposal_id=ProposedStandard.objects.get(status=ProposedStandard.Status.PROPOSED).id)
+    assert second.version_number == 2
+    version.refresh_from_db()
+    assert version.cycle_milliseconds == first_value
+    other = AssemblyCell.objects.create(site=job.site, code="C9", name="Other area")
+    elsewhere = ProductionJob.objects.create(
+        site=job.site, job_number="J-OTHER", product=job.product, operation=job.operation,
+        cell=other, quantity_mode="BATCH", planned_quantity=5)
+    assert job_status(elsewhere)["learning_mode"] is True
+    board = review_board()
+    assert_no_rates(board)
+    assert any(row["approved_version"] == 2 for row in board["standards"])
+    assert any(row["rolling_cycle_seconds"] for row in board["standards"])
+
+
+@pytest.mark.django_db
+def test_rebuild_keeps_observation_ids_and_does_not_approve(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=90)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    start_rework_time(
+        actor=actor, idempotency_key=key(), session_id=session.id,
+        occurred_at=start + timedelta(seconds=5), now=now)
+    end_rework_time(
+        actor=actor, idempotency_key=key(), session_id=session.id,
+        occurred_at=start + timedelta(seconds=10), now=now)
+    _quantity(actor, session, 2, start + timedelta(seconds=40), now)
+    before = list(CycleTimeObservation.objects.order_by("slice_index").values_list("id", flat=True))
+    report = rebuild_projections()
+    assert report.trusted is True
+    after = list(CycleTimeObservation.objects.order_by("slice_index").values_list("id", flat=True))
+    assert after == before
+    assert ReworkInterval.objects.filter(ended_at__isnull=False).count() == 1
+    assert StandardVersion.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_learning_api_is_for_production_users_and_approval_is_manual(
+        job, station, actor, reviewer, make_user, api_client):
+    now = timezone.now()
+    start = now - timedelta(seconds=60)
+    session = _begin(actor, job, station, start, now)
+    login(api_client, actor.user)
+    idem = key()
+    started = post(
+        api_client, "/api/v1/learning/rework-time/start/", {"session": str(session.id)}, idem)
+    assert started.status_code == 201
+    assert started.json()["rework_time"]["ended_at"] is None
+    replay = post(
+        api_client, "/api/v1/learning/rework-time/start/", {"session": str(session.id)}, idem)
+    assert replay.status_code == 200
+    assert replay["Idempotent-Replayed"] == "true"
+    ended = post(api_client, "/api/v1/learning/rework-time/end/", {"session": str(session.id)})
+    assert ended.status_code == 201
+    reporting = make_user("learn-report", "reporting")
+    login(api_client, reporting)
+    refused = api_client.get(f"/api/v1/learning/jobs/{job.id}/")
+    assert refused.status_code == 403
+    login(api_client, actor.user)
+    status = api_client.get(f"/api/v1/learning/jobs/{job.id}/")
+    assert status.status_code == 200
+    assert status.json()["learning_mode"] is True
+    assert status.json()["open_rework"] is False
+    assert_no_rates(status.json())
+    login(api_client, reviewer.user)
+    board = api_client.get("/api/v1/learning/review/")
+    assert board.status_code == 200
+    assert_no_rates(board.json())
+    login(api_client, actor.user)
+    denied = post(api_client, f"/api/v1/learning/proposals/{uuid.uuid4()}/approve/", {})
+    assert denied.status_code == 403

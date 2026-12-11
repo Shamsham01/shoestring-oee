@@ -341,6 +341,27 @@ describe('operator screen', () => {
         }, ...(world.qualityEvents || [])]
         return json(201, { events: [], session: null, job: world.jobs[body.job], quality: account })
       }
+      if (/^\/api\/v1\/learning\/jobs\//.test(pathname)) {
+        return json(200, world.learning || {
+          learning_mode: true, valid_observations: 3, min_observations: 10, open_rework: false,
+        })
+      }
+      if (options.method === 'POST' && path.startsWith('/api/v1/learning/rework-time/')) {
+        const body = JSON.parse(options.body)
+        posts.push({ url: path, key: options.headers['Idempotency-Key'], body })
+        world.learning = {
+          ...(world.learning || {
+            learning_mode: true, valid_observations: 3, min_observations: 10,
+          }),
+          open_rework: path.endsWith('/start/'),
+        }
+        return json(201, {
+          rework_time: {
+            id: 'rw-1', session: body.session, started_at: body.occurred_at,
+            ended_at: path.endsWith('/end/') ? body.occurred_at : null,
+          },
+        })
+      }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
   })
@@ -494,15 +515,31 @@ describe('operator screen', () => {
     expect(secondary).toHaveTextContent('Suspend job')
     expect(secondary).toHaveTextContent('Complete job')
     expect(secondary).toHaveTextContent('Switch job')
+    expect(await screen.findByRole('progressbar', { name: 'Target Learning' })).toHaveAttribute('value', '3')
+    expect(screen.getByText('Learning mode')).toBeInTheDocument()
+    expect(screen.getByText('3 of 10 valid observations')).toBeInTheDocument()
+    expect(screen.queryByText(/performance/i)).not.toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
     expect(screen.getByText('Planned')).toBeInTheDocument()
     expect(screen.getByText('Remaining')).toBeInTheDocument()
   })
 
+  it('marks rework time from the running job', async () => {
+    running()
+    renderScreen()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Start rework time' }))
+    await waitFor(() => expect(posts.at(-1).url).toMatch(/\/learning\/rework-time\/start\//))
+    expect(posts.at(-1).body.session).toBe('sess-1')
+    expect(posts.at(-1).body).not.toHaveProperty('quantity')
+  })
+
   it('asks an operator to get a supervisor when this device has no workstation', async () => {
     localStorage.clear()
     renderScreen()
-    expect(await screen.findByText(/Ask a supervisor to choose the workstation/)).toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/Ask a supervisor to choose the workstation/)
+    expect(alert.textContent).not.toMatch(/create a job|add a job|cannot add/i)
     expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /create job/i })).not.toBeInTheDocument()
   })
