@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 MAX_BYTES = 32 * 1024 * 1024
 SAMPLE_LIMIT = 20
+ERROR_SAMPLE_LIMIT = 100
 CODE_MAX = 64
 DESCRIPTION_MAX = 500
 SHORT_NAME = 160

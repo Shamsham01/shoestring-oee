@@ -14,7 +14,13 @@ from __future__ import annotations
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
-from apps.catalogue.csvimport import SAMPLE_LIMIT, parse_catalogue, read_upload, short_name
+from apps.catalogue.csvimport import (
+    ERROR_SAMPLE_LIMIT,
+    SAMPLE_LIMIT,
+    parse_catalogue,
+    read_upload,
+    short_name,
+)
 from apps.catalogue.models import CatalogueImport
 from apps.core.errors import ApiError
 from apps.jobs.services import _check_key
@@ -69,9 +75,13 @@ def _load_families(site, codes):
     return found
 
 
-def _sample(rows, item):
-    if len(rows) < SAMPLE_LIMIT:
+def _sample(rows, item, *, limit=SAMPLE_LIMIT):
+    if len(rows) < limit:
         rows.append(item)
+
+
+def _error_sample(rows, item):
+    _sample(rows, item, limit=ERROR_SAMPLE_LIMIT)
 
 
 class _Plan:
@@ -104,7 +114,8 @@ class _Plan:
 def _plan(site, parsed):
     plan = _Plan(parsed)
     for message in parsed.file_errors:
-        _sample(plan.samples["errors"], {"row": None, "item_number": "", "message": message})
+        _error_sample(plan.samples["errors"], {
+            "row": None, "item_number": "", "description": "", "family": None, "message": message})
     if parsed.file_errors:
         return plan
 
@@ -128,8 +139,13 @@ def _plan(site, parsed):
 
     for row in parsed.rows:
         for message in row.errors:
-            _sample(plan.samples["errors"], {
-                "row": row.line, "item_number": row.item_number, "message": message})
+            _error_sample(plan.samples["errors"], {
+                "row": row.line,
+                "item_number": row.item_number,
+                "description": row.description,
+                "family": row.family or None,
+                "message": message,
+            })
         for message in row.warnings:
             plan.warning_count += 1
             _sample(plan.samples["warnings"], {

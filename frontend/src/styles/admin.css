@@ -301,6 +301,54 @@
 .adm-count.is-warning { background: var(--ss-warning-bg); color: var(--ss-warning-text); }
 .adm-count.is-error { background: var(--ss-error-bg); color: var(--ss-error-text); }
 
+.adm-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.adm-filter {
+  border: 1px solid var(--ss-border);
+  border-radius: 999px;
+  background: var(--ss-card);
+  color: var(--ss-text);
+  padding: 0.35rem 0.75rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.adm-filter.is-active {
+  border-color: var(--ss-primary);
+  background: var(--ss-accent-soft);
+  color: var(--ss-link);
+}
+
+.adm-filter:focus-visible {
+  outline: 3px solid var(--ss-focus);
+  outline-offset: 2px;
+}
+
+.adm-error-block {
+  margin-block: 0.75rem 1rem;
+  padding: 0.85rem 0.9rem 0.95rem;
+  border: 1px solid var(--ss-error-text);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-error-bg);
+}
+
+.adm-error-block h3 {
+  margin: 0 0 0.5rem;
+  color: var(--ss-error-text);
+}
+
+.adm-table-wrap.is-errors {
+  border-color: var(--ss-error-text);
+  max-block-size: min(24rem, 50vh);
+}
+
 .adm-legacy {
   color: var(--ss-text-secondary);
   font-size: 0.8125rem;

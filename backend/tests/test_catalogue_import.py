@@ -13,6 +13,7 @@ from django.db import connection
 from django.db.models.query import QuerySet
 from rest_framework.test import APIClient
 
+from apps.catalogue.csvimport import ERROR_SAMPLE_LIMIT
 from apps.catalogue.lookup import unfinished_jobs
 from apps.catalogue.models import CatalogueImport
 from apps.catalogue.rules import suggested_family
@@ -125,6 +126,49 @@ def test_two_column_file_creates_an_unassigned_product_and_preview_does_not_writ
     assert product.family_id is None
     assert product.is_active is True
     assert CatalogueImport.objects.get().created_count == 1
+
+
+def test_preview_returns_every_error_with_row_context_even_among_many_valid_rows(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    lines = ["item_number,description,product_family"]
+    lines.append(",Missing item,")
+    for index in range(120):
+        lines.append(f"SYN-{index:03d},Valid item {index},FAM-A")
+    lines.append("bad item,Spaces not allowed,")
+    lines.append("DUP-1,Duplicate first,FAM-A")
+    lines.append("DUP-1,Duplicate second,FAM-A")
+    shown = preview(client, "\n".join(lines) + "\n")
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["created"] == 120
+    assert body["errors"] == 4
+    assert body["committable"] is False
+    assert len(body["samples"]["errors"]) == 4
+    for err in body["samples"]["errors"]:
+        assert err["message"]
+        assert "description" in err
+        assert "family" in err
+        if err["row"] is not None:
+            assert err["row"] >= 2
+    messages = {err["message"] for err in body["samples"]["errors"]}
+    assert any("required" in message.lower() for message in messages)
+    assert len(body["samples"]["new"]) == 20
+    assert body["created"] > len(body["samples"]["new"])
+
+
+def test_error_samples_are_capped_separately_from_other_preview_samples(make_user, site):
+    client = APIClient()
+    login(client, make_user("admin", "administrator"))
+    lines = ["item_number,description"]
+    for index in range(ERROR_SAMPLE_LIMIT + 5):
+        lines.append(f",Missing {index}")
+    shown = preview(client, "\n".join(lines) + "\n")
+    assert shown.status_code == 200, shown.content
+    body = shown.json()
+    assert body["errors"] == ERROR_SAMPLE_LIMIT + 5
+    assert len(body["samples"]["errors"]) == ERROR_SAMPLE_LIMIT
+    assert len(body["samples"]["new"]) == 0
 
 
 def test_missing_columns_bad_item_numbers_and_duplicate_rows_commit_nothing(make_user, site):
