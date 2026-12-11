@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
+import { formatEtaFinish } from '../operator/runPerformanceRace'
 
 function factor(numerator, denominator, extra = {}) {
   return { available: true, numerator, denominator, reason: null, ...extra }
@@ -57,9 +58,7 @@ function panel(performance, overrides = {}) {
 }
 
 function clock(iso) {
-  return new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
-  }).format(new Date(iso))
+  return formatEtaFinish(iso, new Date('2026-06-02T08:00:00+00:00'))
 }
 
 describe('RunPerformancePanel', () => {

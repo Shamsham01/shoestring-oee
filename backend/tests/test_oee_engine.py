@@ -286,9 +286,16 @@ def test_eta_at_standard_and_eta_at_current_pace_are_different_fields():
     assert standard.available is True
     assert standard.finish_at == as_of + timedelta(minutes=55)
     assert standard.assumes_no_further_downtime is False
-    pace = eta_at_current_pace(as_of, remaining_quantity=20, done=10, productive_seconds=25 * 60)
+    future = (
+        Span(as_of, as_of + timedelta(minutes=30)),
+        Span(as_of + timedelta(minutes=45), as_of + timedelta(hours=3)),
+    )
+    pace = eta_at_current_pace(
+        as_of, remaining_quantity=20, done=10, productive_seconds=25 * 60, future_planned=future)
     assert pace.available is True
-    assert pace.finish_at == as_of + timedelta(minutes=50)
+    # 50 productive minutes: 30 before the break, 20 after — same calendar walk as standard.
+    assert pace.finish_at == as_of + timedelta(minutes=65)
+    assert pace.remaining_productive_seconds == 50 * 60
     assert pace.assumes_no_further_downtime is True
     assert pace.finish_at != standard.finish_at
     assert pace.name == "eta_at_current_pace"
@@ -309,6 +316,39 @@ def test_eta_at_current_pace_is_absent_until_there_is_output():
     assert estimate.reason == NO_OUTPUT
     assert estimate.finish_at is None
     assert estimate.assumes_no_further_downtime is True
+
+
+def test_eta_at_current_pace_projects_onto_future_planned_like_standard():
+    friday = datetime(2026, 1, 16, 23, 30, tzinfo=UTC)
+    monday = datetime(2026, 1, 19, 6, 0, tzinfo=UTC)
+    friday_end = datetime(2026, 1, 17, 0, 0, tzinfo=UTC)
+    monday_end = datetime(2026, 1, 19, 18, 0, tzinfo=UTC)
+    future = (Span(friday, friday_end), Span(monday, monday_end))
+    # 60 standard minutes and ~107% pace (56 min productive for the same quantity).
+    standard = eta_at_standard(
+        friday,
+        (Remaining("widget", "op", 30),),
+        (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),),
+        future,
+    )
+    pace = eta_at_current_pace(
+        friday, remaining_quantity=30, done=70, productive_seconds=56 * 140,
+        future_planned=future)
+    assert standard.available is True
+    assert pace.available is True
+    assert standard.finish_at == monday + timedelta(minutes=30)
+    assert pace.finish_at == monday + timedelta(minutes=26)
+    productive_delta_min = (
+        standard.remaining_productive_seconds - pace.remaining_productive_seconds) // 60
+    assert 3 <= productive_delta_min <= 10
+    wall_delta_min = int((pace.finish_at - standard.finish_at).total_seconds() // 60)
+    assert abs(wall_delta_min) < 60
+
+
+def test_eta_at_current_pace_without_calendar_uses_wall_clock():
+    as_of = datetime(2026, 1, 14, 10, 0, tzinfo=UTC)
+    pace = eta_at_current_pace(as_of, remaining_quantity=10, done=5, productive_seconds=30 * 60)
+    assert pace.finish_at == as_of + timedelta(minutes=60)
 
 
 def test_evaluate_keeps_the_etas_out_of_the_oee_figure():

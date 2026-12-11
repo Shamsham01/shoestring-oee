@@ -475,12 +475,13 @@ def eta_at_standard(as_of: datetime, remaining: tuple[Remaining, ...],
 
 
 def eta_at_current_pace(as_of: datetime, remaining_quantity: int, done: int,
-                        productive_seconds: int) -> Estimate:
+                        productive_seconds: int,
+                        future_planned: tuple[Span, ...] = ()) -> Estimate:
     """Remaining quantity at the run's average rate. Downtime is already out.
 
-    The finish is ``as_of`` plus that productive time. It assumes no further
-    downtime, and it does not consult the calendar. Absent when nothing has
-    been produced yet.
+    When ``future_planned`` spans are supplied, the finish is projected onto
+    that calendar the same way as ``eta_at_standard``. Otherwise the finish is
+    ``as_of`` plus productive wall time. Absent when nothing has been produced.
     """
 
     if done <= 0:
@@ -488,7 +489,12 @@ def eta_at_current_pace(as_of: datetime, remaining_quantity: int, done: int,
     if productive_seconds <= 0:
         return Estimate("eta_at_current_pace", False, NO_PRODUCTIVE_TIME, None, None, True)
     remaining_ms = remaining_quantity * productive_seconds * 1000 // done
-    finish = as_of + timedelta(milliseconds=remaining_ms)
+    if future_planned:
+        finish = _project(as_of, remaining_ms, future_planned)
+        if finish is None:
+            finish = as_of + timedelta(milliseconds=remaining_ms)
+    else:
+        finish = as_of + timedelta(milliseconds=remaining_ms)
     return Estimate(
         "eta_at_current_pace", True, None, finish, remaining_ms // 1000, True)
 
@@ -523,7 +529,7 @@ def evaluate(scope: Scope) -> Result:
         eta_at_standard=eta_at_standard(
             scope.as_of, scope.remaining, scope.standards, scope.future_planned),
         eta_at_current_pace=eta_at_current_pace(
-            scope.as_of, remaining_qty, scope.done, pace_seconds),
+            scope.as_of, remaining_qty, scope.done, pace_seconds, scope.future_planned),
         progress=Progress(done=scope.done, planned=scope.planned_quantity),
         quality_definition=scope.quality_definition,
     )
