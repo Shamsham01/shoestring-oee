@@ -1,0 +1,91 @@
+import { useEffect, useState } from 'react'
+import AndonSummary from './AndonSummary'
+import AndonTile from './AndonTile'
+import { carouselPages, gridColumns } from './gridLayout'
+
+export function SummaryAndGrid({ tiles, summary, options, kiosk }) {
+  const cols = gridColumns(tiles.length)
+  return (
+    <div className="andon-layout andon-layout-summary">
+      <AndonSummary summary={summary} />
+      <TileGrid tiles={tiles} cols={cols} options={options} kiosk={kiosk} />
+    </div>
+  )
+}
+
+export function GridOnly({ tiles, options, kiosk }) {
+  const cols = gridColumns(tiles.length)
+  return (
+    <div className="andon-layout andon-layout-grid">
+      <TileGrid tiles={tiles} cols={cols} options={options} kiosk={kiosk} fill />
+    </div>
+  )
+}
+
+export function FocusCarousel({ tiles, summary, options, kiosk, rotateSeconds }) {
+  const perPage = Math.min(2, Math.max(1, options.cards_per_page || 1))
+  const pages = carouselPages(tiles, perPage)
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const interval = Number(rotateSeconds) || 15
+  useEffect(() => {
+    setIndex(0)
+  }, [tiles.length, perPage])
+  useEffect(() => {
+    if (paused || pages.length <= 1 || interval <= 0) return undefined
+    const id = window.setInterval(() => {
+      setIndex((current) => (current + 1) % pages.length)
+    }, interval * 1000)
+    return () => window.clearInterval(id)
+  }, [paused, pages.length, interval])
+  const page = pages[index] || []
+  const progress = pages.length <= 1 ? 100 : ((index + 1) / pages.length) * 100
+  return (
+    <div className="andon-layout andon-layout-carousel">
+      <AndonSummary summary={summary} />
+      <div
+        className="andon-carousel-stage"
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
+      >
+        <div className="andon-carousel-grid">
+          {page.map((tile) => (
+            <AndonTile key={tile.workstation.id} tile={tile} options={options} kiosk={kiosk} spotlight />
+          ))}
+        </div>
+        {pages.length > 1 && (
+          <>
+            <div className="andon-carousel-progress" aria-hidden>
+              <div style={{ width: `${progress}%` }} />
+            </div>
+            <div className="andon-carousel-controls">
+              <button type="button" onClick={() => setPaused((p) => !p)}>
+                {paused ? 'Play' : 'Pause'}
+              </button>
+              <button type="button" onClick={() => setIndex((i) => (i - 1 + pages.length) % pages.length)}>
+                Prev
+              </button>
+              <button type="button" onClick={() => setIndex((i) => (i + 1) % pages.length)}>
+                Next
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function TileGrid({ tiles, cols, options, kiosk, fill = false }) {
+  return (
+    <div
+      className={`andon-grid${fill ? ' is-fill' : ''}`}
+      style={{ '--andon-cols': cols }}
+      data-testid="andon-grid"
+    >
+      {tiles.map((tile) => (
+        <AndonTile key={tile.workstation.id} tile={tile} options={options} kiosk={kiosk} />
+      ))}
+    </div>
+  )
+}
