@@ -1,6 +1,6 @@
 import pytest
 
-from apps.masterdata.models import ReasonCode
+from apps.masterdata.models import ReasonCode, Station
 from apps.masterdata.suspend_reasons import DEFAULT_SUSPEND_REASONS, ensure_suspend_reasons
 
 from .test_production_api import login, post
@@ -18,8 +18,8 @@ def test_ensure_suspend_reasons_seeds_defaults(site):
 
 
 @pytest.mark.django_db
-def test_suspend_list_seeds_reasons(api_client, operator, site):
-    login(api_client, operator)
+def test_suspend_list_seeds_reasons(api_client, make_user, site):
+    login(api_client, make_user("suspend-op", "operator"))
     assert not ReasonCode.objects.filter(site=site, kind="SUSPEND").exists()
     listed = api_client.get("/api/v1/reason-codes/", {"kind": "SUSPEND"})
     assert listed.status_code == 200, listed.content
@@ -28,10 +28,11 @@ def test_suspend_list_seeds_reasons(api_client, operator, site):
 
 
 @pytest.mark.django_db
-def test_suspend_accepts_free_text(api_client, operator, job, station):
+def test_suspend_accepts_free_text(api_client, make_user, job):
     from apps.jobs.models import ProductionJob
 
-    login(api_client, operator)
+    station = Station.objects.create(site=job.site, code="ST-SUSP", name="Suspend bench")
+    login(api_client, make_user("free-text-op", "operator"))
     created = ProductionJob.objects.create(
         site=job.site, product=job.product, operation=job.operation,
         station=station, job_number="FREE-SUSP", planned_quantity=5)
@@ -53,8 +54,8 @@ def test_suspend_accepts_free_text(api_client, operator, job, station):
 
 
 @pytest.mark.django_db
-def test_supervisor_sees_non_selectable_suspend_reasons(api_client, supervisor, site):
-    login(api_client, supervisor)
+def test_supervisor_sees_non_selectable_suspend_reasons(api_client, make_user, site):
+    login(api_client, make_user("suspend-sup", "supervisor"))
     hidden = ReasonCode.objects.create(
         site=site, kind="SUSPEND", code="S-HID", name="Supervisor only",
         operator_selectable=False)
