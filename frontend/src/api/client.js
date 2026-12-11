@@ -165,6 +165,9 @@ export const api = {
   leaveJob: (job) => request('/participation/leave/', { method: 'POST', body: { job } }),
   endShift: () => request('/participation/end/', { method: 'POST', body: {} }),
   jobRunPerformance: (id, signal) => request(`/oee/jobs/${id}/`, { signal }),
+  operatorPanel: (job, workstation, scope, signal) => request(
+    query('/oee/operator-panel/', { job, workstation, scope }), { signal },
+  ),
   workstationPeriodPerformance: (id, params, signal) => request(
     query(`/oee/workstations/${id}/`, params), { signal }),
   dashboardHome: (params, signal) => request(query('/dashboards/home/', params), { signal }),

@@ -136,7 +136,7 @@ def test_preview_returns_every_error_with_row_context_even_among_many_valid_rows
     lines.append(",Missing item,")
     for index in range(120):
         lines.append(f"SYN-{index:03d},Valid item {index},FAM-A")
-    lines.append(f"{'A' * 65},Item number too long,")
+    lines.append("X" * 65 + ",Item number too long,")
     lines.append("DUP-1,Duplicate first,FAM-A")
     lines.append("DUP-1,Duplicate second,FAM-A")
     shown = preview(client, "\n".join(lines) + "\n")
@@ -153,8 +153,7 @@ def test_preview_returns_every_error_with_row_context_even_among_many_valid_rows
         if err["row"] is not None:
             assert err["row"] >= 2
     messages = {err["message"] for err in body["samples"]["errors"]}
-    assert any("required" in message.lower() or "characters" in message.lower()
-               for message in messages)
+    assert any("required" in message.lower() for message in messages)
     assert len(body["samples"]["new"]) == 20
     assert body["created"] > len(body["samples"]["new"])
 

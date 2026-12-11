@@ -114,6 +114,10 @@ def _recorded_seconds(pauses, start, end) -> int:
 
 
 def job_run(job_id) -> dict:
+    return job_parts(job_id)["public"]
+
+
+def job_parts(job_id) -> dict:
     job = (ProductionJob.objects.select_related("state", "quality_policy")
            .filter(pk=job_id).first())
     if job is None:
@@ -128,14 +132,61 @@ def job_run(job_id) -> dict:
         bounds = Span(min(span.start for span in spans), max(span.end for span in spans))
     else:
         bounds = Span(as_of, as_of)
+    return _job_parts_for_window(job, state, sessions, bounds, as_of)
+
+
+def job_period_parts(job_id, start, end) -> dict:
+    """OEE inputs for one job clipped to a time window (e.g. hourly trend buckets)."""
+
+    job = (ProductionJob.objects.select_related("state", "quality_policy")
+           .filter(pk=job_id).first())
+    if job is None:
+        raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
+    if end <= start:
+        raise ApiError("end must be after start.", code="validation_error", status_code=400,
+                       details={"field": "end"})
+    as_of = timezone.now()
+    state = job.state
+    sessions = list(
+        ProductionSession.objects.filter(job=job).select_related("station").order_by("started_at"))
+    bounds = Span(start, end)
+    return _job_parts_for_window(
+        job, state, sessions, bounds, as_of, window_start=start, window_end=end)
+
+
+def _job_parts_for_window(
+        job, state, sessions, bounds: Span, as_of, *, window_start=None, window_end=None) -> dict:
+    windowed = window_start is not None and window_end is not None
+    spans = tuple(
+        span for session in sessions
+        if (span := _session_span(session, as_of, window_start, window_end)) is not None)
+    if not spans and windowed:
+        spans = ()
     calendar = _job_calendar(sessions, as_of)
     pauses = _pauses(
         PauseInterval.objects.filter(session__job=job).select_related("reason"), as_of)
-    outputs = _outputs(_processed(job_id=job.id), _presence(sessions))
-    quality = _job_quality(job, state)
+    event_query = _processed(job_id=job.id, start=window_start, end=window_end)
+    outputs = _outputs(event_query, _presence(sessions))
+    if windowed:
+        done = sum(row.quantity for row in outputs)
+        quality = _job_quality_window(job, window_start, window_end, done)
+        planned_quantity = state.current_planned_quantity
+        remaining = ()
+    else:
+        done = state.processed_total
+        quality = _job_quality(job, state)
+        planned_quantity = state.current_planned_quantity
+        cell_id, staffing = _run_context(job, sessions, as_of)
+        remaining_qty = max(0, state.current_planned_quantity - state.processed_total)
+        remaining = (Remaining(
+            str(job.product_id), str(job.operation_id), remaining_qty, cell_id, staffing),)
     standards = _standards(outputs, sessions, job)
-    cell_id, staffing = _run_context(job, sessions, as_of)
-    remaining_qty = max(0, state.current_planned_quantity - state.processed_total)
+    if windowed:
+        cell_id, staffing = _run_context(job, sessions, as_of)
+        remaining = (
+            Remaining(
+                str(job.product_id), str(job.operation_id),
+                max(0, planned_quantity - done), cell_id, staffing),)
     station = _run_station(sessions)
     result = evaluate(Scope(
         calendar_status=calendar["status"],
@@ -146,15 +197,28 @@ def job_run(job_id) -> dict:
         standards=standards,
         quality=quality,
         session_spans=spans,
-        done=state.processed_total,
-        planned_quantity=state.current_planned_quantity,
-        remaining=(Remaining(
-            str(job.product_id), str(job.operation_id), remaining_qty, cell_id, staffing),),
+        done=done,
+        planned_quantity=planned_quantity,
+        remaining=remaining,
         as_of=as_of,
         future_planned=_future(station, as_of) if station is not None else (),
         quality_definition=job.quality_policy.version,
     ))
-    return _envelope("job_run", station, job, bounds, as_of, result)
+    clip_start = window_start if windowed else bounds.start
+    clip_end = window_end if windowed else bounds.end
+    recorded = _recorded_seconds(pauses, clip_start, clip_end)
+    public = _envelope(
+        "job_run", station, job, bounds, as_of, result)
+    return {
+        "public": public,
+        "result": result,
+        "quality": quality,
+        "pauses": pauses,
+        "recorded_downtime_seconds": recorded,
+        "station": station,
+        "bounds": bounds,
+        "job": job,
+    }
 
 
 def _station(station_id):
@@ -335,6 +399,31 @@ def _quality_in_window(station_id, start, end, processed: int) -> QualityCounts:
     }
     events = ProductionEvent.objects.filter(
         station_id=station_id, event_type__in=QUALITY_EVENTS,
+        occurred_at__gte=start, occurred_at__lt=end,
+    )
+    for event in events:
+        if event.quantity_category in totals and event.quantity:
+            totals[event.quantity_category] += event.quantity
+    return QualityCounts(
+        processed=processed,
+        first_pass_good=totals[QuantityCategory.FIRST_PASS_GOOD],
+        rework_required=totals[QuantityCategory.REWORK_REQUIRED],
+        first_pass_scrap=totals[QuantityCategory.FIRST_PASS_SCRAP],
+        rework_accepted=totals[QuantityCategory.REWORK_ACCEPTED],
+        rework_scrap=totals[QuantityCategory.REWORK_SCRAP],
+    )
+
+
+def _job_quality_window(job, start, end, processed: int) -> QualityCounts:
+    totals = {
+        QuantityCategory.FIRST_PASS_GOOD: 0,
+        QuantityCategory.REWORK_REQUIRED: 0,
+        QuantityCategory.FIRST_PASS_SCRAP: 0,
+        QuantityCategory.REWORK_ACCEPTED: 0,
+        QuantityCategory.REWORK_SCRAP: 0,
+    }
+    events = ProductionEvent.objects.filter(
+        job_id=job.id, event_type__in=QUALITY_EVENTS,
         occurred_at__gte=start, occurred_at__lt=end,
     )
     for event in events:

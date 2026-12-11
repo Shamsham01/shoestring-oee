@@ -91,12 +91,156 @@ function PaceEta({ estimate }) {
   )
 }
 
-export default function RunPerformancePanel({ result, failed = false }) {
+function hourlyLabel(bucket) {
+  const shown = percent(bucket.oee)
+  if (shown) return shown
+  const parts = [percent(bucket.availability), percent(bucket.performance), percent(bucket.quality)]
+    .filter(Boolean)
+  return parts.length ? parts.join(' · ') : '—'
+}
+
+function HourlyStrip({ hourly }) {
+  if (!hourly?.length) return null
+  return (
+    <div className="run-hourly" data-testid="hourly-oee">
+      <h4>Hourly OEE</h4>
+      <div className="run-hourly-track" role="list">
+        {hourly.map((bucket) => (
+          <div className="run-hourly-pill" role="listitem" key={bucket.start}>
+            <span className="run-hourly-time">{bucket.label}</span>
+            <span className="run-hourly-value">{hourlyLabel(bucket)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function segmentWidth(value, total) {
+  if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(total) || total <= 0) return 0
+  return Math.min(100, Math.round((value / total) * 1000) / 10)
+}
+
+function LossBars({ bars, view }) {
+  if (!bars) return null
+  const downtime = bars.downtime || {}
+  const quality = bars.quality || {}
+  const operating = Number(downtime.operating_minutes)
+  const verified = Number(downtime.verified_loss_minutes) || 0
+  const unverified = Math.floor((Number(downtime.unverified_seconds) || 0) / 60)
+  const productiveKnown = Number.isFinite(operating)
+  const productive = productiveKnown ? operating : 0
+  const downtimeTotal = productive + verified + unverified
+  const processed = Number(quality.processed) || 0
+  const good = Number(quality.good) || 0
+  const rework = Number(quality.rework) || 0
+  const scrap = Number(quality.scrap) || 0
+  const qualityTotal = Math.max(processed, good + rework + scrap)
+  return (
+    <div className="run-bars" data-testid="loss-bars">
+      <div className="run-bar-block" data-testid="downtime-bar">
+        <p className="run-bar-title">
+          Downtime
+          {view === 'shift' && <span className="run-bar-scope"> · shift</span>}
+        </p>
+        {productiveKnown ? (
+          <>
+            <div className="run-bar-track" aria-hidden="true">
+              <span
+                className="run-bar-seg run-bar-productive"
+                style={{ flexGrow: segmentWidth(productive, downtimeTotal) || 0 }}
+              />
+              <span
+                className="run-bar-seg run-bar-verified"
+                style={{ flexGrow: segmentWidth(verified, downtimeTotal) || 0 }}
+              />
+              <span
+                className="run-bar-seg run-bar-unverified"
+                style={{ flexGrow: segmentWidth(unverified, downtimeTotal) || 0 }}
+              />
+            </div>
+            <p className="run-bar-legend">
+              {productive} min productive · {verified} min verified loss
+              {unverified > 0 && ` · ${unverified} min unverified`}
+            </p>
+          </>
+        ) : (
+          <p className="run-bar-legend">Not available</p>
+        )}
+      </div>
+      <div className="run-bar-block" data-testid="quality-bar">
+        <p className="run-bar-title">Scrap and quality</p>
+        {qualityTotal > 0 ? (
+          <>
+            <div className="run-bar-track" aria-hidden="true">
+              <span
+                className="run-bar-seg run-bar-good"
+                style={{ flexGrow: segmentWidth(good, qualityTotal) }}
+              />
+              <span
+                className="run-bar-seg run-bar-rework"
+                style={{ flexGrow: segmentWidth(rework, qualityTotal) }}
+              />
+              <span
+                className="run-bar-seg run-bar-scrap"
+                style={{ flexGrow: segmentWidth(scrap, qualityTotal) }}
+              />
+            </div>
+            <p className="run-bar-legend">
+              {good} good · {rework} rework · {scrap} scrap
+            </p>
+          </>
+        ) : (
+          <p className="run-bar-legend">No quantity yet</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ScopeToggle({ scope, onScopeChange, shiftBlocked }) {
+  return (
+    <div className="run-scope" data-testid="performance-scope-toggle" role="tablist" aria-label="Performance scope">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={scope === 'run'}
+        className={scope === 'run' ? 'run-scope-active' : ''}
+        onClick={() => onScopeChange('run')}
+      >
+        Current run
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={scope === 'shift'}
+        className={scope === 'shift' ? 'run-scope-active' : ''}
+        onClick={() => onScopeChange('shift')}
+      >
+        Shift
+      </button>
+      {shiftBlocked && scope === 'shift' && (
+        <p className="run-scope-note">No shift window on the calendar.</p>
+      )}
+    </div>
+  )
+}
+
+export default function RunPerformancePanel({
+  panel,
+  failed = false,
+  scope = 'run',
+  onScopeChange,
+}) {
   const progressId = useId()
+  const result = panel?.performance
   if (!result) {
     if (!failed) return null
     return (
-      <section className="run-performance" aria-label="True OEE">
+      <section className="run-performance" data-testid="run-performance-panel" aria-label="True OEE">
+        {onScopeChange && (
+          <ScopeToggle scope={scope} onScopeChange={onScopeChange} shiftBlocked={false} />
+        )}
         <h3>True OEE</h3>
         <p>Not available</p>
       </section>
@@ -108,8 +252,13 @@ export default function RunPerformancePanel({ result, failed = false }) {
   const progressMax = Math.max(planned, 1)
   const progressValue = Math.min(done, progressMax)
   const unverified = Number(result.unverified_downtime_seconds) || 0
+  const shiftBlocked = scope === 'shift' && panel?.shift_window?.status !== 'ok'
   return (
-    <section className="run-performance" aria-labelledby="run-oee-heading">
+    <section className="run-performance" data-testid="run-performance-panel" aria-labelledby="run-oee-heading">
+      {onScopeChange && (
+        <ScopeToggle scope={scope} onScopeChange={onScopeChange} shiftBlocked={shiftBlocked} />
+      )}
+      <HourlyStrip hourly={panel.hourly} />
       <div className="run-factors">
         <FactorCard
           title="True OEE"
@@ -144,6 +293,7 @@ export default function RunPerformancePanel({ result, failed = false }) {
           detail={countText(result.quality?.numerator, result.quality?.denominator)}
         />
       </div>
+      <LossBars bars={panel.bars} view={scope} />
       <div className="run-etas">
         <StandardEta estimate={result.eta_at_standard} />
         <PaceEta estimate={result.eta_at_current_pace} />
