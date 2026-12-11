@@ -250,6 +250,7 @@ def _job_data(job):
         "open_pause": _open_pause(session),
         "short_closed": state.short_closed,
         "over_produced": state.over_produced,
+        "completed_at": state.completed_at,
         "quality_policy": job.quality_policy.code,
         "quality_policy_version": job.quality_policy.version,
         "quality_policy_effective_at": job.quality_policy.effective_at,

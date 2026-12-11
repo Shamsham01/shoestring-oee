@@ -1,7 +1,6 @@
 import { Button } from 'react-bootstrap'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
-import StatusBadge from '../components/StatusBadge'
 import { statusLabel } from './words'
 
 function scheduleDate(iso) {
@@ -75,7 +74,6 @@ export default function SchedulePanel({
 }) {
   const entries = schedule?.entries || []
   const open = entries.filter((entry) => !entry.done && entry.job?.status !== 'COMPLETED')
-  const done = entries.filter((entry) => entry.done || entry.job?.status === 'COMPLETED')
   const next = nextRunnable(entries, station)
 
   return (
@@ -115,33 +113,6 @@ export default function SchedulePanel({
             />
           ))}
         </ol>
-      )}
-      {!loading && !error && done.length > 0 && (
-        <>
-          <h3>Done</h3>
-          <ol className="op-schedule-list" role="list">
-            {done.map((entry) => (
-              <li key={entry.id} className="op-schedule-row is-done">
-                <p className="op-schedule-title">
-                  <span className="ss-mono">{entry.job.job_number}</span>
-                  {' '}
-                  <StatusBadge tone="good">Done</StatusBadge>
-                </p>
-                <p className="op-scan-note">{entry.job.product_name}</p>
-                <div className="op-schedule-actions">
-                  <Button
-                    type="button"
-                    variant="outline-secondary"
-                    disabled={busy}
-                    onClick={() => onRemove(entry)}
-                  >
-                    Remove <span className="visually-hidden">{entry.job.job_number} from my schedule</span>
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </>
       )}
     </section>
   )

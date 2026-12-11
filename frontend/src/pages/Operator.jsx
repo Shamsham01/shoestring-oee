@@ -15,9 +15,11 @@ import { clock } from '../operator/clock'
 import LearningStatus from '../operator/LearningStatus'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
 import { QualityDialog, QualityHistory, QualitySummary } from '../operator/QualityPanel'
+import Modal from '../operator/Modal'
 import ShiftPanel from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
+import ScheduleHistory from '../operator/ScheduleHistory'
 import { loadStation, saveStation } from '../operator/queue'
 import { useCommandQueue } from '../operator/useCommandQueue'
 import {
@@ -79,22 +81,6 @@ function applyResult(queryClient, station, result) {
   queryClient.invalidateQueries({ queryKey: ['schedule'] })
 }
 
-function Modal({ open, labelledBy, children, onDismiss }) {
-  const ref = useRef(null)
-  useEffect(() => {
-    const dialog = ref.current
-    if (!dialog) return undefined
-    if (open && !dialog.open) dialog.showModal()
-    else if (!open && dialog.open) dialog.close()
-    return undefined
-  }, [open])
-  return (
-    <dialog ref={ref} className="op-dialog" aria-labelledby={labelledBy} onClose={onDismiss}>
-      {children}
-    </dialog>
-  )
-}
-
 export default function Operator() {
   const { user } = useAuth()
   const queryClient = useQueryClient()
@@ -117,7 +103,6 @@ export default function Operator() {
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [debounced, setDebounced] = useState('')
-  const [saved, setSaved] = useState('')
   const [listPage, setListPage] = useState({ active: 1, suspended: 1, completed: 1 })
   const [stationSearch, setStationSearch] = useState('')
   const [dialog, setDialog] = useState(null)
@@ -140,13 +125,8 @@ export default function Operator() {
     },
     onSuccess: (result) => {
       applyResult(queryClient, stationRef.current, result)
-      if (result?.job) setSaved('Saved.')
     },
   })
-
-  useEffect(() => {
-    if (commands.notice) setSaved('')
-  }, [commands.notice])
 
   useEffect(() => {
     const term = search.trim()
@@ -360,7 +340,6 @@ export default function Operator() {
     const serial = ++scanSerial.current
     setScanError('')
     setCreateError('')
-    setSaved('')
     try {
       const found = await api.scan(code, station.id)
       if (serial !== scanSerial.current) return
@@ -387,7 +366,6 @@ export default function Operator() {
       const result = await api.createFromScan({ ...body, station: station.id })
       applyResult(queryClient, stationRef.current, result)
       selectJob(result.job, result.outcome === 'already_open' ? result.message : '')
-      if (result.started) setSaved('Saved.')
     } catch (error) {
       setCreateError(error.message || 'The job was not created.')
     } finally {
@@ -430,7 +408,6 @@ export default function Operator() {
     setScanError('')
     setCreateError('')
     setScheduleError('')
-    setSaved('')
     try {
       const found = await api.scan(code, station.id)
       if (serial !== scanSerial.current) return
@@ -648,10 +625,6 @@ export default function Operator() {
       {commands.notice && (
         <ErrorAlert error={{ message: commands.notice.message }} title="Not saved" />
       )}
-      {saved && !commands.notice && (
-        <p className="op-saved" role="status" data-testid="action-saved">Saved.</p>
-      )}
-
       {showPicker && canConfigure && (
         <WorkstationPicker
           search={stationSearch}
@@ -673,6 +646,7 @@ export default function Operator() {
       {station && !showPicker && (
         <>
           <ShiftPanel
+            displayName={user.display_name}
             username={user.username}
             suggestion={suggestionQuery.data}
             suggestionLoading={suggestionQuery.isPending}
@@ -716,7 +690,6 @@ export default function Operator() {
                 onScan={onScan}
                 onAddScan={addFromScan}
                 scanError={scanError}
-                scheduleNotice={scheduleNotice}
                 scheduleError={scheduleError}
                 schedule={scheduleQuery.data}
                 scheduleLoading={scheduleQuery.isPending}
@@ -728,21 +701,8 @@ export default function Operator() {
                 onStartNext={(entry) => startJob(entry.job, true)}
                 onMoveSchedule={moveSchedule}
                 onRemoveScheduled={removeScheduled}
-                draft={draft ? (
-                  <ScanDraft
-                    draft={draft}
-                    creating={pendingCreate === 'start'}
-                    adding={pendingCreate === 'add'}
-                    error={createError}
-                    runningNumber={detail?.current_session?.job
-                      ? (detail.unfinished_jobs ?? []).find((item) => item.id === detail.current_session.job)?.job_number
-                      : ''}
-                    onDismiss={() => { setDraft(null); setCreateError('') }}
-                    onCreate={createFromScan}
-                    onAdd={createAndAdd}
-                  />
-                ) : null}
-                lists={jobLists}
+                lists={jobLists.filter((list) => list.key !== 'completed')}
+                completedSchedule={scheduleQuery.data?.completed_entries}
                 onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
                 onSelect={selectJob}
                 onAddJob={addListed}
@@ -830,7 +790,6 @@ export default function Operator() {
                 })
                 if (outcome?.ok) {
                   queryClient.invalidateQueries({ queryKey: ['learning', job.id] })
-                  setSaved('Saved.')
                 }
               }}
               onRefresh={() => {
@@ -864,6 +823,29 @@ export default function Operator() {
           )}
           {selectedId && jobQuery.isPending && !job && <Loading label="Loading job" />}
           {selectedId && jobQuery.error && <ErrorAlert error={jobQuery.error} onRetry={() => jobQuery.refetch()} />}
+
+          {draft && !selectedId && (
+            <Modal
+              open
+              className="op-dialog op-dialog-draft"
+              ariaLabel="Scan order and quantity"
+              onDismiss={() => { setDraft(null); setCreateError('') }}
+            >
+              <ScanDraft
+                asModal
+                draft={draft}
+                creating={pendingCreate === 'start'}
+                adding={pendingCreate === 'add'}
+                error={createError}
+                runningNumber={detail?.current_session?.job
+                  ? (detail.unfinished_jobs ?? []).find((item) => item.id === detail.current_session.job)?.job_number
+                  : ''}
+                onDismiss={() => { setDraft(null); setCreateError('') }}
+                onCreate={createFromScan}
+                onAdd={createAndAdd}
+              />
+            </Modal>
+          )}
         </>
       )}
 
@@ -1019,9 +1001,10 @@ function WorkstationPicker({ search, onSearch, rows, loading, error, onChoose, o
 
 function OperatorHome({
   stationName, stationCode, canConfigure, onChangeStation,
-  scan, onScanChange, onScan, onAddScan, scanError, draft, lists, onPage, onSelect, onAddJob, onOpenSearch,
-  scheduleNotice, scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule,
+  scan, onScanChange, onScan, onAddScan, scanError, lists, onPage, onSelect, onAddJob, onOpenSearch,
+  scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule,
   scheduleBusy, detail, onOpenScheduled, onStartNext, onMoveSchedule, onRemoveScheduled,
+  completedSchedule,
 }) {
   return (
     <div className="op-home">
@@ -1084,7 +1067,6 @@ function OperatorHome({
           {scanError && <Alert variant="danger" className="mb-0 mt-3">{scanError}</Alert>}
         </section>
       </div>
-      {scheduleNotice && <p className="op-saved" role="status">{scheduleNotice}</p>}
       {scheduleError && <Alert variant="danger" className="mb-0">{scheduleError}</Alert>}
       <SchedulePanel
         schedule={schedule}
@@ -1098,15 +1080,18 @@ function OperatorHome({
         onMove={onMoveSchedule}
         onRemove={onRemoveScheduled}
       />
-      {draft || (
-        <JobBoard
-          lists={lists}
-          searching={false}
-          onPage={onPage}
-          onSelect={onSelect}
-          onAdd={onAddJob}
-        />
-      )}
+      <ScheduleHistory
+        entries={completedSchedule}
+        busy={scheduleBusy}
+        onOpen={onOpenScheduled}
+      />
+      <JobBoard
+        lists={lists}
+        searching={false}
+        onPage={onPage}
+        onSelect={onSelect}
+        onAdd={onAddJob}
+      />
     </div>
   )
 }
@@ -1118,7 +1103,7 @@ function JobSearch({ search, onSearch, searching, lists, onPage, onSelect, onAdd
         <button type="button" className="btn btn-link op-back px-0" onClick={onClose}>Back to jobs</button>
         <h2>Search jobs</h2>
         <p>Search includes suspended and completed jobs. Each group shows 50 jobs at a time.</p>
-        {notice && <p className="op-saved" role="status">{notice}</p>}
+        {notice && <p className="op-scan-note" role="status">{notice}</p>}
         {error && <Alert variant="danger" className="mb-0">{error}</Alert>}
         <Form.Group className="op-field" controlId="job-search">
           <Form.Label className="visually-hidden">Search jobs</Form.Label>

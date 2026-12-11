@@ -151,6 +151,7 @@ describe('operator screen', () => {
         period: 'day',
         shift: null,
         entries: [],
+        completed_entries: [],
       },
       events: [{
         id: 'ev-1', event_type: 'JOB_STARTED', occurred_at: '2026-12-09T10:00:00.000Z',
@@ -678,13 +679,24 @@ describe('operator screen', () => {
   }
 
   function schedulePayload() {
-    return {
-      ...world.schedule,
-      entries: world.schedule.entries.map((entry, index) => ({
+    const mapped = world.schedule.entries.map((entry, index) => ({
+      ...entry,
+      position: index + 1,
+      done: Boolean(entry.done || entry.job?.status === 'COMPLETED'),
+    }))
+    const open = mapped.filter((entry) => !entry.done)
+    const completedFromEntries = mapped.filter((entry) => entry.done)
+    const completed = completedFromEntries.length > 0
+      ? completedFromEntries
+      : (world.schedule.completed_entries || []).map((entry, index) => ({
         ...entry,
         position: index + 1,
-        done: Boolean(entry.done || entry.job?.status === 'COMPLETED'),
-      })),
+        done: true,
+      }))
+    return {
+      ...world.schedule,
+      entries: open,
+      completed_entries: completed,
     }
   }
 
@@ -708,7 +720,7 @@ describe('operator screen', () => {
     expect(screen.getByRole('button', { name: 'Change workstation' })).toBeInTheDocument()
   })
 
-  it('lays the home screen out for a scan and three job groups', async () => {
+  it('lays the home screen out for a scan and active job groups', async () => {
     renderScreen()
     expect(await screen.findByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
     expect(screen.getByLabelText('Job, item, or order')).toHaveFocus()
@@ -718,7 +730,7 @@ describe('operator screen', () => {
     expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Suspended' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Completed' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Completed' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'My schedule' })).toBeInTheDocument()
     expect(screen.getByText('No jobs on this list yet.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add to schedule' })).toBeInTheDocument()
@@ -726,7 +738,6 @@ describe('operator screen', () => {
     expect(screen.getByTestId('count-suspended')).toHaveTextContent('0')
     expect(screen.getByText('No suspended jobs')).toBeInTheDocument()
     expect(screen.getByText('Paused jobs will be listed here.')).toBeInTheDocument()
-    expect(screen.getByText('No completed jobs')).toBeInTheDocument()
     const listed = screen.getByRole('button', { name: jobCardName('J-100') })
     expect(listed).toHaveTextContent('Widget')
     expect(listed).toHaveTextContent('Assemble')
@@ -835,7 +846,7 @@ describe('operator screen', () => {
       station: 'st-1', job: 'job-1', trigger: 'MANUAL', occurred_at: '2026-12-09T10:15:00.000Z',
     })
     expect(screen.getByTestId('progress')).toHaveTextContent('0 of 40')
-    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    expect(screen.queryByTestId('action-saved')).not.toBeInTheDocument()
   })
 
   it('pauses, skips the reason, then sets it once and resumes', async () => {
@@ -1000,7 +1011,9 @@ describe('operator screen', () => {
     running({ status: 'COMPLETED', processed_total: 4, current_session: null, current_session_status: null })
     world.station.current_session = null
     renderScreen()
-    const user = await openJob()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'J-100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByText('This job is finished. It cannot be changed here.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Record output' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Report downtime' })).not.toBeInTheDocument()
@@ -1286,7 +1299,7 @@ describe('operator screen', () => {
     })
   })
 
-  it('pages active jobs and keeps suspended and completed in their own groups', async () => {
+  it('pages active jobs and keeps suspended jobs in their own group on the home screen', async () => {
     const rows = {}
     for (let index = 1; index <= 51; index += 1) {
       const number = `P-${String(index).padStart(3, '0')}`
@@ -1312,7 +1325,7 @@ describe('operator screen', () => {
     expect(active).toHaveTextContent('Not started')
     expect(screen.queryByRole('button', { name: jobCardName('P-051') })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: jobCardName('P-HOLD') })).toHaveTextContent('Suspended')
-    expect(screen.getByRole('button', { name: jobCardName('P-DONE') })).toHaveTextContent('Remaining 0')
+    expect(screen.queryByRole('button', { name: jobCardName('P-DONE') })).not.toBeInTheDocument()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Next active' }))
     expect(await screen.findByRole('button', { name: jobCardName('P-051') })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: jobCardName('P-001') })).not.toBeInTheDocument()
@@ -1518,9 +1531,8 @@ describe('operator screen', () => {
 
   it('shows the suggested shift and does not invent one when the calendar cannot', async () => {
     const first = renderScreen()
-    const shift = await screen.findByRole('region', { name: 'Shift' })
-    expect(shift).toHaveTextContent('Suggested shift: Days.')
-    expect(shift).toHaveTextContent('Signing in does not start this shift.')
+    expect(await screen.findByText('Suggested: Days.')).toBeInTheDocument()
+    expect(screen.getByText('Signing in does not start this shift.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start my shift' })).toBeInTheDocument()
     expect(screen.queryByText(/labour/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/performance/i)).not.toBeInTheDocument()
@@ -1594,7 +1606,7 @@ describe('operator screen', () => {
       unattended: false,
       job: { id: 'job-1', job_number: 'J-100' },
     }
-    await user.click(screen.getByRole('button', { name: 'End my shift / Handover' }))
+    await user.click(screen.getByRole('button', { name: 'End shift / Handover' }))
     expect(await screen.findByRole('heading', { name: 'End my shift / Handover' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'End my shift', exact: true }))
     await waitFor(() => expect(posts.some((post) => post.url === '/api/v1/participation/end/')).toBe(true))
@@ -1665,7 +1677,6 @@ describe('operator screen', () => {
     expect(posts.at(-1).url).toBe('/api/v1/schedules/entries/')
     expect(posts.at(-1).body).toEqual({ workstation: 'st-1', job: 'job-1' })
     expect(posts.at(-1).body).not.toHaveProperty('status')
-    expect(await screen.findByText('J-100 added to your schedule.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open J-100' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add J-200 to my schedule' }))
     expect(await screen.findByRole('button', { name: 'Open J-200' })).toBeInTheDocument()
@@ -1684,8 +1695,8 @@ describe('operator screen', () => {
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText('Job, item, or order'), 'J-100')
     await user.click(screen.getByRole('button', { name: 'Add to schedule' }))
-    expect(await screen.findByText('J-100 added to your schedule.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'J-100' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Open J-100' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
     expect(posts.at(-1).body).toEqual({ workstation: 'st-1', job: 'job-1' })
   })
@@ -1706,10 +1717,18 @@ describe('operator screen', () => {
     renderScreen()
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByTestId('scan-draft-modal')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.clear(screen.getByLabelText('Job, item, or order'))
+    await user.type(screen.getByLabelText('Job, item, or order'), 'B100')
     await user.click(screen.getByRole('button', { name: 'Add to schedule' }))
+    expect(await screen.findByTestId('scan-draft-modal')).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Create and add' }))
-    expect(await screen.findByText('B100 added to your schedule.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByTestId('scan-draft-modal')).not.toBeInTheDocument()
+    })
     expect(screen.queryByRole('button', { name: 'Report downtime' })).not.toBeInTheDocument()
     expect(posts).toHaveLength(1)
     expect(posts[0].url).toContain('/schedules/from-scan/')
@@ -1730,10 +1749,8 @@ describe('operator screen', () => {
       time_zone: 'UTC',
       period: 'shift',
       shift: { id: 'shift-1', name: 'Days' },
-      entries: [
-        { id: 'entry-done', done: true, job: done },
-        { id: 'entry-next', done: false, job: world.jobs['job-2'] },
-      ],
+      entries: [{ id: 'entry-next', done: false, job: world.jobs['job-2'] }],
+      completed_entries: [{ id: 'entry-done', done: true, job: done }],
     }
     world.coverage = {
       production_running: false,
@@ -1774,6 +1791,7 @@ describe('operator screen', () => {
       period: 'day',
       shift: null,
       entries: [{ id: 'entry-job-1', done: false, job: world.jobs['job-1'] }],
+      completed_entries: [],
     }
     world.coverage = {
       production_running: false,
@@ -1802,5 +1820,70 @@ describe('operator screen', () => {
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'My schedule' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Add to my schedule/ })).not.toBeInTheDocument()
+  })
+
+  it('shows the signing operator on the shift bar without a saved banner', async () => {
+    world.coverage = {
+      production_running: false,
+      unattended: false,
+      session_state: null,
+      job: null,
+      intervals: [{
+        id: 'int-1',
+        operator: { id: 1, username: 'op1', display_name: 'Op One' },
+        scheduled_shift: { id: 'shift-1', name: 'Days' },
+        job: null,
+        ended_at: null,
+        data_quality: 'CONFIRMED',
+      }],
+      uncertain_intervals: [],
+    }
+    renderScreen()
+    expect(await screen.findByText('Op One')).toBeInTheDocument()
+    expect(await screen.findByText(/On shift: Days/)).toBeInTheDocument()
+    expect(screen.queryByTestId('action-saved')).not.toBeInTheDocument()
+  })
+
+  it('lists finished schedule jobs under History, not on the live schedule', async () => {
+    const done = job({ id: 'job-done', job_number: 'J-DONE', status: 'COMPLETED', processed_total: 40 })
+    world.jobs['job-done'] = done
+    world.schedule = {
+      id: 'sched-1',
+      workstation: { id: 'st-1', code: 'ST-01', name: 'Bench 1' },
+      local_date: '2026-12-11',
+      time_zone: 'UTC',
+      period: 'day',
+      shift: null,
+      entries: [],
+      completed_entries: [{ id: 'entry-done', done: true, job: done }],
+    }
+    renderScreen()
+    expect(await screen.findByRole('heading', { name: 'History' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'View J-DONE' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open J-DONE' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Done' })).not.toBeInTheDocument()
+  })
+
+  it('opens scan quantity entry in a centered modal', async () => {
+    world.scans = {
+      B100: {
+        outcome: 'item', message: '', job: null,
+        product: {
+          id: 'p-b', code: 'WIDGET-B100', name: 'Widget B100',
+          barcode: 'B100', quantity_mode: 'SINGLE_UNIT',
+        },
+        order: null, choices: [],
+        operation: { id: 'o', code: 'OP20', name: 'Assemble' },
+        operations: [], quantity_mode: 'SINGLE_UNIT', suggested_quantity: 1, can_create: true,
+      },
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByTestId('scan-draft-modal')).toBeInTheDocument()
+    expect(screen.getByTestId('planned-quantity')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByTestId('scan-draft-modal')).not.toBeInTheDocument()
   })
 })

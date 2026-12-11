@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Alert, Button, Form } from 'react-bootstrap'
 import { useQuery } from '@tanstack/react-query'
 import { api, pageRows } from '../api/client'
@@ -22,8 +22,9 @@ function initialDigits(draft) {
 }
 
 export default function ScanDraft({
-  draft, creating, adding, error, runningNumber, onDismiss, onCreate, onAdd,
+  draft, creating, adding, error, runningNumber, onDismiss, onCreate, onAdd, asModal = false,
 }) {
+  const headingId = useId()
   const [selection, setSelection] = useState(null)
   const [digits, setDigits] = useState('1')
   const [operationId, setOperationId] = useState('')
@@ -134,12 +135,22 @@ export default function ScanDraft({
     ? (chosen.order?.order_number || draft.code)
     : (chosen?.product?.code || draft.code)
 
-  return (
-    <section className="op-panel op-draft" aria-labelledby="scan-draft-heading">
-      <button type="button" className="btn btn-link op-back px-0" onClick={onDismiss}>
-        Back to jobs
-      </button>
-      <h2 id="scan-draft-heading">{draft.outcome === 'none' && !chosen ? 'No match' : title}</h2>
+  const body = (
+    <>
+      {!asModal && (
+        <button type="button" className="btn btn-link op-back px-0" onClick={onDismiss}>
+          Back to jobs
+        </button>
+      )}
+      {asModal && (
+        <div className="op-draft-modal-head">
+          <h2 id={headingId} className="h4 mb-0">{draft.outcome === 'none' && !chosen ? 'No match' : title}</h2>
+          <button type="button" className="btn-close" aria-label="Close" onClick={onDismiss} />
+        </div>
+      )}
+      {!asModal && (
+        <h2 id={headingId}>{draft.outcome === 'none' && !chosen ? 'No match' : title}</h2>
+      )}
       {draft.message && (!chosen || chosen.can_create === false) && (
         <Alert variant={draft.outcome === 'none' ? 'warning' : 'info'}>{draft.message}</Alert>
       )}
@@ -164,7 +175,7 @@ export default function ScanDraft({
       )}
 
       {draft.outcome === 'none' && !chosen && (
-        <Form onSubmit={(event) => event.preventDefault()} aria-labelledby="scan-draft-heading">
+        <Form onSubmit={(event) => event.preventDefault()} aria-labelledby={headingId}>
           <Form.Group className="op-field" controlId="catalogue-search">
             <Form.Label>Product</Form.Label>
             <Form.Control
@@ -302,6 +313,15 @@ export default function ScanDraft({
           </div>
         </>
       )}
+    </>
+  )
+
+  if (asModal) {
+    return <div className="op-draft-modal" data-testid="scan-draft-modal">{body}</div>
+  }
+  return (
+    <section className="op-panel op-draft" aria-labelledby={headingId}>
+      {body}
     </section>
   )
 }

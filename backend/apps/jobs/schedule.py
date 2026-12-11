@@ -50,7 +50,8 @@ def current(*, workstation_id, operator, now=None):
     local_date, shift, period = _period(station, operator, now)
     schedule = ManualSchedule.objects.filter(
         workstation=station, local_date=local_date).first()
-    return station, local_date, shift, period, schedule, _display(_entries(schedule))
+    entries = _entries(schedule)
+    return station, local_date, shift, period, schedule, _open(entries), _completed(entries)
 
 
 def add_job(*, workstation_id, job_id, operator, now=None):
@@ -153,10 +154,20 @@ def _entries(schedule):
     return list(schedule.entries.select_related(*_ENTRY_WITH).order_by("position", "id"))
 
 
-def _display(entries):
-    open_rows = [entry for entry in entries if not _done(entry)]
+def _open(entries):
+    return [entry for entry in entries if not _done(entry)]
+
+
+def _completed(entries):
     done_rows = [entry for entry in entries if _done(entry)]
-    return open_rows + done_rows
+    done_rows.sort(
+        key=lambda entry: (
+            entry.job.state.completed_at or entry.added_at,
+            entry.added_at,
+        ),
+        reverse=True,
+    )
+    return done_rows
 
 
 def _done(entry):

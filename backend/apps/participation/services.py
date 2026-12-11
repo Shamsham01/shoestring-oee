@@ -480,13 +480,21 @@ def _minutes(seconds):
     return seconds / 60
 
 
+def _operator_name(user):
+    return user.get_full_name() or user.get_username()
+
+
 def _interval_payload(row, label):
     job = None
     if row.job_id is not None:
         job = {"id": str(row.job_id), "job_number": row.job.job_number}
     return {
         "id": str(row.id),
-        "operator": {"id": row.operator_id, "username": row.operator.get_username()},
+        "operator": {
+            "id": row.operator_id,
+            "username": row.operator.get_username(),
+            "display_name": _operator_name(row.operator),
+        },
         "scheduled_shift": {"id": str(row.scheduled_shift_id), "name": row.scheduled_shift.name},
         "started_at": _iso(row.started_at),
         "recorded_at": _iso(row.recorded_at),
