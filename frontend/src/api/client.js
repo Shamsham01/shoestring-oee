@@ -204,6 +204,23 @@ export const api = {
   reviseOrderPlan: (id, body, idempotencyKey) => request(`/orders/${id}/planned-quantity/`, {
     method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey },
   }),
+  calendarShifts: (signal) => request('/calendar/shifts/', { signal }),
+  createCalendarShift: (body) => request('/calendar/shifts/', { method: 'POST', body }),
+  patchCalendarShift: (id, body) => request(`/calendar/shifts/${id}/`, { method: 'PATCH', body }),
+  deleteCalendarShift: (id) => request(`/calendar/shifts/${id}/`, { method: 'DELETE' }),
+  calendarAssignments: (signal) => request('/calendar/assignments/', { signal }),
+  createCalendarAssignment: (body) => request('/calendar/assignments/', { method: 'POST', body }),
+  deleteCalendarAssignment: (id) => request(`/calendar/assignments/${id}/`, { method: 'DELETE' }),
+  calendarBreaks: (signal) => request('/calendar/breaks/', { signal }),
+  createCalendarBreak: (body) => request('/calendar/breaks/', { method: 'POST', body }),
+  deleteCalendarBreak: (id) => request(`/calendar/breaks/${id}/`, { method: 'DELETE' }),
+  calendarHolidays: (signal) => request('/calendar/holidays/', { signal }),
+  createCalendarHoliday: (body) => request('/calendar/holidays/', { method: 'POST', body }),
+  deleteCalendarHoliday: (id) => request(`/calendar/holidays/${id}/`, { method: 'DELETE' }),
+  calendarExceptions: (signal) => request('/calendar/exceptions/', { signal }),
+  createCalendarException: (body) => request('/calendar/exceptions/', { method: 'POST', body }),
+  deleteCalendarException: (id) => request(`/calendar/exceptions/${id}/`, { method: 'DELETE' }),
+  calendarPlanned: (params, signal) => request(query('/calendar/planned/', params), { signal }),
   /** Send one stored command. The key and body, including occurred_at, are the caller's. */
   command: (command, signal) => request(command.path, {
     method: 'POST',
