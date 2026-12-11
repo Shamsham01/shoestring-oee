@@ -1,6 +1,6 @@
 # 15 – Remaining development roadmap
 
-Planning document only. The first version was written against `main` at `410864ff858323db8f624d414c7122471584f006` (PR #19). Shamsham01 approved the sequence in §4 on 2026-12-10, with the decisions recorded in §9, after that version had been merged as `ee6a1d485e2883c7b6bd2b680d1d8f711dc409c3` (PR #20). This update records those decisions. It does not add application code, migrations, APIs, or screens. It does not deploy, and it does not change the Raspberry Pi install in [12](12-raspberry-pi-pilot.md). Implementation waits until this update is merged.
+Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M3a (including the React Orders screen), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), and Site organisation setup UI** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
 
 The approved manufacturing rules in [07](07-manufacturing-requirements.md) stay the requirements. This plan says how the remaining work should be sequenced on top of the code that already exists. A proposed amendment to rule R15 is written in §9. It is not a change to that rule. The approved text in [07](07-manufacturing-requirements.md) stays in force until Shamsham01 approves the amendment.
 
@@ -44,16 +44,28 @@ Reviewed from the models, command services, operator screen, and the Phase 3 des
 | Operator participation | `ParticipationInterval`: operator, confirmed shift, actual start and end, workstation, job when joined, and data-quality status. START MY SHIFT, join, leave, and END MY SHIFT / HANDOVER. Logout does not close an interval or a production session. Labour minutes are a separate read and are not OEE Performance. The operator screen shows the suggested shift, START MY SHIFT, joins the job when the operator starts or selects it, and END MY SHIFT / HANDOVER. Unattended production and periods that need reconciliation are labelled. Labour minutes are not on that screen |
 | OEE and ETA | `engines/oee.py`. Read-only `GET /api/v1/oee/workstations/<id>/` and `GET /api/v1/oee/jobs/<id>/`. The operator job screen shows True OEE, Availability, Performance, Quality, progress, and the two ETAs beside the shift journey and Target Learning. No period cache is stored |
 | Supervisor Home and dashboards | `GET /api/v1/dashboards/home/`, `GET /api/v1/dashboards/charts/`, and `GET /api/v1/dashboards/live/`. Home groups recorded counts and engine OEE by department, assembly area, and workstation. Optional costs are blank until an administrator sets them |
+| Site organisation UI | `/admin/setup` and hierarchy API: departments, assembly areas, workstation links (PR #62) |
+| Production orders UI | `/admin/orders` for supervisors: orders, jobs, plan revisions |
+| Reporting export | `GET /api/v1/export/*`, CSV, [16](16-power-bi.md); `manage.py export` |
 
 Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework, React, Docker Compose, transactional commands, one current session per workstation and per job, personal login, site time zone (`Site.time_zone`, IANA), departments, assembly cells, workstations, products, families, operations, and reason codes. ARM64 images are already built in CI.
 
-### Not fully implemented
+### Remaining work (not on `main` yet)
 
-Simplified operator workflows, schedule import, job splitting, a named workstation-transfer policy, labour productivity, standard resolution, materialised OEE period rows, product and family filters on the dashboard, a free date range, and Power BI. The OEE and ETA functions and their read-only API are implemented. They do not store a cache. The operator job screen shows the shift journey, Target Learning, True OEE, and My schedule together. Supervisor Home groups site performance, and Dashboard has Trends and losses. Target Learning capture, a rework-time marker, a rolling cycle time, and manual approval are implemented. Ten observations do not approve a standard, and no observation resolves to one. Shift calendars and participation intervals are implemented. They are not an Availability figure, and labour minutes are not OEE Performance.
+| Id | Topic | Notes |
+|---|---|---|
+| M2b | Schedule CSV import onto orders | Waits on stable order model (M3a done); no automatic job overwrite when events exist |
+| K1 | Shift calendar **React** admin UI | Calendars work through API and Django admin; no styled Administration screen yet |
+| L1 | Labour / unit cost **reporting** beyond Home cost toggle | Labour minutes exist; dedicated productivity reporting not built |
+| F1 | Dashboard **filters** | Product, family, operation, and free date range not on Home |
+| M3b | Transfer suspended job | Extend `start` at another workstation |
+| M3c | Split remaining plan | After revision command (done) |
+| R15 | Standard **fallback** resolution | R15 amendment not approved; family equivalence §5.2 still planned |
+| R2 | Community release packaging | Docs and examples; see §8 |
+| E1 | End-to-end test coverage | Extend Playwright beyond current specs |
+| Optional | Sensor MQTT downtime, parallel jobs, corrections, materialised `oee_period` cache | Reserved event names; not scheduled in the minimum install |
 
-These names exist only as reserved event types or empty apps: `DOWNTIME_STARTED`, `DOWNTIME_ENDED`, `DOWNTIME_REASON_SET`, `STANDARD_PROPOSED`, `STANDARD_APPROVED`, `STANDARD_REVISED`, `EVENT_CORRECTED`, `EVENT_VOIDED`. The audited planned-quantity revision (rule R16, decision 3a-D1) is not built. After the first production event the planned quantity is locked. There is no `ProductionOrder` table. A job has an optional `external_reference` string and nothing else that groups jobs into an order.
-
-A physical barcode scanner has not been tested. [14](14-phase-3c-pilot.md) records that check. Keyboard-wedge behaviour is covered by typing the job number and pressing Enter.
+A physical barcode scanner has not been tested on hardware. [14](14-phase-3c-pilot.md) records that check. Keyboard-wedge behaviour is covered by typing the job number and pressing Enter.
 
 ## 2. Raspberry Pi pilot finding
 
@@ -121,7 +133,9 @@ Each milestone below is **planned**. The "reuse" lines are the implemented piece
 
 ### M1 – Operator experience
 
-**Business objective.** An operator can see the words for output, downtime, scrap, and rework, and can suspend a job with a reason, without a temporary shift feature. The full shift journey is specified here and built once, in M4B.
+**Status.** **Implemented** (PRs for M1-a through M1-d, operator UX follow-ups through PR #58, Good by Default PR #51, scan quantity PR #54). Operator job creation is on (decision 11). Shift journey UI is in M4B.
+
+**Business objective.** An operator can see the words for output, downtime, scrap, and rework, and can suspend a job with a reason. The full shift journey is built in M4B.
 
 **Operator journey, specified here and implemented only in M4B.** The steps are: log in; open or join the current shift; select or confirm the workstation; scan or select the job; start production; record output, downtime, and quality; hand over or end the shift. Administrators configure calendars. Operators do not create shift schedules. The system suggests the shift from the workstation calendar, and the operator confirms START MY SHIFT. That suggestion needs M4A, so M1 does not add a shift picker, a shift id, or a participation row. Login time is not shift start and is not labour start.
 
@@ -130,13 +144,13 @@ Each milestone below is **planned**. The "reuse" lines are the implemented piece
 - Secondary actions: Suspend Job, Complete Job. Start stays the way a job becomes current.
 - Report Downtime is approved. It calls the existing pause command (`JOB_PAUSED`, then a reason, then resume). `JOB_PAUSED` stays the only interruption event. The reserved `DOWNTIME_*` types stay unused.
 - Suspend Job is the existing suspend path (`SESSION_SUSPENDED`, job status `SUSPENDED`, session ended, workstation released, history kept). A suspension reason is mandatory. That reason is stored on the event. It is not a planned-stop flag and it does not change `classification_status`. Job switching is unchanged: one transaction, end reason `SUSPENDED_SWITCH`, the job stays open. Suspended jobs stay discoverable and resumable. Resume is start of that same job. Quantities, quality, downtime, and events stay on it.
-- Quality policies are implemented. The default remains explicit confirmation (`FPY_V1`): unclassified units are not good, and first-pass yield uses recorded first-pass good. Good by Default (`GOOD_BY_DEFAULT_V1`) is optional for new jobs. Recorded output is good unless scrap or successfully completed rework is reported. That policy does not write `FIRST_PASS_ACCEPTED` for the remainder, and it does not add a provisionally accepted column. Reported first-pass good is processed minus scrap minus successfully reworked. Reported final good is processed minus scrap. A job keeps the policy version in force when it was created.
+- Quality policies are implemented. **Good by Default** (`GOOD_BY_DEFAULT_V1`) is the default for new jobs after the pilot migration. Explicit confirmation (`FPY_V1`) remains selectable. Recorded output is good unless scrap or successfully completed rework is reported. Work-tab quality actions apply under Good by Default. A job keeps the policy version in force when it was created.
 - Processed is the existing production count. Under explicit confirmation, inspection-confirmed is first-pass accepted, scrap is first-pass scrap plus scrap after rework, and unresolved is unclassified. Under Good by Default, scrap is still first-pass scrap, successfully reworked is one completed-rework record, and the remainder is reported as first-pass good without a stored provisional category. Rule R6's historical explicit-confirmation text is unchanged. Shamsham01 approved the Good by Default wording on 2026-12-10, and it is recorded beside that text in [07 R6](07-manufacturing-requirements.md#r6--scrap-and-rework).
 - Scrap and rework on the work screen call the quality command for the job's policy. Explicit confirmation uses Record Rework (`rework_required`), then Rework Completed (`rework_accepted`) and Scrap After Rework (`rework_scrap`). Good by Default uses Record Rework (`rework_completed`): the unit is already reworked and accepted, in one event. The Quality tab shows the figures for that policy.
 - Record Output and Complete show the resulting processed total before the command is sent, and they show whether the entry is an addition or a new cumulative total. A second tap of the same command reuses the idempotency key. The quantity engine is unchanged.
 - A completed job opens read-only. Its history and quality stay visible. The work actions are absent.
 - User-facing "Assembly Cell" becomes "Assembly Area". The internal model stays `AssemblyCell` through M1. Assembly Area stays optional. Site → Department → Workstation and Site → Department → Assembly Area → Workstation both remain valid. No dummy Assembly Area is created. Workstation stays workstation.
-- M1 itself left operator job creation disabled. Decision 11 (owner, 11 Dec 2026) later changed that: operators create a job from an item barcode or item number, or from a production order, and enter a batch quantity when the item is a batch. Selecting an imported schedule is still not built. The role change is a code change to `JOB_CREATION_ROLES`, not an environment edit, and it is not part of the M1 pull requests.
+- Operator job creation is **enabled** (decision 11, M3d): operators create from item or order scans with batch quantity entry when needed. Selecting an imported schedule is still not built.
 
 **Reuse.** Production commands, quality commands, `JobState`, `PauseInterval`, `job_quality`, the operator shell, `JOB_CREATION_ROLES`, and the existing idempotency behaviour.
 
@@ -164,7 +178,7 @@ Each milestone below is **planned**. The "reuse" lines are the implemented piece
 - Suspend Job ends the session, leaves the job `SUSPENDED`, frees the workstation, keeps processed quantity and quality, and stores a reason. Switching jobs still uses `SUSPENDED_SWITCH` and does not ask for that reason. A suspended job can be found and started again.
 - A completed job has no Record Output, Report Downtime, Record Scrap, Record Rework, Suspend, or Complete action.
 - A workstation with no assembly area still records production. The database gains no new `AssemblyCell` row. The model name is still `AssemblyCell`.
-- An operator still cannot create a job.
+- An operator can create a job from a scan when their role is in `JOB_CREATION_ROLES` (default includes operator).
 - Existing backend, frontend, and browser tests still pass, plus the new cases above.
 
 **Automated tests.** Extend `backend/tests/test_quality.py`, `frontend/src/test/operator.test.jsx`, and the quality Playwright spec. Assert Report Downtime still writes `JOB_PAUSED`, and that no M1 pull request inserts a shift row or a provisionally accepted quantity. Rebuild projections and assert the same totals. A Good by Default job and an explicit job in one summary are reported separately.
@@ -179,7 +193,7 @@ Each milestone below is **planned**. The "reuse" lines are the implemented piece
 
 **Technical scope.** Two deliveries, in the order in [§4](#4-recommended-sequence).
 
-**M2a – products. Status: the CSV import is implemented in one pull request.** An administrator previews and commits a UTF-8 CSV at Administration → Products → Import. Required columns are `item_number` and `description`. Optional columns are `product_family`, `product_family_description`, and `active`. A two-column file is valid. A blank or omitted family leaves a new product unassigned and does not change a family already stored. Families are created only when the file names one. The import does not classify from descriptions or item-code prefixes, and a commercial family is not a Target Learning group. `Product.family` stays optional so a later item-specific standard does not depend on a family. `suggested_family` is the unused hook for a future administrator-approved item-code rule. It is not a classifier.
+**M2a – products. Status: implemented** (including optional `unit_cost` and `selling_price` columns, PR #60). An administrator previews and commits a UTF-8 CSV or Excel file at Administration → Products → Import. Required columns are `item_number` and `description`. Optional columns are `product_family`, `product_family_description`, and `active`. A two-column file is valid. A blank or omitted family leaves a new product unassigned and does not change a family already stored. Families are created only when the file names one. The import does not classify from descriptions or item-code prefixes, and a commercial family is not a Target Learning group. `Product.family` stays optional so a later item-specific standard does not depend on a family. `suggested_family` is the unused hook for a future administrator-approved item-code rule. It is not a classifier.
 
 The item number is `Product.code`. The job number stays the identifier of one execution. `GET /products/item/?code=` lists unfinished jobs for that item so a later milestone can reuse it. It does not start, merge, or cancel jobs, and the operator screen does not scan an item to start work.
 
@@ -229,7 +243,7 @@ The earlier plan below, including a product-to-operation table and a separate hi
 
 **Business objective.** A site can track one commercial quantity as an order, do the work as one or more jobs at one or more workstations, and still have a single processed total.
 
-**M3a status.** The order and the authorised plan revision are in one pull request. `ProductionOrder` is new. `ProductionJob.order` is nullable. Existing jobs are not given an order, and no event is rewritten. A job revision is a `PLAN_REVISED` event. An order revision is an append-only row. The original quantities stay. The current plan cannot fall below the quantity already processed, and an order's current plan cannot fall below the sum of its jobs' current plans. Two revisions of the same order lock the order row, so one does not overwrite the other. The same idempotency key stores one result.
+**M3a status.** **Implemented**, including the React **Production orders** screen at `/admin/orders` (PR #61). `ProductionOrder` is new. `ProductionJob.order` is nullable. Existing jobs are not given an order, and no event is rewritten. A job revision is a `PLAN_REVISED` event. An order revision is an append-only row. The original quantities stay. The current plan cannot fall below the quantity already processed, and an order's current plan cannot fall below the sum of its jobs' current plans. Two revisions of the same order lock the order row, so one does not overwrite the other. The same idempotency key stores one result.
 
 The quantity summary is computed, not stored as a second plan. `original_ordered` and `current_ordered` are the order's own columns. `allocated` is the sum of the jobs' current plans. `processed` is the sum of processed quantity and is not accepted quantity. `final_accepted` and `scrap` use each job's own quality policy (explicit confirmation or Good by Default). Scrap is not fulfilled demand. `cancelled` is 0. `outstanding` is `current_ordered - final_accepted - cancelled`. The earlier sketch that outstanding is the current plan minus processed is not the summary.
 
@@ -267,7 +281,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 | M2b | Schedule import (see M2). Sequenced here, after M3a-1 | Large |
 | M3b | Transfer by extending `start`. Same job id. No quantity copy | Medium |
 | M3c | Split of remaining plan. Depends on M3a-2 | Large |
-| M3d | Operator create-from-scan policies, only after D7 and the role-guard change | Large |
+| M3d | Operator create-from-scan — **implemented** (decision 11, scan/from-scan API and operator UI) | Large |
 
 **Acceptance criteria.**
 - Existing jobs with a null order still start, record quantity, and complete.
@@ -354,7 +368,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 ### M5 – Target Learning
 
-**Status.** M5-1, M5-2, and M5-3 are implemented without standard resolution. The operator job screen shows Learning mode and a progress bar of valid observations. A supervisor reviews flags and approves a proposal from Dashboard → Target Learning. The R15 amendment is not approved, so an observation does not resolve to a standard. The learning module does not calculate official OEE or Performance.
+**Status.** **Implemented** for capture, flags, proposals, v1 **auto-activation at 10 valid observations** (PR #50, policy `AUTO` on version 1, backdated `effective_from` PR #55), and **manual** supervisor approval for recalibration (v2+). The R15 family/operation fallback amendment is not approved, so resolution beyond product-specific approved versions is not enabled.
 
 **Business objective.** The site can learn a cycle time from its own production, see it beside any approved standard, and adopt a standard only by an explicit decision.
 
@@ -364,7 +378,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 - Productive time is the session time minus recorded pause intervals and minus identified rework time. The same second is not attached to two observations. The accumulation rule in [04 §10](04-data-architecture.md#10-cycle-time-observation-design-documented-not-implemented) is the starting design: a quantity confirmation closes one window.
 - Rework time needs a marker before any observation is approved. The marker does not add processed quantity and does not change `job_quality` counts.
 - Preferred hierarchy, approved as the direction and not yet a replacement for rule R15: (1) product + operation + Assembly Area + staffing; (2) product + operation + workstation + staffing, only where a workstation-specific override exists; (3) product family + operation + Assembly Area + staffing; (4) operation + Assembly Area + staffing; (5) Learning Mode. Assembly Area is the existing cell. Equivalent workstations share the Assembly Area standard. An override is created only when an administrator approves one. Observations record both the workstation and the Assembly Area when each is available. They do not invent an Assembly Area. The family level stays off until that family is marked comparable. The difference from rule R15, and the smallest amendment, are in §9. Resolution stays off until that amendment is approved.
-- Approved standard cycle time and rolling observed cycle time are separate fields. The rolling value never overwrites an approved version. Minimum observations, rolling window, and data-quality thresholds are settings. A proposed standard is a row waiting for a person. Default approval policy is manual (rule R10). Automatic approval is a later setting, default off. Versions keep effective dates and the observations they used. An unapproved or provisional standard is not available to official OEE.
+- Approved standard cycle time and rolling observed cycle time are separate fields. The rolling value never overwrites an approved version. The **first** approved version for an article auto-activates at `LEARNING_MIN_OBSERVATIONS` (default 10). **Recalibration** proposals wait for a supervisor (rule R10 manual path). Versions keep effective dates and the observations they used. A rolling average without approval is not available to official OEE.
 
 **Reuse.** Quantity events, pause intervals, sessions, `FPY_V1` (quality stays out of the cycle time), participation from M4B, calendar exclusions from M4A, and the pure-Python engine layout under `backend/engines/`.
 
@@ -402,7 +416,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 **Status.** Implemented in `engines/oee.py` as pure functions, with read-only `GET /api/v1/oee/workstations/<id>/` and `GET /api/v1/oee/jobs/<id>/`. Availability, Performance, Quality (`FPY_V1`), and OEE are one definition. A missing calendar, a calendar conflict, invalid quality, or a missing approved standard returns not-available with a reason code. The result is never 0 or 1 in place of that missing input. Provisional Target Learning values are not a standard. Only a pause whose classification is no longer `UNVERIFIED`, inside calendar-confirmed planned production, reduces operating time. Overlapping pauses are one loss. Recorded unverified downtime is returned as `unverified_downtime_minutes` and is not subtracted. The operator job screen shows True OEE, the three components, progress, and two ETAs labelled "ETA at standard" and "ETA at current pace". Materialised `oee_period` rows are not stored.
 
-**Open decision.** Whether unverified downtime should count against the operator's run-level true OEE. Przem wants true OEE to include downtime. The roadmap excludes unverified pauses from operating time, so they do not reduce official Availability. This change does not alter that rule.
+**Operator-coded downtime (decision 12, PR #57).** Pauses with an operator-selectable **unplanned** or **temporary** reason are stored as `OPERATOR_RECORDED` and reduce operating time immediately on run-level True OEE. Pauses without that classification stay unverified until confirmed.
 
 **Business objective.** Availability, Performance, Quality, OEE, and ETA are defined once, in pure functions, and every later screen and export calls those functions.
 
@@ -594,11 +608,11 @@ Examples use fictional data in the style of Example Site. The set of examples th
 
 Until the sensor module exists, the automated example stays in this roadmap as planned and is not written up as an install step.
 
-Settings already specified here, all **planned**:
+Settings documented in [08](08-admin-configuration-guide.md); key defaults:
 
 | Setting | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
-| Quality policy | Chooses explicit confirmation or Good by Default for jobs created from now | Explicit confirmation (`FPY_V1`) | When recorded output should count as good unless scrap or successfully completed rework is reported | Each job keeps the version in force when it was created. Figures name that version. A mixed window is not blended | Selecting Good by Default does not rewrite jobs already stamped. It does not write `FIRST_PASS_ACCEPTED` for the remainder | 4 processed, 1 scrap, 1 successfully reworked: reported first-pass good 2, reported final good 3 |
+| Quality policy | Chooses explicit confirmation or Good by Default for jobs created from now | **Good by Default** (`GOOD_BY_DEFAULT_V1`) | Select explicit confirmation when first-pass accepted events are required | Each job keeps the version in force when it was created. Figures name that version. A mixed window is not blended | Selecting a policy does not rewrite jobs already stamped | 4 processed, 1 scrap, 1 successfully reworked: reported first-pass good 2, reported final good 3 |
 | Catalogue import commit mode | Whether a file with any invalid row is rejected as a whole | Reject the whole file | A large file where partial loads are reviewed one group at a time | None until jobs are created from the imported master data | A partial load can create families the administrator did not notice | A 2,000-row CSV with one unknown family commits nothing |
 | Operator job creation | Whether operators may create a job from an item barcode or item number, an order number, or a batch quantity. An imported schedule is still not a source | On. `JOB_CREATION_ROLES` is `operator,supervisor,administrator`. Decision 11, 11 Dec 2026 | Leave it. Reporting stays refused. The code refuses any role that is not in that set | A repeated scan of an open item or order selects the existing job and does not start it again. After completion, the same scan can open another job | A second open job for the same scan would double-count the order | Scan of item `A100` twice, while the first job is open, leaves one job |
 | Standard approval | Who may copy a rolling observed time into an approved version | Manual | A later phase may add automatic approval | Official Performance uses only approved versions | Automatic approval would change the meaning of 100% Performance without a person | Rolling 90 seconds, approved standard still 120 seconds |
@@ -614,7 +628,8 @@ M8 collects the operator-facing and administrator-facing set. Pieces that alread
 | Raspberry Pi | [12](12-raspberry-pi-pilot.md). Procedure unchanged by this plan |
 | Administrator | [08](08-admin-configuration-guide.md), including every new setting in the form in §7 |
 | Operator | [13](13-operator-guide.md), updated when M1 changes the words on the screen |
-| Shifts | [08 §7](08-admin-configuration-guide.md#7-shift-calendar-configuration), written with M4A and labelled with the calendar rules in §6.1. The React screen is a follow-up |
+| Shifts | [08 §7](08-admin-configuration-guide.md#7-shift-calendar-configuration), written with M4A and labelled with the calendar rules in §6.1. **React calendar admin (K1) is still a follow-up** |
+| Site organisation | [08 §4.1](08-admin-configuration-guide.md#41-site-organisation-departments-assembly-areas-and-workstations--implemented), `/admin/setup` |
 | Target Learning | New section, written with M5, including manual approval and Learning Mode |
 | OEE | New section, written with M6, with the four formulas and the not-available cases |
 | Import templates | Synthetic CSV headers for catalogue and schedule, written with M2 |
@@ -643,6 +658,8 @@ Shamsham01 approved the following on 2026-12-10. They are recorded here. They do
 | 11 | The owner (Przem) decided on 11 Dec 2026 that operators must be able to add jobs. Operators take orders from AX and process them in Shoestring, so scanning a job is an instant operation. Automated scheduling comes later. `JOB_CREATION_ROLES` includes `operator` in code. The default is `operator,supervisor,administrator`. Reporting stays refused. An environment value cannot add a role the code does not list. On the operator screen, a scan of an existing job selects it and Start begins it. A scan of an item barcode, item number, or production order creates one job at the current workstation and starts it. A single-unit item plans quantity 1. A batch item asks for the quantity. An unknown code asks the operator to pick the product. The server's idempotency key is the scan plus the resolved item or order. A repeat while that job is open selects it and does not create or start another |
 | 9 | Availability calculation tests may land after calendars. Official OEE still needs approved cycle-time standards and valid quality data |
 | 10 | The physical Pi desk test is user-reported validation. CI did not test the hardware. Physical barcode scanning remains unverified |
+| 12 | **Target Learning v1 auto-activation** (PR #50, merged). When an article has no approved standard, **10** valid observations create version 1 with policy **`AUTO`**. Initial `effective_from` is backdated (PR #55) so mid-job Performance and True OEE can use that standard. Recalibration proposals stay manual |
+| 13 | **Operator-coded downtime in Availability** (PR #57, merged). Operator-selectable unplanned or temporary pause reasons set `OPERATOR_RECORDED` and count immediately against Availability and run-level True OEE. Unverified pauses stay excluded |
 
 ### Proposed amendment to rule R15
 
@@ -693,8 +710,17 @@ Good by Default is an optional policy, version `GOOD_BY_DEFAULT_V1`, chosen for 
 |---|---|
 | The R15 amendment above | Decision 6 adopts the hierarchy as the plan and keeps resolution off until the rule text is approved. [07](07-manufacturing-requirements.md) must not be edited to match until then |
 
-## 10. First implementation task
+## 10. Next implementation tasks
 
-After this documentation update is merged, the first code change is **M1-a**. It puts Record Output, Report Downtime, Record Scrap, and Record Rework on the work screen and calls the commands that already exist. Report Downtime writes `JOB_PAUSED`. Assembly Area is a label. The internal name stays `AssemblyCell`. Dialogs show the total the command would store. There is no migration, no new event type, no shift, no START MY SHIFT, and no participation row. Suspend Job and Complete Job stay secondary, and Suspend still uses today's payload until M1-b. Operator job creation stays off. The Pi profile is not edited.
+The M1–M8 core on this roadmap is **done on `main`**. Pick up remaining items in an order that matches site risk:
 
-That task is not part of this pull request.
+1. **M2b** – Schedule CSV onto orders (after validating M3a order rules in production).
+2. **K1** – React shift calendar administration (API already complete).
+3. **F1** – Home dashboard filters (product, family, operation, date range).
+4. **M3b / M3c** – Transfer then split, each with its own pull request.
+5. **L1** – Labour productivity reporting (minutes exist; reporting views do not).
+6. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
+7. **E1** – Broader end-to-end coverage.
+8. **R2** – Community release checklist (§8).
+
+The Raspberry Pi Compose profile stays unchanged unless a remaining item explicitly requires it.

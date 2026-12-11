@@ -4,11 +4,21 @@ Open-source production tracking and OEE (Overall Equipment Effectiveness) for
 small manufacturers, designed for a Raspberry Pi (64-bit) on the factory network
 and for the [Digital Shoestring](https://www.digitalshoestring.net/) ecosystem.
 
-> **Status.** Production tracking, shift calendars, Target Learning, OEE, and the
-> supervisor Home are in place. A supervisor downloads the current Home filter as CSV.
-> Power BI uses that same extract ([docs/16](docs/16-power-bi.md)). The database port
-> is not published. MQTT and Grafana are not in this Compose file. The requirements
-> baseline remains [docs/07](docs/07-manufacturing-requirements.md).
+## What you get today
+
+| Area | Delivered on `main` |
+|---|---|
+| Shop floor | Operator screen at `/operator`: scans to create/start jobs, output, operator-coded downtime, scrap/rework (Good by Default by default), My schedule (active/history), shift start and handover, True OEE with run/shift toggle, hourly OEE strip, loss bars |
+| Targets | Target Learning with **auto-activated** first standard at 10 valid observations; manual approval for recalibration |
+| Planning | Production orders and jobs, plan revisions, supervisor **Production orders** UI (`/admin/orders`) |
+| Site setup | **Site organisation** UI (`/admin/setup`): Site → Department → Assembly area → Workstation |
+| Master data | Product catalogue import (optional unit cost and selling price), Django admin for reasons, calendars, costs |
+| Supervision | Home and Dashboard with engine OEE, trends, losses, Target Learning review, optional cost view |
+| Calendars & labour | Shift calendars (API/admin), participation and handover, labour minutes read (not on operator screen) |
+| Reporting | Signed-in CSV export and `manage.py export`; [Power BI guide](docs/16-power-bi.md). Database port not published |
+| Deployment | Docker Compose on amd64/arm64; Pi pilot profile in [docs/12](docs/12-raspberry-pi-pilot.md) |
+
+Not in the default install: MQTT sensor downtime, Grafana, schedule CSV import (planned M2b), job transfer/split, React shift-calendar admin, and ERP connectors. The requirements baseline is [docs/07](docs/07-manufacturing-requirements.md). Remaining roadmap items are in [docs/15](docs/15-remaining-development-roadmap.md).
 
 ## What is here
 
@@ -51,9 +61,9 @@ the database volume is kept.
 HTTPS: optional, with a certificate you provide; see
 [docs/10 §3](docs/10-phase-2-1-security.md#3-tls-and-https).
 
-A supervisor can download the current Home filter as CSV. The same read is
-`manage.py export` for a USB copy. Power BI uses that file and the OEE definition
-already on the screen. See [docs/16](docs/16-power-bi.md).
+**Reporting / exports:** a supervisor downloads the current Home filter as CSV.
+The same read is `manage.py export` for a USB copy. Power BI uses that extract and
+the same OEE definition as on screen — see [docs/16 – Reporting extract and Power BI](docs/16-power-bi.md).
 
 Backups: `scripts/backup.sh [DEST] [--keep N]` writes a checksummed dump,
 `scripts/verify-backup.sh <file> [--full]` checks it, and
@@ -77,11 +87,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
 8. [Administrator configuration guide](docs/08-admin-configuration-guide.md)
 9. [Phase 3 design](docs/09-phase-3-design.md)
 10. [Phase 2.1 security hardening](docs/10-phase-2-1-security.md)
-11. [Phase 3a implementation plan](docs/11-phase-3a-implementation-plan.md) (approved; in progress)
+11. [Phase 3a implementation plan](docs/11-phase-3a-implementation-plan.md) (delivered in Phase 3a)
 12. [Phase 3a implementation report](docs/12-phase-3a-implementation.md)
 13. [Operator guide](docs/13-operator-guide.md)
 14. [Phase 3c pilot readiness](docs/14-phase-3c-pilot.md)
-15. [Remaining development roadmap](docs/15-remaining-development-roadmap.md) (planning)
+15. [Remaining development roadmap](docs/15-remaining-development-roadmap.md)
 16. [Reporting extract and Power BI](docs/16-power-bi.md)
 
 ## Licence
