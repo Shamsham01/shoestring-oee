@@ -39,7 +39,9 @@ def _body(schedule_parts):
         "period": period,
         "shift": None if shift is None else {"id": shift.id, "name": shift.name},
         "entries": [_entry(entry, index) for index, entry in enumerate(entries, start=1)],
-        "completed_entries": [_entry(entry, index) for index, entry in enumerate(completed, start=1)],
+        "completed_entries": [
+            _entry(entry, index) for index, entry in enumerate(completed, start=1)
+        ],
     }
 
 
