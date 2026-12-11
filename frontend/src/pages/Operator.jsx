@@ -5,7 +5,12 @@ import { api, pageRows } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { hasAnyRole, ROLES } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
+import {
+  IconActivity, IconBarcode, IconBox, IconCheck, IconChevron, IconInfo, IconList,
+  IconPause, IconPin, IconPlay, IconSearch, IconStation, IconSwap,
+} from '../components/icons'
 import Loading from '../components/Loading'
+import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
 import QualityPanel, { QualityDialog } from '../operator/QualityPanel'
 import { loadStation, saveStation } from '../operator/queue'
@@ -75,7 +80,7 @@ function Modal({ open, labelledBy, children, onDismiss }) {
     return undefined
   }, [open])
   return (
-    <dialog ref={ref} aria-labelledby={labelledBy} onClose={onDismiss}>
+    <dialog ref={ref} className="op-dialog" aria-labelledby={labelledBy} onClose={onDismiss}>
       {children}
     </dialog>
   )
@@ -93,7 +98,9 @@ export default function Operator() {
   const [scan, setScan] = useState('')
   const [scanError, setScanError] = useState('')
   const [search, setSearch] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   const [debounced, setDebounced] = useState('')
+  const [saved, setSaved] = useState('')
   const [listPage, setListPage] = useState({ active: 1, suspended: 1, completed: 1 })
   const [stationSearch, setStationSearch] = useState('')
   const [dialog, setDialog] = useState(null)
@@ -111,11 +118,23 @@ export default function Operator() {
       queryClient.invalidateQueries({ queryKey: ['job'] })
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
-    onSuccess: (result) => applyResult(queryClient, stationRef.current, result),
+    onSuccess: (result) => {
+      applyResult(queryClient, stationRef.current, result)
+      if (result?.job) setSaved('Saved.')
+    },
   })
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(search.trim()), 300)
+    if (commands.notice) setSaved('')
+  }, [commands.notice])
+
+  useEffect(() => {
+    const term = search.trim()
+    if (!term) {
+      setDebounced('')
+      return undefined
+    }
+    const timer = setTimeout(() => setDebounced(term), 300)
     return () => clearTimeout(timer)
   }, [search])
 
@@ -228,6 +247,13 @@ export default function Operator() {
     setStation({ id: next.id, code: next.code, name: next.name, cell: next.cell ?? null })
     setPicking(false)
     setSelectedId(null)
+    setSearchOpen(false)
+    setSearch('')
+  }
+
+  function closeSearch() {
+    setSearchOpen(false)
+    setSearch('')
   }
 
   function selectJob(next) {
@@ -282,10 +308,15 @@ export default function Operator() {
 
   if (!user) return <Loading label="Checking your session" />
 
+  const stationName = detail?.name || station?.name
+  const stationCode = detail?.code || station?.code
+
   return (
     <div className="operator">
-      <h1>Operator</h1>
-      <p className="mb-2">Signed in as {user.display_name}.</p>
+      <div className="op-intro">
+        <h1>Operator</h1>
+        <p>Signed in as {user.display_name}.</p>
+      </div>
       {commands.warning && <Alert variant="warning">{commands.warning}</Alert>}
       {waiting > 0 && (
         <Alert variant="warning" role="status">
@@ -299,6 +330,9 @@ export default function Operator() {
       )}
       {commands.notice && (
         <ErrorAlert error={{ message: commands.notice.message }} title="Not saved" />
+      )}
+      {saved && !commands.notice && (
+        <p className="op-saved" role="status" data-testid="action-saved">Saved.</p>
       )}
 
       {showPicker && canConfigure && (
@@ -321,32 +355,36 @@ export default function Operator() {
 
       {station && !showPicker && (
         <>
-          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-            <p className="mb-0">
-              Workstation {detail?.name || station.name} (<span className="ss-mono">{detail?.code || station.code}</span>)
-            </p>
-            {canConfigure && (
-              <Button type="button" variant="outline-secondary" onClick={() => setPicking(true)}>
-                Change workstation
-              </Button>
-            )}
-          </div>
-          {stationQuery.isPending && <Loading label="Loading workstation" />}
+          {stationQuery.isPending && !detail && <Loading label="Loading workstation" />}
           {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
 
           {!selectedId && detail && (
-            <JobList
-              scan={scan}
-              onScanChange={setScan}
-              onScan={onScan}
-              scanError={scanError}
-              search={search}
-              onSearch={setSearch}
-              searching={Boolean(debounced)}
-              lists={jobLists}
-              onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
-              onSelect={selectJob}
-            />
+            searchOpen ? (
+              <JobSearch
+                search={search}
+                onSearch={setSearch}
+                searching={Boolean(debounced)}
+                lists={jobLists}
+                onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
+                onSelect={selectJob}
+                onClose={closeSearch}
+              />
+            ) : (
+              <OperatorHome
+                stationName={stationName}
+                stationCode={stationCode}
+                canConfigure={canConfigure}
+                onChangeStation={() => setPicking(true)}
+                scan={scan}
+                onScanChange={setScan}
+                onScan={onScan}
+                scanError={scanError}
+                lists={jobLists}
+                onPage={(key, page) => setListPage((current) => ({ ...current, [key]: page }))}
+                onSelect={selectJob}
+                onOpenSearch={() => setSearchOpen(true)}
+              />
+            )
           )}
 
           {selectedId && job && (
@@ -354,6 +392,9 @@ export default function Operator() {
               job={job}
               mode={mode}
               blocked={blocked}
+              canConfigure={canConfigure}
+              stationLabel={stationName && stationCode ? `${stationName} (${stationCode})` : ''}
+              onChangeStation={() => setPicking(true)}
               tab={tab}
               onTab={setTab}
               now={now}
@@ -547,55 +588,143 @@ export default function Operator() {
 
 function WorkstationPicker({ search, onSearch, rows, loading, error, onChoose, onCancel }) {
   return (
-    <section>
-      <h2 className="h4">Choose a workstation</h2>
-      <p>This choice stays on this device. The server checks it on every action.</p>
-      <Form.Group className="mb-3" controlId="station-search">
-        <Form.Label>Search workstations</Form.Label>
-        <Form.Control value={search} onChange={(event) => onSearch(event.target.value)} />
-      </Form.Group>
-      {loading && <Loading label="Loading workstations" />}
-      {error && <ErrorAlert error={error} />}
-      <div className="op-actions">
-        {rows.map((row) => (
-          <Button key={row.id} type="button" variant="outline-primary" className="op-job" onClick={() => onChoose(row)}>
-            {row.name} ({row.code})
+    <section className="op-screen">
+      <div className="op-panel op-picker">
+        <h2>Choose a workstation</h2>
+        <p>This choice stays on this device. The server checks it on every action.</p>
+        <Form.Group className="op-field" controlId="station-search">
+          <Form.Label>Search workstations</Form.Label>
+          <Form.Control
+            type="search"
+            value={search}
+            autoComplete="off"
+            placeholder="Name or code"
+            onChange={(event) => onSearch(event.target.value)}
+          />
+        </Form.Group>
+        {loading && <Loading label="Loading workstations" />}
+        {error && <ErrorAlert error={error} />}
+        <div className="op-station-list">
+          {rows.map((row) => (
+            <button key={row.id} type="button" className="op-station" onClick={() => onChoose(row)}>
+              <span className="op-ws-icon" aria-hidden="true"><IconStation /></span>
+              <span className="op-station-copy">
+                <span className="op-station-name">{row.name} </span>
+                <span className="op-station-code ss-mono">({row.code})</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        {!loading && !error && !rows.length && (
+          <EmptyColumn
+            icon={<IconStation />}
+            title="No workstations match that search."
+            text="Try another name or code."
+          />
+        )}
+        {onCancel && (
+          <Button type="button" variant="outline-secondary" className="op-back" onClick={onCancel}>
+            Keep the current workstation
           </Button>
-        ))}
+        )}
       </div>
-      {onCancel && (
-        <Button type="button" variant="link" className="mt-3" onClick={onCancel}>Keep the current workstation</Button>
-      )}
     </section>
   )
 }
 
-function JobList({
-  scan, onScanChange, onScan, scanError, search, onSearch, searching, lists, onPage, onSelect,
+function OperatorHome({
+  stationName, stationCode, canConfigure, onChangeStation,
+  scan, onScanChange, onScan, scanError, lists, onPage, onSelect, onOpenSearch,
 }) {
   return (
-    <section>
-      <Form onSubmit={onScan} className="mb-3">
-        <Form.Group controlId="scan-job">
-          <Form.Label>Job number or scan</Form.Label>
+    <div className="op-home">
+      <div className="op-home-top">
+        <section className="op-panel op-workstation" aria-labelledby="current-workstation">
+          <p id="current-workstation" className="op-kicker">Current workstation</p>
+          <div className="op-ws-body">
+            <span className="op-ws-icon" aria-hidden="true"><IconStation /></span>
+            <p className="op-ws-name">
+              {stationName}{' '}
+              <span className="op-ws-code ss-mono">({stationCode})</span>
+            </p>
+          </div>
+          {canConfigure && (
+            <button type="button" className="btn btn-outline-secondary op-change" onClick={onChangeStation}>
+              <IconSwap />
+              Change workstation
+            </button>
+          )}
+        </section>
+        <section className="op-panel op-scan" aria-labelledby="scan-heading">
+          <h2 id="scan-heading">Scan or type job number</h2>
+          <p className="op-scan-lead">Scan the job barcode, or type the job number and press Find job.</p>
+          <Form onSubmit={onScan}>
+            <div className="op-scan-row">
+              <div className="op-scan-field">
+                <span className="op-scan-icon" aria-hidden="true"><IconBarcode /></span>
+                <label className="visually-hidden" htmlFor="scan-job">Job number or scan</label>
+                <input
+                  id="scan-job"
+                  className="op-scan-input"
+                  value={scan}
+                  autoFocus
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="go"
+                  placeholder="e.g. JOB-0001"
+                  onChange={(event) => onScanChange(event.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary op-find">
+                <IconSearch />
+                Find job
+              </button>
+              <button type="button" className="btn btn-outline-secondary op-search-btn" onClick={onOpenSearch}>
+                <IconList />
+                Search jobs
+              </button>
+            </div>
+          </Form>
+          <p className="op-scan-note">
+            <IconInfo />
+            Finding a job selects it. It does not start the job.
+          </p>
+          {scanError && <Alert variant="danger" className="mb-0 mt-3">{scanError}</Alert>}
+        </section>
+      </div>
+      <JobBoard lists={lists} searching={false} onPage={onPage} onSelect={onSelect} />
+    </div>
+  )
+}
+
+function JobSearch({ search, onSearch, searching, lists, onPage, onSelect, onClose }) {
+  return (
+    <section className="op-screen">
+      <div className="op-panel op-search-panel">
+        <button type="button" className="btn btn-link op-back px-0" onClick={onClose}>Back to jobs</button>
+        <h2>Search jobs</h2>
+        <p>Search includes suspended and completed jobs. Each group shows 50 jobs at a time.</p>
+        <Form.Group className="op-field" controlId="job-search">
+          <Form.Label className="visually-hidden">Search jobs</Form.Label>
           <Form.Control
-            value={scan}
+            type="search"
+            value={search}
             autoFocus
             autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            enterKeyHint="go"
-            onChange={(event) => onScanChange(event.target.value)}
+            placeholder="Job number, product, or operation"
+            onChange={(event) => onSearch(event.target.value)}
           />
         </Form.Group>
-        <p className="small text-body-secondary mb-2">Finding a job selects it. It does not start the job.</p>
-        <Button type="submit">Find job</Button>
-      </Form>
-      {scanError && <Alert variant="danger">{scanError}</Alert>}
-      <Form.Group className="mb-3" controlId="job-search">
-        <Form.Label>Search jobs</Form.Label>
-        <Form.Control type="search" value={search} onChange={(event) => onSearch(event.target.value)} />
-      </Form.Group>
+      </div>
+      <JobBoard lists={lists} searching={searching} onPage={onPage} onSelect={onSelect} />
+    </section>
+  )
+}
+
+function JobBoard({ lists, searching, onPage, onSelect }) {
+  return (
+    <div className="op-board">
       {lists.map((list) => (
         <JobGroup
           key={list.key}
@@ -608,22 +737,28 @@ function JobList({
           onSelect={onSelect}
         />
       ))}
-    </section>
+    </div>
   )
 }
 
 function JobGroup({ title, statusKey, query, page, searching, onPage, onSelect }) {
   const jobs = pageRows(query.data)
-  const empty = searching
-    ? `No ${title.toLowerCase()} jobs match that search.`
-    : `No ${title.toLowerCase()} jobs.`
+  const count = query.data?.count
   return (
-    <section className="mb-4" aria-labelledby={`jobs-${statusKey}`}>
-      <h2 id={`jobs-${statusKey}`} className="h5">{title}</h2>
+    <section className={`op-column op-column-${statusKey}`} aria-labelledby={`jobs-${statusKey}`}>
+      <div className="op-column-head">
+        <h2 id={`jobs-${statusKey}`}>
+          <span className={`op-column-mark op-column-mark-${statusKey}`} aria-hidden="true" />
+          {title}
+        </h2>
+        {Number.isInteger(count) && (
+          <span className="op-count" data-testid={`count-${statusKey}`}>{count}</span>
+        )}
+      </div>
       {query.isPending && <Loading label={`Loading ${title.toLowerCase()} jobs`} />}
       {query.error && <ErrorAlert error={query.error} onRetry={() => query.refetch()} />}
       {!query.isPending && !query.error && (
-        <JobButtons jobs={jobs} onSelect={onSelect} empty={empty} />
+        <JobButtons jobs={jobs} onSelect={onSelect} statusKey={statusKey} searching={searching} />
       )}
       <JobPager label={title.toLowerCase()} data={query.data} page={page} onPage={onPage} />
     </section>
@@ -654,20 +789,71 @@ function JobPager({ label, data, page, onPage }) {
   )
 }
 
-function JobButtons({ jobs, onSelect, empty }) {
-  if (!jobs.length) return empty ? <p className="ss-empty">{empty}</p> : null
+const EMPTY_COPY = {
+  active: {
+    icon: <IconPlay />,
+    title: 'No active jobs',
+    text: 'Scan or type a job number above to find your job.',
+  },
+  suspended: {
+    icon: <IconPause />,
+    title: 'No suspended jobs',
+    text: 'Paused jobs will be listed here.',
+  },
+  completed: {
+    icon: <IconCheck />,
+    title: 'No completed jobs',
+    text: 'Finished jobs will be listed here.',
+  },
+}
+
+function statusTone(job) {
+  const label = statusLabel(job)
+  if (label === 'Running' || label === 'Completed') return 'good'
+  if (label === 'Downtime in progress' || label === 'Suspended' || label === 'Completed short' || label === 'Completed over plan') {
+    return 'warning'
+  }
+  if (label === 'In progress') return 'info'
+  return 'idle'
+}
+
+function EmptyColumn({ icon, title, text }) {
   return (
-    <div className="op-actions">
+    <div className="op-empty">
+      <span className="op-empty-icon" aria-hidden="true">{icon}</span>
+      <p className="op-empty-title">{title}</p>
+      {text ? <p className="op-empty-text">{text}</p> : null}
+    </div>
+  )
+}
+
+function JobButtons({ jobs, onSelect, statusKey, searching }) {
+  if (!jobs.length) {
+    const copy = searching
+      ? {
+        icon: EMPTY_COPY[statusKey].icon,
+        title: `No ${statusKey === 'active' ? 'active' : statusKey} jobs match that search.`,
+        text: 'Try another job number, product, or operation.',
+      }
+      : EMPTY_COPY[statusKey]
+    return <EmptyColumn icon={copy.icon} title={copy.title} text={copy.text} />
+  }
+  return (
+    <div className="op-job-list">
       {jobs.map((job) => (
-        <Button key={job.id} type="button" variant="outline-primary" className="op-job text-start" onClick={() => onSelect(job)}>
-          <span className="d-block fw-semibold ss-mono">{job.job_number}</span>
-          <span className="d-block small">{job.product_name} · {job.operation_name}</span>
-          <span className="d-block small">{job.station_name || 'No workstation'}</span>
-          <span className="d-block small">
+        <button key={job.id} type="button" className="op-job" onClick={() => onSelect(job)}>
+          <span className="op-job-top">
+            <span className="op-job-number ss-mono">{job.job_number}</span>
+            <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
+          </span>
+          <span className="op-job-line"><IconBox /> {job.product_name}</span>
+          <span className="op-job-line"><IconActivity /> {job.operation_name}</span>
+          <span className="op-job-line"><IconPin /> {job.station_name || 'No workstation'}</span>
+          <span className="op-job-meta">
             Planned {job.planned_quantity} · Processed {job.processed_total} · Remaining {remainingQuantity(job)}
           </span>
-          <span className="d-block small">{statusLabel(job)}</span>
-        </Button>
+          <span className="op-job-view">View <IconChevron /></span>
+        </button>
       ))}
     </div>
   )
@@ -687,7 +873,7 @@ function reasonsByDisposition(rows) {
 }
 
 function JobPanel({
-  job, mode, blocked, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
+  job, mode, blocked, canConfigure, stationLabel, onChangeStation, tab, onTab, now, account, accountFetchedAt, interruptions, interruptionsFetchedAt,
   onBack, onStart, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
   onSwitch, onReason, onRefresh,
   onRecordQuality, history, historyError, historyLoading,
@@ -707,16 +893,33 @@ function JobPanel({
     ? interruptionSeconds(openRow, { now, fetchedAt: interruptionsFetchedAt })
     : null
   return (
-    <section>
-      <Button type="button" variant="link" className="px-0" onClick={onBack}>All jobs</Button>
-      <h2 className="h3 ss-mono">{job.job_number}</h2>
-      <p className="mb-1">{job.product_name} · {job.operation_name}</p>
-      <p className="op-progress mb-1" data-testid="progress">{progressText(job)}</p>
-      {mode !== 'paused' && (
-        <p className={mode === 'active' ? 'op-status-running' : undefined}>{statusLabel(job)}</p>
-      )}
+    <section className="op-work">
+      <div className="op-work-toolbar">
+        <button type="button" className="btn btn-link op-back px-0" onClick={onBack}>All jobs</button>
+        {stationLabel && <p className="op-work-station">{stationLabel}</p>}
+        {canConfigure && (
+          <button type="button" className="btn btn-outline-secondary op-change-inline" onClick={onChangeStation}>
+            <IconSwap />
+            Change workstation
+          </button>
+        )}
+      </div>
+      <div className="op-panel op-work-card">
+        <div className="op-work-head">
+          <h2 className="ss-mono">{job.job_number}</h2>
+          <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
+        </div>
+        <p className="op-work-product">{job.product_name} · {job.operation_name}</p>
+        <p className="op-work-where">{job.station_name || 'No workstation'}</p>
+        <p className="op-progress" data-testid="progress">{progressText(job)}</p>
+        <dl className="op-figures op-figures-3">
+          <div><dt>Planned</dt><dd>{job.planned_quantity}</dd></div>
+          <div><dt>Processed</dt><dd>{job.processed_total}</dd></div>
+          <div><dt>Remaining</dt><dd>{remainingQuantity(job)}</dd></div>
+        </dl>
+      </div>
       {job.status === 'SUSPENDED' && (
-        <p>This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it. The quantity already recorded stays with it.</p>
+        <p className="op-note-block">This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it. The quantity already recorded stays with it.</p>
       )}
       {mode === 'elsewhere' && (
         <Alert variant="warning">This job is already running at another workstation.</Alert>
@@ -741,10 +944,12 @@ function JobPanel({
           {latest.reason?.name ? `, ${latest.reason.name}` : ', no reason recorded'}
         </p>
       )}
-      <div className="mb-3 d-flex gap-2">
-        <Button type="button" variant={tab === 'work' ? 'primary' : 'outline-primary'} onClick={() => onTab('work')}>Work</Button>
-        <Button type="button" variant={tab === 'quality' ? 'primary' : 'outline-primary'} onClick={() => onTab('quality')}>Quality</Button>
-        <Button type="button" variant={tab === 'history' ? 'primary' : 'outline-primary'} onClick={() => onTab('history')}>History</Button>
+      <div className="op-tabs">
+        <div className="op-tablist" role="group" aria-label="Job sections">
+          <Button type="button" variant={tab === 'work' ? 'primary' : 'outline-primary'} aria-current={tab === 'work' ? 'true' : undefined} onClick={() => onTab('work')}>Work</Button>
+          <Button type="button" variant={tab === 'quality' ? 'primary' : 'outline-primary'} aria-current={tab === 'quality' ? 'true' : undefined} onClick={() => onTab('quality')}>Quality</Button>
+          <Button type="button" variant={tab === 'history' ? 'primary' : 'outline-primary'} aria-current={tab === 'history' ? 'true' : undefined} onClick={() => onTab('history')}>History</Button>
+        </div>
         <Button type="button" variant="outline-secondary" onClick={onRefresh}>Refresh</Button>
       </div>
       {tab === 'work' && (
@@ -756,7 +961,7 @@ function JobPanel({
           )}
           {(mode === 'active' || mode === 'paused') && (
             <>
-              <div className="op-actions op-actions-row op-primary" aria-label="Production actions">
+              <div className="op-actions op-actions-row op-primary" role="group" aria-label="Production actions">
                 {mode === 'active' && (
                   <>
                     <Button type="button" variant="primary" onClick={onQuantity} disabled={blocked}>Record output</Button>
@@ -789,7 +994,7 @@ function JobPanel({
                   <Button type="button" variant="outline-primary" onClick={onReason} disabled={blocked}>Choose a reason</Button>
                 )}
               </div>
-              <div className="op-actions op-actions-row op-secondary" aria-label="Job actions">
+              <div className="op-actions op-actions-row op-secondary" role="group" aria-label="Job actions">
                 <Button type="button" variant="outline-secondary" onClick={onSuspend} disabled={blocked}>Suspend job</Button>
                 <Button type="button" variant="outline-secondary" onClick={onComplete} disabled={blocked}>Complete job</Button>
                 <Button type="button" variant="outline-secondary" onClick={onSwitch} disabled={blocked}>Switch job</Button>
@@ -802,17 +1007,22 @@ function JobPanel({
         </>
       )}
       {totals && (
-        <section className="mt-3" aria-labelledby="recorded-time-heading">
-          <h3 id="recorded-time-heading" className="h6">Recorded time</h3>
-          <p className="mb-1" data-testid="recorded-elapsed">
-            Session elapsed: {durationLabel(totals.elapsed)}
-          </p>
-          <p className="mb-1" data-testid="recorded-interruption">
-            Recorded interruption: {durationLabel(totals.interruption)}
-          </p>
-          <p className="mb-1" data-testid="recorded-net">
-            Net productive: {durationLabel(totals.net)}
-          </p>
+        <section className="op-panel op-time" aria-labelledby="recorded-time-heading">
+          <h3 id="recorded-time-heading">Recorded time</h3>
+          <dl className="op-figures op-figures-3">
+            <div>
+              <dt>Session elapsed</dt>
+              <dd data-testid="recorded-elapsed">{durationLabel(totals.elapsed)}</dd>
+            </div>
+            <div>
+              <dt>Recorded interruption</dt>
+              <dd data-testid="recorded-interruption">{durationLabel(totals.interruption)}</dd>
+            </div>
+            <div>
+              <dt>Net productive</dt>
+              <dd data-testid="recorded-net">{durationLabel(totals.net)}</dd>
+            </div>
+          </dl>
           <p className="small text-body-secondary mb-0">
             Taken from the production events. Suspended and inactive periods are not included.
             A recorded interruption is not a confirmed availability loss. Its classification stays unverified.
@@ -952,7 +1162,7 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
           This would go above the plan of {job.planned_quantity}. Confirm only if that quantity is right.
         </Alert>
       )}
-      <div className="d-flex gap-2">
+      <div className="op-dialog-actions">
         <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
         {dialog.confirm ? (
           <Button type="button" variant="warning" disabled={busy} onClick={() => submit(true)}>Confirm quantity</Button>
@@ -1046,7 +1256,7 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       {dialog.confirm && (
         <Alert variant="warning">Finishing would go above the plan of {job.planned_quantity}. Confirm only if that is right.</Alert>
       )}
-      <div className="d-flex gap-2">
+      <div className="op-dialog-actions">
         <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
         {dialog.confirm ? (
           <Button type="button" variant="warning" disabled={busy} onClick={() => submit(true)}>Confirm and complete</Button>
@@ -1103,7 +1313,7 @@ function SuspendDialog({ dialog, job, reasons, loading, error, busy, onDismiss, 
         </Form.Select>
       </Form.Group>
       {dialog.error && <Alert variant="danger">{dialog.error}</Alert>}
-      <div className="d-flex gap-2">
+      <div className="op-dialog-actions">
         <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
         <Button type="button" variant="primary" disabled={busy} onClick={submit}>Confirm suspend</Button>
       </div>
@@ -1140,7 +1350,7 @@ function SwitchDialog({ dialog, busy, onDismiss, onConfirm }) {
     <Modal open labelledBy={titleId} onDismiss={onDismiss}>
       <h1 id={titleId} className="h4">Switch job</h1>
       <p>{dialog.otherNumber} will be suspended. Start {dialog.job.job_number}?</p>
-      <div className="d-flex gap-2">
+      <div className="op-dialog-actions">
         <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
         <Button type="button" variant="primary" disabled={busy} onClick={onConfirm}>Start {dialog.job.job_number}</Button>
       </div>
