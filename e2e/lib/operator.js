@@ -215,7 +215,6 @@ export async function startJob(page) {
   await expect(start).toBeEnabled({ timeout: 15_000 })
   await start.click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })
-  const pause = page.getByRole('button', { name: 'Report downtime' })
   await expect(dialog.or(pause)).toBeVisible()
   if (await dialog.isVisible()) {
     await page.locator('dialog').getByRole('button', { name: /^Start / }).click()
