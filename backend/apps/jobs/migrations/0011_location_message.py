@@ -40,6 +40,9 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name="locationmessage",
-            index=models.Index(fields=["workstation", "-created_at"]),
+            index=models.Index(
+                fields=["workstation", "-created_at"],
+                name="jobs_locati_worksta_4c9293_idx",
+            ),
         ),
     ]
