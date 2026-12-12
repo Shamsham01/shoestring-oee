@@ -100,7 +100,12 @@ export async function openWorkTab(page) {
     await back.click()
     return
   }
-  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  const legacy = page.getByRole('button', { name: 'Work', exact: true })
+  if (await legacy.isVisible().catch(() => false)) {
+    await legacy.click()
+    return
+  }
+  await page.getByRole('tab', { name: 'Jobs & Schedule' }).click()
 }
 
 /** End an open downtime stop (cockpit or legacy job panel). */
@@ -208,18 +213,21 @@ export async function ensureShiftStarted(page) {
 
 export async function startJob(page) {
   const pause = page.getByRole('button', { name: 'Report downtime' })
-  if (await pause.isVisible().catch(() => false)) return
+  const downtimeOpen = await pause.isVisible().catch(() => false)
+  if (downtimeOpen && await pause.isEnabled().catch(() => false)) return
 
   await ensureShiftStarted(page)
+  const resume = page.getByRole('button', { name: 'Resume job' })
   const start = page.getByRole('button', { name: 'Start', exact: true })
-  await expect(start).toBeEnabled({ timeout: 15_000 })
-  await start.click()
+  const starter = await resume.isVisible().catch(() => false) ? resume : start
+  await expect(starter).toBeEnabled({ timeout: 15_000 })
+  await starter.click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })
   await expect(dialog.or(pause)).toBeVisible()
   if (await dialog.isVisible()) {
     await page.locator('dialog').getByRole('button', { name: /^Start / }).click()
   }
-  await expect(pause).toBeVisible()
+  await expect(pause).toBeEnabled()
 }
 
 export async function saveQuantity(page, digits, { method = 'ADDITIONAL', confirm = false } = {}) {

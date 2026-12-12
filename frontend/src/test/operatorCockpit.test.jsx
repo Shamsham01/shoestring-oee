@@ -204,6 +204,30 @@ describe('OperatorCockpit', () => {
     expect(screen.queryByTestId('target-learning-pill')).not.toBeInTheDocument()
   })
 
+  it('explains a missing standard pace instead of leaving the Std lane blank', () => {
+    renderCockpit()
+    expect(screen.getByTestId('std-lane-note')).toHaveTextContent('No approved standard')
+    const panel = performancePanel()
+    panel.performance.eta_at_standard = {
+      available: false,
+      reason: 'no_planned_production_time',
+      finish_at: null,
+    }
+    renderCockpit({ performancePanel: panel })
+    expect(screen.getAllByTestId('std-lane-note').at(-1)).toHaveTextContent('No shift calendar')
+  })
+
+  it('shows the frozen-time notice and an All jobs control when a job is suspended', async () => {
+    const onBack = vi.fn()
+    renderCockpit({ mode: 'suspended', onBack })
+    expect(screen.getByTestId('suspended-status')).toHaveTextContent(
+      'This job is suspended. Recorded time stays as it was until the job is started again.',
+    )
+    expect(screen.getByText(/Start this job to resume it/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'All jobs' }))
+    expect(onBack).toHaveBeenCalled()
+  })
+
   it('puts pace rates and inline ETA on the race track', () => {
     const panel = performancePanel()
     panel.performance.performance.operating_minutes = 50

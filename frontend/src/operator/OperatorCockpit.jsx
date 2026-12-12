@@ -145,6 +145,14 @@ function ParetoChart({
   )
 }
 
+function stdLaneNote(stdEta) {
+  if (stdEta?.available) return ''
+  if (!stdEta?.reason || stdEta.reason === 'learning' || stdEta.reason === 'no_approved_standard') {
+    return 'No approved standard'
+  }
+  return REASONS[stdEta.reason] || 'Standard pace unavailable'
+}
+
 function CockpitEtaTrack({ result, liveRefreshing, unit, learningCardActive = false }) {
   const race = computeRaceMetrics(result)
   const {
@@ -167,7 +175,7 @@ function CockpitEtaTrack({ result, liveRefreshing, unit, learningCardActive = fa
   const showActual = actualPct != null
   const pillTone = actualStatus === 'behind' ? 'behind' : 'ahead'
   const deltaDisplay = deltaLabel?.replace('ahead', 'ahead').replace('behind', 'behind')
-  const noStandardNote = !standardRate ? 'No standard rate' : ''
+  const stdNote = stdLaneNote(race.stdEta)
 
   return (
     <section className="op-cockpit-eta" data-testid="eta-race-track" data-state={trackMuted ? 'muted' : 'ready'}>
@@ -195,7 +203,7 @@ function CockpitEtaTrack({ result, liveRefreshing, unit, learningCardActive = fa
           etaPrefix="Std ETA"
           etaText={stdEtaText}
           muted={trackMuted}
-          inlineNote={noStandardNote}
+          inlineNote={stdNote}
           dataCar="standard"
         />
         <EtaLane
@@ -239,6 +247,11 @@ function EtaLane({
         )}
       </div>
       <div className={`op-cockpit-eta-track${muted ? ' is-muted' : ''}`}>
+        {inlineNote && !etaInside && (
+          <span className="op-cockpit-eta-inline-note op-cockpit-eta-track-note" data-testid="std-lane-note">
+            {inlineNote}
+          </span>
+        )}
         {showCar && (
           <span
             className="op-cockpit-eta-trail"
@@ -266,7 +279,7 @@ function EtaLane({
         </span>
       </div>
       <span className="op-cockpit-eta-pin op-cockpit-eta-inline-eta ss-mono tabular-nums">
-        {etaInside || (inlineNote ? <span className="op-cockpit-eta-inline-note">{inlineNote}</span> : null)}
+        {etaInside}
       </span>
     </div>
   )
@@ -460,6 +473,11 @@ export default function OperatorCockpit({
         onRefresh={onRefresh}
       />
       <CockpitShiftToast message={shiftNoticeMessage} onDismiss={clearShiftNotice} />
+      {mode === 'suspended' && (
+        <p className="op-cockpit-alert op-cockpit-alert-suspended" role="status" data-testid="suspended-status">
+          This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it.
+        </p>
+      )}
       {shiftProps?.coverage?.unattended && job.status !== 'COMPLETED'
         && shiftProps.coverage.job?.status !== 'COMPLETED' && (
         <div className="op-cockpit-alert op-cockpit-alert-unattended" role="status">
@@ -671,9 +689,6 @@ export default function OperatorCockpit({
                 + Record output
               </Button>
             )}
-            {mode === 'suspended' && (
-              <p className="op-cockpit-suspend-hint">Start this job to resume it. Recorded quantity stays with the job.</p>
-            )}
             <div className="op-cockpit-action-grid">
               {mode === 'paused' ? (
                 <Button type="button" className="op-cockpit-btn-downtime-live" onClick={onResume} disabled={blocked}>
@@ -775,7 +790,7 @@ function suspendReasonTag(job, history) {
 }
 
 function CommandBar({
-  job, mode, pauseSeconds, history, historyCount, onHistory, historyActive, onRefresh,
+  job, mode, pauseSeconds, history, historyCount, onHistory, historyActive, onRefresh, onBack,
 }) {
   const reason = mode === 'suspended' || job.status === 'SUSPENDED' ? suspendReasonTag(job, history) : ''
   const identity = [job.job_number, job.product_name].filter(Boolean).join(' · ')
@@ -783,6 +798,11 @@ function CommandBar({
     <header className="op-cockpit-command" data-testid="cockpit-command-bar">
       <h2 className="visually-hidden">{job.job_number}</h2>
       <motion className="op-cockpit-command-left">
+        {onBack && (
+          <button type="button" className="btn btn-link op-back op-cockpit-back px-0" onClick={onBack}>
+            All jobs
+          </button>
+        )}
         <span className="op-cockpit-job-id ss-mono tabular-nums" title={identity}>{identity}</span>
         <StatusBadge tone={statusTone(job, mode)}>
           {cockpitStatusLabel(job, mode, pauseSeconds)}
@@ -795,7 +815,7 @@ function CommandBar({
           variant="outline-secondary"
           className="op-cockpit-pill"
           onClick={onHistory}
-          aria-label="History"
+          aria-label={historyActive ? 'Back to work' : 'History'}
         >
           {historyActive ? 'Back to work' : `History (${historyCount ?? 0})`}
         </Button>

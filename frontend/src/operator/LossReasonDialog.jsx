@@ -44,18 +44,23 @@ export default function LossReasonDialog({
 
   useEffect(() => {
     if (!dialog) return
+    const stops = dialog.stops || []
+    const events = dialog.events || []
     setReasonId('')
     setLocalError('')
     if (dialog.kind === 'downtime') {
-      const initial = pauseStops.length === 1 ? pauseStops[0].pause_event_id : ''
+      const initial = stops.length === 1 ? stops[0].pause_event_id : ''
       setSelectedPause(initial)
       setSelectedScrap('')
     } else {
-      const initial = scrapEvents.length === 1 ? scrapEvents[0].event_id : ''
+      const initial = events.length === 1 ? events[0].event_id : ''
       setSelectedScrap(initial)
       setSelectedPause('')
     }
-  }, [dialog, pauseStops, scrapEvents])
+    // Reset only when the dialog itself opens or is replaced. Derived
+    // `stops || []` / `events || []` are new arrays every render and would
+    // wipe a reason the operator just picked.
+  }, [dialog])
 
   if (!dialog) return null
 

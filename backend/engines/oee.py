@@ -450,10 +450,15 @@ def resolve_standard(standards: tuple[Standard, ...], product_id: str, operation
 def eta_at_standard(as_of: datetime, remaining: tuple[Remaining, ...],
                     standards: tuple[Standard, ...],
                     future_planned: tuple[Span, ...]) -> Estimate:
-    """Remaining quantity at the approved standard, walked onto the calendar.
+    """Remaining quantity at the approved standard.
 
-    Breaks are the gaps between planned-production spans. Absent with reason
-    ``learning`` when any remaining quantity has no approved standard.
+    When future planned spans cover the remaining run, the finish walks those
+    spans and breaks are the gaps between them. When an approved standard
+    exists and remaining time is still positive but those spans do not cover
+    it (outside shift hours, a weekend, or no calendar ahead), the finish is
+    ``as_of`` plus that standard time — the same wall-clock fallback as
+    ``eta_at_current_pace``. Absent with reason ``learning`` when any remaining
+    quantity has no approved standard.
     """
 
     pending = tuple(row for row in remaining if row.quantity > 0)
@@ -467,6 +472,8 @@ def eta_at_standard(as_of: datetime, remaining: tuple[Remaining, ...],
             return Estimate("eta_at_standard", False, LEARNING, None, None, False)
         need_ms += row.quantity * version.cycle_milliseconds
     finish = _project(as_of, need_ms, future_planned)
+    if finish is None and need_ms > 0:
+        finish = as_of + timedelta(milliseconds=need_ms)
     if finish is None:
         return Estimate(
             "eta_at_standard", False, NO_PLANNED_PRODUCTION_TIME, None, None, False)
@@ -479,9 +486,10 @@ def eta_at_current_pace(as_of: datetime, remaining_quantity: int, done: int,
                         future_planned: tuple[Span, ...] = ()) -> Estimate:
     """Remaining quantity at the run's average rate. Downtime is already out.
 
-    When ``future_planned`` spans are supplied, the finish is projected onto
-    that calendar the same way as ``eta_at_standard``. Otherwise the finish is
-    ``as_of`` plus productive wall time. Absent when nothing has been produced.
+    When ``future_planned`` spans cover the remaining run, the finish is
+    projected onto that calendar the same way as ``eta_at_standard``. When they
+    do not, or none are supplied, the finish is ``as_of`` plus productive wall
+    time. Absent when nothing has been produced.
     """
 
     if done <= 0:

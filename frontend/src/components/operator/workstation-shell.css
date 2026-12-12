@@ -37,10 +37,10 @@
   position: relative;
   flex: none;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  height: var(--ss-op-bar);
+  height: auto;
   min-height: var(--ss-op-bar);
   padding: 0 14px;
   border-bottom: 1px solid var(--ss-border);
@@ -87,6 +87,8 @@
 .op-ws-header .op-shift-bar {
   flex: 1 1 auto;
   min-width: 0;
+  height: var(--ss-op-bar);
+  max-height: var(--ss-op-bar);
   margin: 0;
   padding: 0;
   border: 0;
@@ -95,6 +97,37 @@
   flex-direction: row;
   align-items: center;
   gap: 8px;
+  overflow: hidden;
+}
+
+/* Alerts sit in normal flow under the 44px bar. They must not be taken out
+   of flow: an absolute banner over the job list steals clicks from All jobs. */
+.op-ws-header > .op-ws-banners {
+  order: 10;
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0 0 6px;
+  position: static;
+}
+
+.op-ws-banners .op-unattended,
+.op-ws-banners .op-reconcile,
+.op-ws-banners .op-shift-alert,
+.op-ws-banners .op-shift-bar-hint,
+.op-ws-banners .op-shift-error {
+  position: static;
+  max-width: none;
+  z-index: auto;
+}
+
+.op-ws-banners .op-unattended,
+.op-ws-banners .op-reconcile {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8125rem;
+  line-height: 1.35;
 }
 
 .op-ws-header .op-shift-bar-row {
@@ -112,14 +145,6 @@
   text-overflow: ellipsis;
 }
 
-.op-ws-header .op-shift-alert,
-.op-ws-header .op-shift-bar-hint {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 14px;
-  z-index: 3;
-  max-width: min(36rem, calc(100% - 28px));
-}
 
 .op-ws-header .slide-switcher {
   flex: 0 1 auto;

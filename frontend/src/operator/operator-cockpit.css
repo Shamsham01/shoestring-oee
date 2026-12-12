@@ -211,6 +211,23 @@
   flex-wrap: wrap;
 }
 
+.op-cockpit-alert-suspended {
+  margin-top: 8px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.op-cockpit-command .op-cockpit-back {
+  flex: none;
+  min-height: 28px;
+  min-block-size: 28px;
+  height: 28px;
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
 .op-cockpit-alert-join {
   flex-shrink: 0;
   min-block-size: 32px;
@@ -615,6 +632,18 @@
   color: var(--ss-caption-color);
   line-height: 1.2;
   white-space: normal;
+}
+
+.op-cockpit-eta-track-note {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .op-cockpit-eta-pin,
