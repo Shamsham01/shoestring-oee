@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -646,7 +646,7 @@ describe('operator screen', () => {
           available: true, numerator, denominator,
         })
         return json(200, {
-          workstations: [{
+          workstations: world.overviewWorkstations || [{
             id: 'st-1',
             name: 'Bench 1',
             code: 'ST-01',
@@ -658,14 +658,14 @@ describe('operator screen', () => {
         })
       }
       if (pathname === '/api/v1/interruptions/summary/') {
-        return json(200, {
+        return json(200, world.interruptionSummary || {
           by_reason: [{
             id: 'reason-wait', code: 'WAIT', name: 'Waiting for material', seconds: 180, count: 2,
           }],
         })
       }
       if (pathname === '/api/v1/quality/summary/') {
-        return json(200, { by_reason: [] })
+        return json(200, world.qualitySummary || { by_reason: [] })
       }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
@@ -947,6 +947,125 @@ describe('operator screen', () => {
     expect(screen.getByRole('heading', { name: 'Downtime by reason' })).toBeInTheDocument()
     expect(screen.getByTestId('ws-downtime')).toHaveTextContent('Waiting for material')
     expect(screen.getByRole('link', { name: 'Full history' })).toHaveAttribute('href', '/operator/history')
+    expect(document.getElementById('operator-rail')).toHaveAttribute('hidden')
+  })
+
+  it('gives workstation analytics the full width and Pareto order', async () => {
+    currentUser = SUPERVISOR
+    running()
+    world.overviewWorkstations = [{
+      id: 'st-1',
+      name: 'Bench 1',
+      code: 'ST-01',
+      oee: {
+        available: false, numerator: null, denominator: null,
+        reason: 'no_approved_standard', reason_label: 'No approved standard',
+      },
+      availability: {
+        available: true, numerator: 72, denominator: 90,
+        planned_minutes: 90, operating_minutes: 72, verified_loss_minutes: 18,
+      },
+      performance: {
+        available: false, numerator: null, denominator: null,
+        reason: 'learning', reason_label: 'Still in learning',
+      },
+      quality: { available: true, numerator: 9, denominator: 10 },
+    }]
+    world.interruptionSummary = {
+      by_reason: [
+        { id: 'u', name: 'Unclassified', seconds: 60, count: 1 },
+        { id: 'break', name: 'Short personal break', seconds: 24 * 60, count: 2 },
+        { id: 'fault', name: 'Equipment fault', seconds: 6 * 60, count: 2 },
+        { id: 'instr', name: 'Waiting for instructions', seconds: 60, count: 3 },
+        { id: 'mat', name: 'Waiting for material', seconds: 21 * 60, count: 4 },
+        { id: 'qual', name: 'Quality investigation', seconds: 11 * 60, count: 1 },
+      ],
+    }
+    world.qualitySummary = {
+      by_reason: [
+        { reason: 'r1', name: 'Surface scratch', disposition: 'FIRST_PASS_SCRAP', quantity: 2 },
+        { reason: 'r2', name: 'Wrong component', disposition: 'FIRST_PASS_SCRAP', quantity: 9 },
+        { reason: 'r3', name: 'Dimensional', disposition: 'REWORK_SCRAP', quantity: 9 },
+        { reason: 'r4', name: 'Fit issue', disposition: 'REWORK_REQUIRED', quantity: 1 },
+        { reason: 'r5', name: 'Assembly defect', disposition: 'REWORK_REQUIRED', quantity: 4 },
+      ],
+    }
+    world.operatorPanel = {
+      shift: {
+        hourly: [
+          {
+            label: '09:00',
+            start: '2026-12-09T09:00:00.000Z',
+            availability: { operating_minutes: 40, verified_loss_minutes: 20, planned_minutes: 60 },
+            oee: { available: true, numerator: 1, denominator: 2 },
+          },
+          {
+            label: '10:00',
+            start: '2026-12-09T10:00:00.000Z',
+            availability: { operating_minutes: 50, verified_loss_minutes: 10, planned_minutes: 60 },
+            oee: { available: true, numerator: 7, denominator: 10 },
+          },
+        ],
+        bars: {
+          downtime: { planned_minutes: 120, operating_minutes: 90, verified_loss_minutes: 30 },
+        },
+      },
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'Workstation Analytics' }))
+    expect(await screen.findByTestId('workstation-analytics')).toBeInTheDocument()
+    expect(document.getElementById('operator-rail')).toHaveAttribute('hidden')
+    expect(screen.queryByRole('button', { name: 'Events' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Hide events' })).not.toBeInTheDocument()
+
+    expect(screen.getByTestId('ws-oee')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('ws-oee')).toHaveTextContent('No approved standard')
+    expect(screen.getByTestId('ws-performance')).toHaveTextContent('Still in learning')
+    expect(screen.getByTestId('ws-availability')).toHaveTextContent('80%')
+    expect(screen.getByTestId('ws-availability')).toHaveTextContent('72 of 90 min planned')
+    expect(screen.getByTestId('ws-quality')).toHaveTextContent('90%')
+    expect(screen.getByTestId('ws-quality')).toHaveTextContent('9 / 10')
+
+    const time = screen.getByTestId('ws-time-split')
+    expect(time).toHaveTextContent('72m')
+    expect(time).toHaveTextContent('18m')
+    expect(time).toHaveTextContent('90m')
+    expect(time).toHaveTextContent('Today')
+
+    const hours = screen.getByTestId('ws-shift-hours')
+    expect([...hours.querySelectorAll('.ws-hour-label')].map((node) => node.textContent)).toEqual(['09:00', '10:00'])
+
+    const downtime = screen.getByTestId('ws-downtime')
+    expect([...downtime.querySelectorAll('.ws-bar-label')].map((node) => node.textContent)).toEqual([
+      'Short personal break',
+      'Waiting for material',
+      'Quality investigation',
+      'Equipment fault',
+      'Waiting for instructions',
+      'Unclassified',
+    ])
+    const scrap = screen.getByTestId('ws-scrap')
+    expect([...scrap.querySelectorAll('.ws-bar-label')].map((node) => node.textContent)).toEqual([
+      'Dimensional',
+      'Wrong component',
+      'Surface scratch',
+    ])
+    expect(scrap).not.toHaveTextContent('Assembly defect')
+    const rework = screen.getByTestId('ws-rework')
+    expect([...rework.querySelectorAll('.ws-bar-label')].map((node) => node.textContent)).toEqual([
+      'Assembly defect',
+      'Fit issue',
+    ])
+
+    const jobs = screen.getByRole('table', { name: 'Recent jobs at this workstation' })
+    expect(within(jobs).getByText('Running')).toBeInTheDocument()
+    expect(within(jobs).getByRole('columnheader', { name: 'Planned' })).toBeInTheDocument()
+    expect(within(jobs).getByRole('columnheader', { name: 'Processed' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Live Cockpit' }))
+    expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
+    expect(document.getElementById('operator-rail')).not.toHaveAttribute('hidden')
   })
 
   it('groups running actions above suspend and complete', async () => {

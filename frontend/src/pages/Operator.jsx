@@ -822,7 +822,7 @@ export default function Operator() {
               labels={WORKSTATION_LABELS}
               onIndexChange={setPanelIndex}
             />
-            {!railWide && panelIndex !== 0 && (
+            {!railWide && panelIndex === 1 && (
               <button
                 type="button"
                 className="btn btn-outline-secondary op-rail-toggle"
@@ -834,7 +834,7 @@ export default function Operator() {
               </button>
             )}
           </header>
-          <div className={`op-ws-stage${panelIndex === 0 ? ' op-ws-stage-jobs' : ''}`}>
+          <div className={`op-ws-stage${panelIndex === 0 ? ' op-ws-stage-jobs' : ''}${panelIndex === 2 ? ' op-ws-stage-analytics' : ''}`}>
             <SlideTrack
               index={panelIndex}
               onIndexChange={setPanelIndex}
@@ -1073,15 +1073,16 @@ export default function Operator() {
                     stationCode={stationCode}
                     jobs={recentJobs}
                     canReview={canConfigure}
+                    jobId={selectedId || detail?.current_session?.job || recentJobs[0]?.id || null}
                   />
                 )}
               </div>
             </SlideTrack>
             <aside
               id="operator-rail"
-              className={`op-ws-rail${panelIndex === 0 || (!railWide && !railOpen) ? ' is-collapsed' : ''}`}
+              className={`op-ws-rail${panelIndex === 1 && (railWide || railOpen) ? '' : ' is-collapsed'}`}
               aria-label="Location chat and shift events"
-              hidden={panelIndex === 0 || (!railWide && !railOpen)}
+              hidden={panelIndex !== 1 || (!railWide && !railOpen)}
             >
               <h2 className="visually-hidden">Shift and latest events</h2>
               <LocationChat
