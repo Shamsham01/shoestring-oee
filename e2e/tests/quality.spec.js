@@ -114,7 +114,7 @@ record_disposition(
 )
 print(json.dumps({"ok": True}))
 `)
-  await page.reload()
+  await findJob(page, 'E2E-QUAL-REWORK')
   await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
   await recordQuality(page, {
     button: 'Rework scrap', digits: '1', reason: 'Failed inspection', save: 'Confirm rework scrap',
@@ -165,7 +165,7 @@ record_disposition(
 )
 print(json.dumps({"ok": True}))
 `)
-  await page.reload()
+  await findJob(page, 'E2E-QUAL-LEFT')
   await expect(page.getByTestId('quality-first-pass')).toHaveText('5')
   await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
   await expect(page.getByTestId('quality-rates')).toContainText('Not available')
