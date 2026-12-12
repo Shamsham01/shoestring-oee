@@ -106,7 +106,7 @@ from datetime import datetime, UTC
 job = ProductionJob.objects.get(job_number="E2E-QUAL-REWORK")
 user = get_user_model().objects.get(username="e2e-op")
 station = Station.objects.get(code="ST-01")
-reason = ReasonCode.objects.filter(code="ASM").first()
+reason = ReasonCode.objects.get(kind="REWORK", code="ASM")
 record_disposition(
     actor=Actor(user=user), idempotency_key=uuid.uuid4().hex, job_id=job.pk,
     station_id=station.pk, command="rework_required", quantity=2, reason_id=reason.pk,
@@ -157,7 +157,7 @@ from datetime import datetime, UTC
 job = ProductionJob.objects.get(job_number="E2E-QUAL-LEFT")
 user = get_user_model().objects.get(username="e2e-op")
 station = Station.objects.get(code="ST-01")
-reason = ReasonCode.objects.filter(code="ASM").first()
+reason = ReasonCode.objects.get(kind="REWORK", code="ASM")
 record_disposition(
     actor=Actor(user=user), idempotency_key=uuid.uuid4().hex, job_id=job.pk,
     station_id=station.pk, command="rework_required", quantity=3, reason_id=reason.pk,
