@@ -952,7 +952,10 @@ export default function Operator() {
                 type: 'suspend', reasonId: '', reasonText: '', error: '', occurredAt: clock.now().toISOString(),
               })}
               onScrap={() => setWorkQuality('scrap')}
-              onRework={() => setWorkQuality('rework_required')}
+              onRework={() => {
+                const account = qualityQuery.data
+                setWorkQuality(account && goodByDefault(account) ? 'rework_completed' : 'rework_required')
+              }}
               onReworkAccepted={() => setWorkQuality('rework_accepted')}
               onReworkScrap={() => setWorkQuality('rework_scrap')}
               onFirstPassAccepted={() => setWorkQuality('first_pass_accepted')}
@@ -1677,7 +1680,9 @@ function JobPanel({
   performancePanel, performanceFailed, performanceLiveRefreshing, performanceScope, onPerformanceScope,
   shiftProps,
 }) {
-  const reworkAction = QUALITY_ACTIONS.rework_required
+  const reworkAction = QUALITY_ACTIONS[
+    quality && goodByDefault(quality) ? 'rework_completed' : 'rework_required'
+  ]
   const explicitPolicy = quality && !goodByDefault(quality)
   const showReworkOutcomes = Boolean(
     quality?.rework_unresolved > 0

@@ -1387,12 +1387,12 @@ describe('operator screen', () => {
     const user = await openJob()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Record rework' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'Record rework' }))
-    expect(screen.getByRole('heading', { name: 'Rework required' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Record rework' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'First-pass accepted' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '2', exact: true }))
     await user.selectOptions(screen.getByLabelText('Reason'), 'Assembly defect')
-    await user.click(screen.getByRole('button', { name: 'Save rework required' }))
-    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/rework-required/'))).toBe(true))
+    await user.click(screen.getByRole('button', { name: 'Save rework' }))
+    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/rework-completed/'))).toBe(true))
     expect(posts[0].body).toMatchObject({
       workstation: 'st-1', job: 'job-1', quantity: 2, reason: 'rework-1',
     })
@@ -1637,9 +1637,9 @@ describe('operator screen', () => {
     await user.click(screen.getByRole('button', { name: 'Record rework' }))
     await user.click(screen.getByRole('button', { name: '1', exact: true }))
     await user.selectOptions(screen.getByLabelText('Reason'), 'Assembly defect')
-    await user.click(screen.getByRole('button', { name: 'Save rework required' }))
-    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/rework-required/'))).toBe(true))
-    const rework = posts.find((post) => post.url.includes('/quality/rework-required/'))
+    await user.click(screen.getByRole('button', { name: 'Save rework' }))
+    await waitFor(() => expect(posts.some((post) => post.url.includes('/quality/rework-completed/'))).toBe(true))
+    const rework = posts.find((post) => post.url.includes('/quality/rework-completed/'))
     expect(rework.body).toMatchObject({
       workstation: 'st-1', job: 'job-1', quantity: 1, reason: 'rework-1',
     })

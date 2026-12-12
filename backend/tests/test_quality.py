@@ -25,6 +25,7 @@ from engines.quality import (
     account_good_by_default,
     allocate,
     allocate_completed_rework,
+    good_by_default_rework_required_from_events,
 )
 
 NOW = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
@@ -122,6 +123,15 @@ def test_explicit_account_keeps_first_pass_yield_while_rework_is_still_open():
     assert body["first_pass_yield"] == {"numerator": 106, "denominator": 109}
     assert "rework_outcome_pending" in body["flags"]
     assert body["rework_unresolved"] == 2
+
+
+def test_good_by_default_rework_required_from_mixed_event_history():
+    assert good_by_default_rework_required_from_events(
+        rework_required_events=2, rework_accepted=4, rework_completed=3) == 5
+    body = account_good_by_default(Counts(
+        processed=10, rework_required=5, rework_accepted=4, rework_scrap=1))
+    assert "rework_outcomes_exceed_rework_required" not in body["flags"]
+    assert body["rework_unresolved"] == 0
 
 
 def test_completed_rework_moves_both_counters_and_does_not_increase_processed():
@@ -618,3 +628,29 @@ def test_good_by_default_is_stamped_on_new_jobs_and_leaves_history_alone(site, m
     assert by_code[GOOD_BY_DEFAULT]["final_good"] == 3
     assert by_code[GOOD_BY_DEFAULT]["processed"] == 4
     assert QualityPolicy.objects.filter(code=EXPLICIT).count() >= 2
+
+
+@pytest.mark.django_db
+def test_quality_summary_counts_mixed_legacy_and_one_step_rework(site, make_user):
+    from rest_framework.test import APIClient
+
+    from apps.quality.policy import GOOD_BY_DEFAULT, select_policy
+
+    select_policy(GOOD_BY_DEFAULT)
+    operator, _operator_user, supervisor_user, station, job, _session = _running(
+        site, make_user, "MIX", planned=10)
+    rework = _reason(site, "REWORK", "ASMX", ["REWORK_REQUIRED"])
+    _record(operator, job, station, "rework_required", 2, rework)
+    _record(operator, job, station, "rework_accepted", 1)
+    _record(operator, job, station, "rework_completed", 2, rework)
+    projected = account_of(job)
+    assert projected["rework_required"] == 4
+    assert projected["rework_accepted"] == 3
+    assert "rework_outcomes_exceed_rework_required" not in projected["flags"]
+
+    client = APIClient()
+    client.force_login(supervisor_user)
+    summary_body = client.get("/api/v1/quality/summary/", {"job": str(job.pk)}).json()
+    assert summary_body["rework_required"] == 4
+    assert summary_body["rework_accepted"] == 3
+    assert "rework_outcomes_exceed_rework_required" not in summary_body["flags"]
