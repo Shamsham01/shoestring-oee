@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
-import { asOperator, expectProgress } from '../lib/operator.js'
+import { asOperator, ensureShiftStarted, expectProgress } from '../lib/operator.js'
 
 test('scanning an item barcode accepts a planned quantity before start', async ({ page }) => {
   await asOperator(page)
@@ -13,7 +13,10 @@ test('scanning an item barcode accepts a planned quantity before start', async (
     response.request().method() === 'POST' && response.url().includes('/jobs/from-scan/')
   ))
   await page.getByTestId('planned-quantity').fill('25')
-  await page.getByRole('button', { name: 'Create and start' }).click()
+  await ensureShiftStarted(page)
+  const createAndStart = page.getByRole('button', { name: 'Create and start' })
+  await expect(createAndStart).toBeEnabled()
+  await createAndStart.click()
   const response = await created
   const body = await response.json()
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()

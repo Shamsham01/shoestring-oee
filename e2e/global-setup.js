@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ensureE2eShiftCalendar } from './lib/calendar.js'
 import { manage } from './lib/stack.js'
 
 const seed = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'seed.py'), 'utf8')
@@ -9,6 +10,8 @@ export default function globalSetup() {
   const password = process.env.E2E_PASSWORD
   if (!password) throw new Error('E2E_PASSWORD is not set')
   manage(['load_example_site'])
+  const calendar = ensureE2eShiftCalendar()
+  console.log('E2E_CALENDAR', calendar)
   for (const [username, role] of [
     ['e2e-sup', 'supervisor'],
     ['e2e-op', 'operator'],

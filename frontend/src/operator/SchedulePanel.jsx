@@ -70,7 +70,7 @@ function ScheduleRow({ entry, index, count, busy, onOpen, onMove, onRemove }) {
 }
 
 export default function SchedulePanel({
-  schedule, loading, error, onRetry, busy, station,
+  schedule, loading, error, onRetry, busy, startNextBlocked = false, station,
   onOpen, onStartNext, onMove, onRemove,
 }) {
   const entries = schedule?.entries || []
@@ -103,7 +103,7 @@ export default function SchedulePanel({
           type="button"
           variant="success"
           className="op-schedule-next"
-          disabled={busy}
+          disabled={busy || startNextBlocked}
           onClick={() => onStartNext(next)}
         >
           Start next {next.job.job_number}

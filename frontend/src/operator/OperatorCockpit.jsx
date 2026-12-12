@@ -467,7 +467,8 @@ export default function OperatorCockpit({
         onRefresh={onRefresh}
       />
       <CockpitShiftToast message={shiftNoticeMessage} onDismiss={clearShiftNotice} />
-      {shiftProps?.coverage?.unattended && (
+      {shiftProps?.coverage?.unattended && job.status !== 'COMPLETED'
+        && shiftProps.coverage.job?.status !== 'COMPLETED' && (
         <div className="op-cockpit-alert op-cockpit-alert-unattended" role="status">
           <span>
             Unattended production. No operator has joined

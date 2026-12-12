@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import { ensureE2eShiftCalendar, ensureE2eShiftCalendarViaApi } from './calendar.js'
 
 export const ST01 = 'Line A1 bench (ST-01)'
 export const ST02 = 'Line A2 bench (ST-02)'
@@ -66,6 +67,7 @@ export async function asOperator(page, label = ST01) {
   await signIn(page, 'e2e-op')
   await expect(page.getByRole('button', { name: 'Change workstation' })).toHaveCount(0)
   await expect(page.getByText(label)).toBeVisible()
+  await ensureShiftStarted(page)
 }
 
 /** The job row, not the Add button that also names the job. */
@@ -131,10 +133,88 @@ export async function expectRunOeeNotReady(page) {
   }
 }
 
+async function refreshShiftSuggestion(page) {
+  let result = ensureE2eShiftCalendar()
+  if (result.status !== 'ok') {
+    result = await ensureE2eShiftCalendarViaApi(page)
+  }
+  if (result.action === 'ensured' || result.status === 'still_blocked') {
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: 'Operator' })).toBeVisible()
+  }
+  return result
+}
+
+async function operatorHasOpenShift(page, username = 'e2e-op') {
+  const stations = await page.request.get('/api/v1/stations/?page_size=100')
+  if (!stations.ok()) return false
+  const list = (await stations.json()).results || []
+  const station = list.find((row) => row.code === 'ST-01') || list[0]
+  if (!station) return false
+  const coverage = await page.request.get(
+    `/api/v1/participation/coverage/?workstation=${station.id}`,
+  )
+  if (!coverage.ok()) return false
+  const body = await coverage.json()
+  return (body.intervals || []).some(
+    (row) => !row.ended_at && row.operator?.username === username,
+  )
+}
+
+async function alreadyOnShift(page) {
+  if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return true
+  if (await page.getByRole('button', { name: 'End shift / Handover' }).isVisible().catch(() => false)) {
+    return true
+  }
+  return operatorHasOpenShift(page)
+}
+
+export async function ensureShiftStarted(page) {
+  if (await alreadyOnShift(page)) return
+
+  const gate = page.getByRole('button', { name: /^Start shift \(/ })
+  const legacy = page.getByRole('button', { name: 'Start my shift', exact: true })
+  const plainStart = page.getByRole('button', { name: 'Start shift', exact: true })
+  const pill = page.getByTestId('shift-command-pill').getByRole('button', { name: /^Start shift$/ })
+  const onShift = page.getByText(/On shift:/)
+
+  const anyStartVisible = async () => (
+    (await onShift.isVisible().catch(() => false))
+    || (await gate.isVisible().catch(() => false))
+    || (await legacy.isVisible().catch(() => false))
+    || (await plainStart.isVisible().catch(() => false))
+    || (await pill.isVisible().catch(() => false))
+  )
+
+  if (!(await anyStartVisible())) {
+    await refreshShiftSuggestion(page)
+  }
+
+  await expect.poll(anyStartVisible, { timeout: 30_000 }).toBe(true)
+  if (await alreadyOnShift(page)) return
+
+  if (await gate.isVisible().catch(() => false)) {
+    await gate.first().click()
+  } else if (await legacy.isVisible().catch(() => false)) {
+    await legacy.first().click()
+  } else if (await plainStart.isVisible().catch(() => false)) {
+    await plainStart.first().click()
+  } else {
+    await pill.first().click()
+  }
+
+  await expect.poll(async () => alreadyOnShift(page), { timeout: 15_000 }).toBe(true)
+}
+
 export async function startJob(page) {
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
-  const dialog = page.getByRole('heading', { name: 'Switch job' })
   const pause = page.getByRole('button', { name: 'Report downtime' })
+  if (await pause.isVisible().catch(() => false)) return
+
+  await ensureShiftStarted(page)
+  const start = page.getByRole('button', { name: 'Start', exact: true })
+  await expect(start).toBeEnabled({ timeout: 15_000 })
+  await start.click()
+  const dialog = page.getByRole('heading', { name: 'Switch job' })
   await expect(dialog.or(pause)).toBeVisible()
   if (await dialog.isVisible()) {
     await page.locator('dialog').getByRole('button', { name: /^Start / }).click()

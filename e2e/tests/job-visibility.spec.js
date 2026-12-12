@@ -42,8 +42,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await expect(held).toContainText('Processed 1')
   await expect(held).toContainText('Remaining 2')
   await held.click()
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
+  await startJob(page)
   expect(jobFacts('E2E-OTHER').status).toBe('IN_PROGRESS')
   expect(jobFacts('E2E-OTHER').processed).toBe(1)
 

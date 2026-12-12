@@ -729,6 +729,32 @@ describe('operator screen', () => {
     return { events: [], session: world.station.current_session, job: row }
   }
 
+  function markOnShift(jobId = null) {
+    const interval = {
+      id: 'int-1',
+      operator: { id: 1, username: currentUser.username, display_name: currentUser.display_name },
+      scheduled_shift: { id: 'shift-1', name: 'Days' },
+      job: jobId ? { id: jobId, job_number: world.jobs[jobId]?.job_number || '' } : null,
+      ended_at: null,
+      reconciliation: 'confirmed',
+      data_quality: 'CONFIRMED',
+      workstation: { id: 'st-1', code: 'ST-01', name: 'Bench 1' },
+    }
+    const session = world.station.current_session
+    world.coverage = {
+      production_running: session?.state === 'ACTIVE',
+      unattended: false,
+      session_state: session?.state || null,
+      job: session ? {
+        id: session.job,
+        job_number: world.jobs[session.job]?.job_number || '',
+        status: world.jobs[session.job]?.status,
+      } : null,
+      intervals: [interval],
+      uncertain_intervals: world.uncertainIntervals || [],
+    }
+  }
+
   function running(overrides = {}) {
     const row = world.jobs['job-1']
     Object.assign(row, {
@@ -765,6 +791,19 @@ describe('operator screen', () => {
 
   function jobCardName(name) {
     return (accessibleName) => accessibleName.startsWith(name) && accessibleName.includes('View')
+  }
+
+  function renderOnShift(jobId = null) {
+    markOnShift(jobId)
+    return renderScreen()
+  }
+
+  function productionPosts() {
+    return posts.filter((post) => String(post.url).includes('/production/'))
+  }
+
+  function scanCreatePosts() {
+    return posts.filter((post) => String(post.url).includes('/jobs/from-scan/'))
   }
 
   async function openJob(name = 'J-100') {
@@ -911,13 +950,13 @@ describe('operator screen', () => {
   })
 
   it('starts a job with one stored key and time', async () => {
-    renderScreen()
+    renderOnShift('job-1')
     const user = await openJob()
     await user.click(screen.getByRole('button', { name: 'Start' }))
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
-    expect(posts).toHaveLength(1)
-    expect(posts[0].key).toBe('key-1')
-    expect(posts[0].body).toMatchObject({
+    expect(productionPosts()).toHaveLength(1)
+    expect(productionPosts()[0].key).toBe('key-1')
+    expect(productionPosts()[0].body).toMatchObject({
       station: 'st-1', job: 'job-1', trigger: 'MANUAL', occurred_at: '2026-12-09T10:15:00.000Z',
     })
     expect(screen.getByTestId('progress')).toHaveTextContent('0 pcs of 40 pcs')
@@ -989,16 +1028,16 @@ describe('operator screen', () => {
 
   it('confirms that the current job will be suspended before switching', async () => {
     running()
-    renderScreen()
+    renderOnShift()
     const user = await openJob('J-100')
     await user.click(await screen.findByRole('button', { name: 'Switch job' }))
     await user.click(await screen.findByRole('button', { name: jobCardName('J-200') }))
     await user.click(screen.getByRole('button', { name: 'Start' }))
     expect(await screen.findByText('J-100 will be suspended. Start J-200?')).toBeInTheDocument()
-    expect(posts).toHaveLength(0)
+    expect(productionPosts()).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'Start J-200' }))
-    await waitFor(() => expect(posts).toHaveLength(1))
-    expect(posts[0].body.job).toBe('job-2')
+    await waitFor(() => expect(productionPosts()).toHaveLength(1))
+    expect(productionPosts()[0].body.job).toBe('job-2')
   })
 
   it('asks for a suspend reason and does not send the job without one', async () => {
@@ -1063,7 +1102,7 @@ describe('operator screen', () => {
     })
   })
 
-  it('starts the shift and joins when a supervisor starts a job', async () => {
+  it('requires a shift before a supervisor can start a job', async () => {
     currentUser = SUPERVISOR
     world.coverage = {
       production_running: false,
@@ -1075,11 +1114,15 @@ describe('operator screen', () => {
     }
     renderScreen()
     const user = await openJob()
-    await user.click(await screen.findByRole('button', { name: 'Start' }))
+    const start = await screen.findByRole('button', { name: 'Start', exact: true })
+    expect(start).toBeDisabled()
+    expect(await screen.findByText(/Claim this workstation and start your shift/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Start shift (Days)' }))
+    await waitFor(() => expect(posts.some((row) => row.url === '/api/v1/participation/start/')).toBe(true))
+    await waitFor(() => expect(start).toBeEnabled())
+    await user.click(start)
     await waitFor(() => expect(posts.some((row) => row.url?.includes('/production/start/'))).toBe(true))
-    await waitFor(() => expect(posts.some((row) => row.url?.includes('/participation/start/'))).toBe(true))
     await waitFor(() => expect(posts.some((row) => row.url?.includes('/participation/join/'))).toBe(true))
-    expect(await screen.findByText(/Shift started so Target Learning can count observations/)).toBeInTheDocument()
   })
 
   it('offers no production actions on a finished job', async () => {
@@ -1166,14 +1209,14 @@ describe('operator screen', () => {
 
   it('keeps a failed send and retries the same key, body and time', async () => {
     failNext = 'network'
-    renderScreen()
+    renderOnShift('job-1')
     const user = await openJob()
     await user.click(screen.getByRole('button', { name: 'Start' }))
     expect(await screen.findByText('Waiting to send 1 action.')).toBeInTheDocument()
-    expect(posts).toHaveLength(1)
+    expect(productionPosts()).toHaveLength(1)
     const stored = JSON.parse(localStorage.getItem(QUEUE_KEY))
-    expect(stored[0].key).toBe(posts[0].key)
-    expect(stored[0].body).toEqual(posts[0].body)
+    expect(stored[0].key).toBe(productionPosts()[0].key)
+    expect(stored[0].body).toEqual(productionPosts()[0].body)
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(posts).toHaveLength(2)
@@ -1184,7 +1227,7 @@ describe('operator screen', () => {
 
   it('saves a server overload the same way', async () => {
     failNext = { status: 503, code: 'unavailable', message: 'Busy.', details: null }
-    renderScreen()
+    renderOnShift('job-1')
     const user = await openJob()
     await user.click(screen.getByRole('button', { name: 'Start' }))
     expect(await screen.findByText(/saved on this device and can be sent again/)).toBeInTheDocument()
@@ -1194,6 +1237,7 @@ describe('operator screen', () => {
 
   it('sends a saved action after the same person signs in again, and drops it for someone else', async () => {
     failNext = { status: 401, code: 'not_authenticated', message: 'Log in.', details: null }
+    markOnShift('job-1')
     renderApp('/operator')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: jobCardName('J-100') }))
@@ -1212,6 +1256,7 @@ describe('operator screen', () => {
 
   it('drops a saved action when a different person signs in', async () => {
     failNext = { status: 401, code: 'not_authenticated', message: 'Log in.', details: null }
+    markOnShift('job-1')
     renderApp('/operator')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: jobCardName('J-100') }))
@@ -1409,14 +1454,14 @@ describe('operator screen', () => {
   it('resumes a suspended job from its group with the existing start path', async () => {
     world.jobs['job-2'].status = 'SUSPENDED'
     world.jobs['job-2'].processed_total = 3
-    renderScreen()
+    renderOnShift()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: jobCardName('J-200') }))
     expect(screen.getByText(/Start this job to resume it/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(posts).toHaveLength(1))
-    expect(posts[0].url).toContain('/production/start/')
-    expect(posts[0].body).toMatchObject({ station: 'st-1', job: 'job-2' })
+    await waitFor(() => expect(productionPosts()).toHaveLength(1))
+    expect(productionPosts()[0].url).toContain('/production/start/')
+    expect(productionPosts()[0].body).toMatchObject({ station: 'st-1', job: 'job-2' })
   })
 
   it('selects a completed job by search or scan and keeps it read-only', async () => {
@@ -1489,7 +1534,7 @@ describe('operator screen', () => {
         operations: [], quantity_mode: 'SINGLE_UNIT', suggested_quantity: 1, can_create: true,
       },
     }
-    renderScreen()
+    renderOnShift()
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
@@ -1499,12 +1544,11 @@ describe('operator screen', () => {
     expect(screen.getByRole('group', { name: 'Planned quantity keypad' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Create and start' }))
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
-    expect(posts).toHaveLength(1)
-    expect(posts[0].url).toContain('/jobs/from-scan/')
-    expect(posts[0].body).toMatchObject({
+    expect(scanCreatePosts()).toHaveLength(1)
+    expect(scanCreatePosts()[0].body).toMatchObject({
       code: 'B100', station: 'st-1', target: 'item', product: 'p-b', planned_quantity: 1, operation: 'o',
     })
-    expect(posts[0].body).not.toHaveProperty('key')
+    expect(scanCreatePosts()[0].body).not.toHaveProperty('key')
   })
 
   it('asks for a batch quantity and does not send a second create', async () => {
@@ -1520,7 +1564,7 @@ describe('operator screen', () => {
         operations: [], quantity_mode: 'BATCH', suggested_quantity: 1, can_create: true,
       },
     }
-    renderScreen()
+    renderOnShift()
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
@@ -1533,9 +1577,9 @@ describe('operator screen', () => {
     expect(screen.getByTestId('planned-quantity')).toHaveValue(12)
     await user.click(create)
     expect(await screen.findByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
-    expect(posts).toHaveLength(1)
-    expect(posts[0].body.planned_quantity).toBe(12)
-    expect(posts[0].body.target).toBe('item')
+    expect(scanCreatePosts()).toHaveLength(1)
+    expect(scanCreatePosts()[0].body.planned_quantity).toBe(12)
+    expect(scanCreatePosts()[0].body.target).toBe('item')
   })
 
   it('selects the open job when the same scan is repeated', async () => {
@@ -1571,7 +1615,7 @@ describe('operator screen', () => {
         operations: [], quantity_mode: 'BATCH', suggested_quantity: 1, can_create: true,
       },
     }
-    renderScreen()
+    renderOnShift()
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
@@ -1588,7 +1632,7 @@ describe('operator screen', () => {
     world.products = [
       { id: 'p-b', code: 'WIDGET-B100', name: 'Widget B100', quantity_mode: 'BATCH' },
     ]
-    renderScreen()
+    renderOnShift()
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText('Job, item, or order'), 'NO-SUCH')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
@@ -1601,7 +1645,7 @@ describe('operator screen', () => {
     expect(posts[0].body).toMatchObject({
       code: 'NO-SUCH', target: 'item', product: 'p-b', planned_quantity: 1,
     })
-    expect(posts.some((post) => String(post.url).includes('/participation/'))).toBe(false)
+    expect(posts.some((post) => String(post.url).includes('/participation/join/'))).toBe(true)
   })
 
   it('shows the suggested shift and does not invent one when the calendar cannot', async () => {
