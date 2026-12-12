@@ -448,7 +448,11 @@ def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id=Non
 def _resolve_suspend_reason(actor: Actor, reason_id, reason_text, *, session_id=None):
     site = None
     if session_id is not None:
-        session = ProductionSession.objects.select_related("job__site").filter(pk=session_id).first()
+        session = (
+            ProductionSession.objects.select_related("job__site")
+            .filter(pk=session_id)
+            .first()
+        )
         if session is not None:
             site = session.job.site
     if site is None:
