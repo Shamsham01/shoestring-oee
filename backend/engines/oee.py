@@ -461,36 +461,50 @@ def resolve_standard(standards: tuple[Standard, ...], product_id: str, operation
 
 def eta_at_standard(as_of: datetime, remaining: tuple[Remaining, ...],
                     standards: tuple[Standard, ...],
-                    future_planned: tuple[Span, ...]) -> Estimate:
-    """Remaining quantity at the approved standard.
+                    future_planned: tuple[Span, ...], *,
+                    productive_seconds: int = 0,
+                    ideal_milliseconds: int | None = None) -> Estimate:
+    """When the standard baseline finishes the planned quantity.
 
-    When future planned spans cover the remaining run, the finish walks those
-    spans and breaks are the gaps between them. When an approved standard
-    exists and remaining time is still positive but those spans do not cover
-    it (outside shift hours, a weekend, or no calendar ahead), the finish is
-    ``as_of`` plus that standard time — the same wall-clock fallback as
-    ``eta_at_current_pace``. Absent with reason ``learning`` when any remaining
-    quantity has no approved standard.
+    ``remaining_productive_seconds`` is the standard budget left on the full
+    plan: total approved standard time for done plus remaining quantity, minus
+    net productive time so far (the same productive elapsed the pace lane uses).
+    It may be negative when that budget is already spent. The finish is
+    ``as_of`` plus that remainder on the wall clock, or projected across
+    ``future_planned`` spans when the remainder is positive. Absent with reason
+    ``learning`` when any remaining quantity lacks an approved standard, or
+    when output exists but ideal standard time is not available.
     """
 
     pending = tuple(row for row in remaining if row.quantity > 0)
     if not pending:
         return Estimate("eta_at_standard", True, None, as_of, 0, False)
-    need_ms = 0
+    remaining_need_ms = 0
     for row in pending:
         version = resolve_standard(
             standards, row.product_id, row.operation_id, as_of, row.cell_id, row.staffing)
         if version is None:
             return Estimate("eta_at_standard", False, LEARNING, None, None, False)
-        need_ms += row.quantity * version.cycle_milliseconds
-    finish = _project(as_of, need_ms, future_planned)
-    if finish is None and need_ms > 0:
+        remaining_need_ms += row.quantity * version.cycle_milliseconds
+    if ideal_milliseconds is not None:
+        total_standard_ms = ideal_milliseconds + remaining_need_ms
+    elif productive_seconds > 0:
+        return Estimate("eta_at_standard", False, LEARNING, None, None, False)
+    else:
+        total_standard_ms = remaining_need_ms
+    need_ms = total_standard_ms - productive_seconds * 1000
+    remaining_productive_seconds = need_ms // 1000
+    if need_ms <= 0:
         finish = as_of + timedelta(milliseconds=need_ms)
-    if finish is None:
-        return Estimate(
-            "eta_at_standard", False, NO_PLANNED_PRODUCTION_TIME, None, None, False)
+    else:
+        finish = _project(as_of, need_ms, future_planned)
+        if finish is None:
+            finish = as_of + timedelta(milliseconds=need_ms)
+        if finish is None:
+            return Estimate(
+                "eta_at_standard", False, NO_PLANNED_PRODUCTION_TIME, None, None, False)
     return Estimate(
-        "eta_at_standard", True, None, finish, need_ms // 1000, False)
+        "eta_at_standard", True, None, finish, remaining_productive_seconds, False)
 
 
 def eta_at_current_pace(as_of: datetime, remaining_quantity: int, done: int,
@@ -549,7 +563,9 @@ def evaluate(scope: Scope) -> Result:
         oee=oee,
         unverified_downtime_seconds=avail.unverified_downtime_seconds,
         eta_at_standard=eta_at_standard(
-            scope.as_of, scope.remaining, scope.standards, scope.future_planned),
+            scope.as_of, scope.remaining, scope.standards, scope.future_planned,
+            productive_seconds=pace_seconds,
+            ideal_milliseconds=perf.ideal_milliseconds if perf.available else None),
         eta_at_current_pace=eta_at_current_pace(
             scope.as_of, remaining_good, fulfillment_good, pace_seconds, scope.future_planned),
         progress=Progress(done=fulfillment_good, planned=scope.planned_quantity),

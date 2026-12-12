@@ -140,7 +140,7 @@ describe('RunPerformancePanel', () => {
         available: true,
         reason: null,
         finish_at: '2026-06-02T10:30:00+00:00',
-        remaining_productive_seconds: 5 * 60,
+        remaining_productive_seconds: 15 * 60,
         assumes_no_further_downtime: false,
       },
       eta_at_current_pace: {
@@ -150,7 +150,7 @@ describe('RunPerformancePanel', () => {
         remaining_productive_seconds: 5 * 60,
         assumes_no_further_downtime: true,
       },
-      performance: factor(30, 25, { ideal_minutes: 30, operating_minutes: 25 }),
+      performance: factor(30, 25, { ideal_minutes: 22.5, operating_minutes: 15 }),
     }
     render(<RunPerformancePanel panel={panel(performance)} />)
     expect(screen.getByTestId('eta-race-track')).toBeInTheDocument()

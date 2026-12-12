@@ -345,11 +345,14 @@ def test_eta_at_standard_and_eta_at_current_pace_are_different_fields():
             Span(as_of, as_of + timedelta(minutes=30)),
             Span(as_of + timedelta(minutes=45), as_of + timedelta(hours=3)),
         ),
+        productive_seconds=25 * 60,
+        ideal_milliseconds=10 * 2 * 60 * 1000,
     )
-    # 20 units * 2 minutes = 40 minutes. 30 minutes of the shift, a 15 minute
-    # break, then 10 more minutes. The finish is 10:55, not 10:40.
+    # 30 units at 2 min = 60 min standard; 25 min productive elapsed leaves
+    # 35 min. 30 on shift, 15 min break, then 5 more — finish 10:50.
     assert standard.available is True
-    assert standard.finish_at == as_of + timedelta(minutes=55)
+    assert standard.remaining_productive_seconds == 35 * 60
+    assert standard.finish_at == as_of + timedelta(minutes=50)
     assert standard.assumes_no_further_downtime is False
     future = (
         Span(as_of, as_of + timedelta(minutes=30)),
@@ -390,22 +393,24 @@ def test_eta_at_current_pace_projects_onto_future_planned_like_standard():
     monday_end = datetime(2026, 1, 19, 18, 0, tzinfo=UTC)
     future = (Span(friday, friday_end), Span(monday, monday_end))
     # 60 standard minutes and ~107% pace (56 min productive for the same quantity).
+    productive_seconds = 56 * 140
     standard = eta_at_standard(
         friday,
         (Remaining("widget", "op", 30),),
         (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),),
         future,
+        productive_seconds=productive_seconds,
+        ideal_milliseconds=70 * 2 * 60 * 1000,
     )
     pace = eta_at_current_pace(
-        friday, remaining_quantity=30, done=70, productive_seconds=56 * 140,
+        friday, remaining_quantity=30, done=70, productive_seconds=productive_seconds,
         future_planned=future)
     assert standard.available is True
     assert pace.available is True
-    assert standard.finish_at == monday + timedelta(minutes=30)
     assert pace.finish_at == monday + timedelta(minutes=26)
     productive_delta_min = (
         standard.remaining_productive_seconds - pace.remaining_productive_seconds) // 60
-    assert 3 <= productive_delta_min <= 10
+    assert 10 <= productive_delta_min <= 15
     wall_delta_min = int((pace.finish_at - standard.finish_at).total_seconds() // 60)
     assert abs(wall_delta_min) < 60
 
@@ -430,6 +435,8 @@ def test_eta_at_standard_without_covering_calendar_uses_wall_clock():
         (Remaining("widget", "op", 10),),
         (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),),
         (),
+        productive_seconds=10 * 60,
+        ideal_milliseconds=5 * 2 * 60 * 1000,
     )
     assert standard.available is True
     assert standard.reason is None
@@ -451,6 +458,8 @@ def test_eta_at_standard_partial_calendar_falls_back_to_wall_clock():
         (Remaining("widget", "op", 10),),
         (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),),
         future,
+        productive_seconds=10 * 60,
+        ideal_milliseconds=5 * 2 * 60 * 1000,
     )
     pace = eta_at_current_pace(
         as_of, remaining_quantity=10, done=5, productive_seconds=10 * 60, future_planned=future)
@@ -459,6 +468,72 @@ def test_eta_at_standard_partial_calendar_falls_back_to_wall_clock():
     assert standard.finish_at == as_of + timedelta(minutes=20)
     assert pace.finish_at == as_of + timedelta(minutes=20)
     assert standard.finish_at == pace.finish_at
+
+
+def test_eta_at_standard_ahead_near_job_completion():
+    """Std ETA uses full-plan standard budget minus productive elapsed."""
+    as_of = datetime(2026, 6, 2, 17, 17, tzinfo=UTC)
+    cycle_ms = 3_600_000 // 97
+    productive_seconds = 50 * 60
+    done = 144
+    remaining_qty = 6
+    standard = eta_at_standard(
+        as_of,
+        (Remaining("widget", "op", remaining_qty),),
+        (_standard("v1", "widget", cycle_ms, ORIGIN),),
+        (),
+        productive_seconds=productive_seconds,
+        ideal_milliseconds=done * cycle_ms,
+    )
+    pace = eta_at_current_pace(
+        as_of, remaining_quantity=remaining_qty, done=done, productive_seconds=productive_seconds)
+    assert standard.available is True
+    assert pace.available is True
+    std_rem_min = standard.remaining_productive_seconds // 60
+    pace_rem_min = pace.remaining_productive_seconds // 60
+    assert 39 <= std_rem_min - pace_rem_min <= 43
+    assert 40 <= std_rem_min <= 44
+    assert 1 <= pace_rem_min <= 3
+    wall_ahead_min = int((standard.finish_at - pace.finish_at).total_seconds() // 60)
+    assert 39 <= wall_ahead_min <= 43
+
+
+def test_eta_at_standard_behind_after_standard_budget_elapsed():
+    as_of = datetime(2026, 6, 2, 12, 0, tzinfo=UTC)
+    cycle_ms = 2 * 60 * 1000
+    standard = eta_at_standard(
+        as_of,
+        (Remaining("widget", "op", 10),),
+        (_standard("v1", "widget", cycle_ms, ORIGIN),),
+        (),
+        productive_seconds=35 * 60,
+        ideal_milliseconds=5 * cycle_ms,
+    )
+    pace = eta_at_current_pace(
+        as_of, remaining_quantity=10, done=5, productive_seconds=35 * 60)
+    assert standard.available is True
+    assert standard.remaining_productive_seconds == -5 * 60
+    assert standard.finish_at == as_of - timedelta(minutes=5)
+    assert pace.remaining_productive_seconds == 70 * 60
+    assert standard.remaining_productive_seconds < pace.remaining_productive_seconds
+
+
+def test_eta_at_standard_on_pace_matches_actual_eta():
+    as_of = datetime(2026, 6, 2, 10, 0, tzinfo=UTC)
+    cycle_ms = 60 * 1000
+    productive_seconds = 10 * 60
+    standard = eta_at_standard(
+        as_of,
+        (Remaining("widget", "op", 10),),
+        (_standard("v1", "widget", cycle_ms, ORIGIN),),
+        (),
+        productive_seconds=productive_seconds,
+        ideal_milliseconds=10 * cycle_ms,
+    )
+    pace = eta_at_current_pace(
+        as_of, remaining_quantity=10, done=10, productive_seconds=productive_seconds)
+    assert standard.finish_at == pace.finish_at
+    assert standard.remaining_productive_seconds == pace.remaining_productive_seconds
 
 
 def test_evaluate_keeps_the_etas_out_of_the_oee_figure():
