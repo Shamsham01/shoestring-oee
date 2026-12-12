@@ -59,6 +59,7 @@ _LABELS = {
     "no_approved_standard": "No approved standard",
     "no_operating_time": "No operating time",
     "no_processed_quantity": "No processed quantity",
+    "rework_outcome_pending": "Rework outcome pending",
     "quality_invalid": "Quality records do not add up",
     "learning": "Still in learning",
     "no_output": "No output recorded",

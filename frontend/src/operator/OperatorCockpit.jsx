@@ -32,6 +32,7 @@ const REASONS = {
   learning: 'Learning',
   quality_invalid: 'Quality data is not valid',
   no_processed_quantity: 'No processed quantity',
+  rework_outcome_pending: 'Rework outcome pending',
   no_operating_time: 'No operating time',
   no_output: 'No output yet',
 }

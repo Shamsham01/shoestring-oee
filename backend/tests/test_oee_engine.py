@@ -13,6 +13,7 @@ from engines.oee import (
     NO_PLANNED_PRODUCTION_TIME,
     NO_PROCESSED_QUANTITY,
     QUALITY_INVALID,
+    REWORK_OUTCOME_PENDING,
     Estimate,
     Factor,
     Output,
@@ -225,7 +226,71 @@ def test_invalid_quality_is_not_available():
 def test_no_processed_units_has_no_quality_and_no_performance():
     assert quality_factor(Counts()).reason == NO_PROCESSED_QUANTITY
     assert quality_factor(Counts()).value is None
+    assert quality_factor(
+        Counts(), quality_definition="GOOD_BY_DEFAULT_V1").reason == NO_PROCESSED_QUANTITY
     assert performance(running(25 * 60), (), ()).reason == NO_PROCESSED_QUANTITY
+
+
+def test_explicit_policy_keeps_quality_while_rework_is_open():
+    factor = quality_factor(Counts(
+        processed=109, first_pass_good=106, first_pass_scrap=1, rework_required=2))
+    assert factor.available is True
+    assert factor.reason is None
+    assert factor.value == Fraction(106, 109)
+
+
+def test_open_rework_keeps_quality_and_oee_for_109_processed():
+    """109 processed, 1 scrap, 2 rework still open: 106/109 and a live OEE."""
+
+    counts = Counts(processed=109, first_pass_scrap=1, rework_required=2)
+    factor = quality_factor(counts, quality_definition="GOOD_BY_DEFAULT_V1")
+    assert factor.available is True
+    assert factor.reason is None
+    assert factor.value == Fraction(106, 109)
+    avail = running(25 * 60)
+    perf = performance(
+        avail,
+        (Output(ORIGIN, "widget", "op", 109),),
+        (_standard("v1", "widget", 60 * 1000, ORIGIN - timedelta(days=1)),),
+    )
+    oee = official_oee(avail, perf, factor)
+    assert perf.available is True
+    assert oee.available is True
+    assert oee.reason is None
+    assert oee.value == avail.value * perf.value * Fraction(106, 109)
+    public = to_public_dict(Result(
+        calendar_status="ok",
+        availability=avail,
+        performance=perf,
+        quality=factor,
+        oee=oee,
+        unverified_downtime_seconds=0,
+        eta_at_standard=Estimate("eta_at_standard", False, None, None, None, False),
+        eta_at_current_pace=Estimate("eta_at_current_pace", False, None, None, None, True),
+        progress=Progress(109, 150),
+        quality_definition="GOOD_BY_DEFAULT_V1",
+    ))
+    assert public["quality"]["numerator"] == 106
+    assert public["quality"]["denominator"] == 109
+    assert public["quality"]["reason"] is None
+    assert public["oee"]["available"] is True
+    assert public["oee"]["reason"] is None
+
+
+def test_withheld_yield_with_processed_units_is_not_labelled_no_processed_quantity():
+    pending = quality_factor(
+        Counts(processed=10, first_pass_good=3, rework_required=2),
+        quality_definition="GOOD_BY_DEFAULT_V1",
+    )
+    assert pending.available is False
+    assert pending.reason == REWORK_OUTCOME_PENDING
+    mismatched = quality_factor(
+        Counts(processed=10, first_pass_good=3, rework_required=2, rework_accepted=2),
+        quality_definition="GOOD_BY_DEFAULT_V1",
+    )
+    assert mismatched.available is False
+    assert mismatched.reason == QUALITY_INVALID
+    assert mismatched.reason != NO_PROCESSED_QUANTITY
 
 
 def test_oee_is_the_product_only_when_availability_performance_and_quality_exist():

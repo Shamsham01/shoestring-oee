@@ -177,9 +177,12 @@ def allocate_completed_rework(counts: Counts, quantity: int) -> Counts:
 def account_good_by_default(counts: Counts) -> dict:
     """Reported outcomes under Good by Default. Stored first-pass good is not used.
 
-    Recorded output is good unless scrap or successfully completed rework is
-    reported. Rates are withheld when the stored counters cannot support that
-    identity, including any rework that was opened and not closed.
+    Recorded output is good unless scrap or rework is reported. A unit that
+    required rework is already not first-pass good, whether it is later accepted
+    or scrapped, so first-pass yield stays live while ``rework_outcome_pending``
+    is set. That flag is informational. Final yield and the other rates stay
+    withheld until the rework is closed. Every rate is withheld when the stored
+    counters cannot support the identity.
     """
     summary = summarise(QuantityCounts(
         processed=counts.processed,
@@ -204,9 +207,19 @@ def account_good_by_default(counts: Counts) -> dict:
     ]
     if reported_first_pass != pool or reported_first_pass < 0 or reported_final < 0:
         flags.append("policy_counts_do_not_match")
-    if counts.rework_required != counts.rework_accepted + counts.rework_scrap:
+    rework_open = counts.rework_required != counts.rework_accepted + counts.rework_scrap
+    if rework_open:
         flags.append("rework_outcome_pending")
-    withhold = bool(flags)
+    # Open rework is informational. It does not withhold first-pass yield.
+    withhold = any(
+        flag in {
+            "dispositions_exceed_processed",
+            "rework_outcomes_exceed_rework_required",
+            "policy_counts_do_not_match",
+        }
+        for flag in flags
+    )
+    hold_other_rates = withhold or rework_open
     first_pass_good = reported_first_pass if reported_first_pass >= 0 else 0
     final_good = reported_final if reported_final >= 0 else 0
     return {
@@ -226,10 +239,11 @@ def account_good_by_default(counts: Counts) -> dict:
             counts.rework_required - counts.rework_accepted - counts.rework_scrap, 0),
         "unresolved": 0 if not withhold else max(pool, 0),
         "first_pass_yield": _ratio(first_pass_good, counts.processed, withhold),
-        "final_yield": _ratio(final_good, counts.processed, withhold),
-        "scrap_rate": _ratio(scrap, counts.processed, withhold),
-        "rework_rate": _ratio(successfully, counts.processed, withhold),
-        "coverage": _ratio(counts.processed, counts.processed, withhold or counts.processed <= 0),
+        "final_yield": _ratio(final_good, counts.processed, hold_other_rates),
+        "scrap_rate": _ratio(scrap, counts.processed, hold_other_rates),
+        "rework_rate": _ratio(successfully, counts.processed, hold_other_rates),
+        "coverage": _ratio(
+            counts.processed, counts.processed, hold_other_rates or counts.processed <= 0),
         "flags": flags,
         "quality_definition": "GOOD_BY_DEFAULT_V1",
     }
