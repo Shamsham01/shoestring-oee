@@ -1,6 +1,6 @@
 # 15 – Remaining development roadmap
 
-Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3b (transfer a suspended job to another workstation at the same site), M3c (split remaining planned quantity onto a new job), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), and Site organisation setup UI** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
+Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3b (transfer a suspended job to another workstation at the same site), M3c (split remaining planned quantity onto a new job), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), Site organisation setup UI, and L1 (labour productivity and unit cost reporting)** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
 
 The approved manufacturing rules in [07](07-manufacturing-requirements.md) stay the requirements. This plan says how the remaining work should be sequenced on top of the code that already exists. A proposed amendment to rule R15 is written in §9. It is not a change to that rule. The approved text in [07](07-manufacturing-requirements.md) stays in force until Shamsham01 approves the amendment.
 
@@ -47,6 +47,7 @@ Reviewed from the models, command services, operator screen, and the Phase 3 des
 | Site organisation UI | `/admin/setup` and hierarchy API: departments, assembly areas, workstation links (PR #62) |
 | Production orders UI | `/admin/orders` for supervisors: orders, jobs, plan revisions |
 | Reporting export | `GET /api/v1/export/*`, CSV, [16](16-power-bi.md); `manage.py export` |
+| Labour productivity and unit cost | `GET /api/v1/reporting/labour/` and `/reporting/labour`. Labour minutes, final good units, and unit cost. A missing labour rate or catalogue cost stays blank. This is not an OEE figure |
 
 Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework, React, Docker Compose, transactional commands, one current session per workstation and per job, personal login, site time zone (`Site.time_zone`, IANA), departments, assembly cells, workstations, products, families, operations, and reason codes. ARM64 images are already built in CI.
 
@@ -55,7 +56,6 @@ Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework
 | Id | Topic | Notes |
 |---|---|---|
 | K1 | Shift calendar **React** admin UI | Calendars work through API and Django admin; no styled Administration screen yet |
-| L1 | Labour / unit cost **reporting** beyond Home cost toggle | Labour minutes exist; dedicated productivity reporting not built |
 | F1 | Dashboard **filters** | Product, family, operation, and free date range not on Home |
 | R15 | Standard **fallback** resolution | R15 amendment not approved; family equivalence §5.2 still planned |
 | R2 | Community release packaging | Docs and examples; see §8 |
@@ -586,6 +586,8 @@ Events are attributed to the shift that contains their `occurred_at` when the ca
 
 Labour time is the sum of participation intervals, with one operator's own overlaps counted once (rule R7). Two operators for 30 minutes are 30 minutes of production elapsed time and 60 minutes of labour. Labour productivity uses labour time. OEE Performance uses productive production time. It does not use the summed labour minutes.
 
+**L1 status. Implemented.** `GET /api/v1/reporting/labour/` and `GET /api/v1/reporting/labour/export.csv` (also `?format=csv`) return labour minutes, final good units, scrap and rework, units per labour hour, and unit cost. Filters are `from`, `to`, `site_id`, `workstation_id`, `product_id`, `product_family_id`, `operation_id`, and `operator_id`. The summary counts one operator once. A breakdown row counts time on that row, so row totals can be higher than the summary when one person overlaps two jobs. Labour cost uses the workstation rate, or the site rate when the workstation rate is blank. Material cost uses the product catalogue unit cost. A missing rate or cost is null with reason `no_cost_set`. The screen is `/reporting/labour`. These figures are not OEE.
+
 Participation is a prerequisite for staffing-aware Target Learning. Standards are not resolved on staffing until these intervals exist.
 
 ## 7. Administrator documentation
@@ -713,10 +715,9 @@ The M1–M8 core on this roadmap is **done on `main`**. Pick up remaining items 
 
 1. **K1** – React shift calendar administration (API already complete).
 2. **F1** – Home dashboard filters (product, family, operation, date range).
-3. **L1** – Labour productivity reporting (minutes exist; reporting views do not).
-4. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
-5. **E1** – Broader end-to-end coverage.
-6. **R2** – Community release checklist (§8).
-7. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented. Transfer of a suspended job (M3b) and split of remaining plan (M3c) are implemented.
+3. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
+4. **E1** – Broader end-to-end coverage.
+5. **R2** – Community release checklist (§8).
+6. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented. Transfer of a suspended job (M3b) and split of remaining plan (M3c) are implemented.
 
 The Raspberry Pi Compose profile stays unchanged unless a remaining item explicitly requires it.

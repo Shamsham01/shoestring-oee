@@ -662,7 +662,8 @@ def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id=Non
     _require_production(actor)
     key = _check_key(idempotency_key)
     session_id = _uuid(session_id, "session")
-    reason, reason_note = _resolve_suspend_reason(actor, reason_id, reason_text)
+    reason, reason_note = _resolve_suspend_reason(
+        actor, reason_id, reason_text, session_id=session_id)
     fingerprint = _request_fingerprint("suspend", actor, {
         "session_id": str(session_id), "reason_id": str(reason.pk),
         "reason_note": reason_note or "",
@@ -683,8 +684,18 @@ def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id=Non
                         client_occurred_at=_client_time(occurred_at))
 
 
-def _resolve_suspend_reason(actor: Actor, reason_id, reason_text):
-    site = Site.objects.order_by("pk").first()
+def _resolve_suspend_reason(actor: Actor, reason_id, reason_text, *, session_id=None):
+    site = None
+    if session_id is not None:
+        session = (
+            ProductionSession.objects.select_related("job__site")
+            .filter(pk=session_id)
+            .first()
+        )
+        if session is not None:
+            site = session.job.site
+    if site is None:
+        site = Site.objects.order_by("pk").first()
     if site is None:
         raise ApiError("No site is configured.", code="not_found", status_code=404)
     ensure_suspend_reasons(site)
