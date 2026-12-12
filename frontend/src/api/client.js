@@ -249,6 +249,10 @@ export const api = {
   andonLive: (signal) => request('/andon-views/live/', { signal }),
   andonLiveView: (id, signal) => request(`/andon-views/${id}/live/`, { signal }),
   andonLiveSlug: (slug, signal) => request(`/andon-views/slug/${encodeURIComponent(slug)}/live/`, { signal }),
+  labourReport: (params, signal) => request(query('/reporting/labour/', params), { signal }),
+  labourExportPath: (params) => `${API_ROOT}${query('/reporting/labour/', {
+    format: 'csv', ...params,
+  })}`,
   exportPath: (dataset, params) => `${API_ROOT}${query(`/export/${dataset}/`, {
     format: 'csv', ...params,
   })}`,

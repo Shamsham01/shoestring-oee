@@ -38,6 +38,19 @@ export const ADMIN_NAV = [
     ],
   },
   {
+    id: 'reporting',
+    label: 'Reporting',
+    roles: AREA_ROLES.dashboard,
+    items: [
+      {
+        label: 'Labour productivity',
+        to: '/reporting/labour',
+        icon: 'activity',
+        roles: AREA_ROLES.dashboard,
+      },
+    ],
+  },
+  {
     id: 'access',
     label: 'Access',
     roles: AREA_ROLES.admin,
@@ -63,6 +76,10 @@ const CRUMB_BY_PATH = {
     { label: 'Administration' },
     { label: 'Product catalogue' },
     { label: 'Shift calendar' },
+  ],
+  '/reporting/labour': [
+    { label: 'Reporting' },
+    { label: 'Labour productivity' },
   ],
 }
 

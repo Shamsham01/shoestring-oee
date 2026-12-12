@@ -17,6 +17,7 @@ export const AREA_ROLES = {
 export function adminEntryPath(user) {
   if (hasAnyRole(user, AREA_ROLES.admin)) return '/admin'
   if (hasAnyRole(user, AREA_ROLES.production)) return '/admin/orders'
+  if (hasAnyRole(user, [ROLES.REPORTING])) return '/reporting/labour'
   return '/admin'
 }
 
