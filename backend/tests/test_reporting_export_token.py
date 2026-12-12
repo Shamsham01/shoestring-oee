@@ -47,7 +47,7 @@ def test_export_token_disabled_when_blank(api_client):
 
 
 @pytest.mark.django_db
-def test_export_token_accepts_bearer_and_header(api_client, export_token_settings):
+def test_export_token_accepts_bearer_and_header(api_client, site, export_token_settings):
     for response in (_bearer(api_client), _x_token(api_client)):
         assert response.status_code == 200, response.content
         assert response.json()["contract"] == "versioned_api"
