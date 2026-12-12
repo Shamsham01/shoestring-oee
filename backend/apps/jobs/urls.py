@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import downtime_views, schedule_views, views
+from . import downtime_views, location_chat_views, schedule_views, views
 
 urlpatterns = [
     path("products/", views.ProductListView.as_view(), name="products"),
@@ -30,6 +30,10 @@ urlpatterns = [
     path("jobs/<uuid:job_id>/time/", downtime_views.JobTimeView.as_view(), name="job-time"),
     path("stations/<uuid:station_id>/time/", downtime_views.WorkstationTimeView.as_view(),
          name="station-time"),
+    path("workstations/<uuid:workstation_id>/chat/", location_chat_views.WorkstationChatView.as_view(),
+         name="workstation-chat"),
+    path("workstations/<uuid:workstation_id>/chat/<uuid:message_id>/image/",
+         location_chat_views.WorkstationChatImageView.as_view(), name="workstation-chat-image"),
     path("interruptions/", downtime_views.InterruptionListView.as_view(), name="interruptions"),
     path("interruptions/summary/", downtime_views.InterruptionSummaryView.as_view(),
          name="interruption-summary"),
