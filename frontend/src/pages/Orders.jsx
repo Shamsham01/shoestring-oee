@@ -8,10 +8,12 @@ import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
+import ScheduleImport from './ScheduleImport'
 import '../styles/admin.css'
 
 function statusTone(status) {
   if (status === 'OPEN') return 'info'
+  if (status === 'CANCELLED') return 'warning'
   return 'idle'
 }
 
@@ -460,6 +462,7 @@ export default function Orders() {
         <h1>Production orders</h1>
         <p>Commercial quantities for products. Jobs on the floor fulfil the current planned quantity.</p>
       </header>
+      <ScheduleImport onImported={() => client.invalidateQueries({ queryKey: ['orders'] })} />
       <div className="adm-card">
         <div className="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
           <Form onSubmit={applySearch} className="d-flex flex-wrap gap-2 flex-grow-1">

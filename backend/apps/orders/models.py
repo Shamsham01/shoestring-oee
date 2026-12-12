@@ -24,6 +24,7 @@ def next_revision_sequence():
 
 class OrderStatus(models.TextChoices):
     OPEN = "OPEN"
+    CANCELLED = "CANCELLED"
 
 
 class OrderSource(models.TextChoices):
@@ -43,10 +44,16 @@ class ProductionOrder(models.Model):
     current_planned_quantity = models.PositiveIntegerField(
         help_text="The original quantity, or the latest authorised revision. "
                   "This is not a second copy of each job's plan.")
-    status = models.CharField(max_length=16, choices=OrderStatus.choices, default=OrderStatus.OPEN)
+    status = models.CharField(
+        max_length=16, choices=OrderStatus.choices, default=OrderStatus.OPEN,
+        help_text="OPEN, or CANCELLED when a schedule import marks the order cancelled. "
+                  "Cancelling does not delete jobs.")
     source = models.CharField(max_length=16, choices=OrderSource.choices)
     external_reference = models.CharField(max_length=120, blank=True)
     due_date = models.DateField(null=True, blank=True)
+    planned_start = models.DateTimeField(
+        null=True, blank=True,
+        help_text="Optional planned start from a schedule import. It does not start a job.")
     priority = models.IntegerField(default=0)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
                                    related_name="+")
@@ -65,7 +72,8 @@ class ProductionOrder(models.Model):
                                    name="order_planned_quantity_positive"),
             models.CheckConstraint(condition=Q(current_planned_quantity__gte=1),
                                    name="order_current_quantity_positive"),
-            models.CheckConstraint(condition=Q(status=OrderStatus.OPEN), name="order_status_open"),
+            models.CheckConstraint(condition=Q(status__in=OrderStatus.values),
+                                   name="order_status_known"),
             models.CheckConstraint(condition=Q(source__in=OrderSource.values),
                                    name="order_source_known"),
         ]
@@ -102,3 +110,38 @@ class ProductionOrderRevision(models.Model):
 
     def __str__(self):
         return f"{self.order_id}: {self.previous_quantity} -> {self.quantity}"
+
+
+class ScheduleImport(models.Model):
+    """Who imported which schedule file, and how many orders changed. Not the file bytes."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    site = models.ForeignKey(Site, on_delete=models.PROTECT)
+    file_name = models.CharField(max_length=255)
+    checksum = models.CharField(max_length=64)
+    imported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    idempotency_key = models.CharField(max_length=120, unique=True)
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField()
+    status = models.CharField(max_length=16)
+    created_count = models.PositiveIntegerField(default=0)
+    updated_count = models.PositiveIntegerField(default=0)
+    unchanged_count = models.PositiveIntegerField(default=0)
+    jobs_created_count = models.PositiveIntegerField(default=0)
+    jobs_updated_count = models.PositiveIntegerField(default=0)
+    cancelled_count = models.PositiveIntegerField(default=0)
+    error_count = models.PositiveIntegerField(default=0)
+    warning_count = models.PositiveIntegerField(default=0)
+    summary = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-started_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(status__in=["completed", "rejected"]),
+                name="schedule_import_status_known",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.file_name} ({self.status})"

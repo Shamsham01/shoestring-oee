@@ -442,9 +442,46 @@ Jobs are the work. `POST /api/v1/jobs/` may include the order id. The job keeps 
 
 The order's original quantity does not change. To change the current quantity, a supervisor or administrator sends `POST /api/v1/orders/{id}/planned-quantity/` with the new quantity and a reason, for example "Release increased" from 40 to 48. The same shape on `POST /api/v1/jobs/{id}/planned-quantity/` revises that job's current plan. Both calls need a signed-in session, the CSRF token, and an `Idempotency-Key`. Sending the same key again does not store a second revision. A plan below the quantity already processed is refused and stores nothing. An order cannot be revised below the sum of its jobs' current plans. Operators can read an order. They cannot create one or revise a plan. Reporting accounts cannot use these paths.
 
-`GET /api/v1/orders/{id}/quantity/` reports eight numbers. Original ordered and current ordered are the order's own quantities. Allocated is the sum of the jobs' current plans. Processed is what was made. Final accepted and scrap follow each job's quality policy, so a job on explicit confirmation and a job on Good by Default are not added as if they used one policy. Scrap is not treated as demand that has been met. Cancelled is 0; this screen has no cancel action and no automatic close. Outstanding is the current ordered quantity minus final accepted minus cancelled. Processed is shown beside that, and it is not the accepted figure.
+`GET /api/v1/orders/{id}/quantity/` reports eight numbers. Original ordered and current ordered are the order's own quantities. Allocated is the sum of the jobs' current plans. Processed is what was made. Final accepted and scrap follow each job's quality policy, so a job on explicit confirmation and a job on Good by Default are not added as if they used one policy. Scrap is not treated as demand that has been met. Cancelled is 0 while the order is open. When a schedule import marks the order cancelled (§6.5), cancelled is the current ordered quantity minus final accepted, so the unfulfilled remainder is no longer outstanding. Outstanding is the current ordered quantity minus final accepted minus cancelled. Processed is shown beside that, and it is not the accepted figure. There is no separate cancel button and no automatic close. Cancelling an order does not delete its jobs.
 
-Supervisors and administrators maintain orders on **Administration → Production orders** (`/admin/orders`): create an order, see allocated and outstanding quantity, list jobs on the order, and revise order or job plans with a reason. Django admin lists orders and revisions read-only. Split, transfer, and merge are not available.
+Supervisors and administrators maintain orders on **Administration → Production orders** (`/admin/orders`): create an order, import a schedule CSV (§6.5), see allocated and outstanding quantity, list jobs on the order, and revise order or job plans with a reason. Django admin lists orders, revisions, and schedule imports read-only. Split, transfer, and merge are not available.
+
+### 6.5 Schedule CSV import — Implemented
+
+A supervisor or administrator imports production orders from a CSV on **Administration → Production orders**. Download the template, choose the file, preview, then import. Preview writes nothing. Import is one transaction. The same `Idempotency-Key` with the same file replays the stored result. A different file with that key is refused.
+
+The example file is [synthetic-schedule.csv](examples/synthetic-schedule.csv). Headers are exact.
+
+| Column | Required | Meaning |
+|---|---|---|
+| `order_number` | Yes | The order at this site. Re-import updates that order. A repeated number in one file is an error |
+| `item_number` | Yes | An existing product code. The item on an existing order cannot change |
+| `planned_quantity` | Yes | A whole number of at least 1. On update this is the new current plan. The original quantity stays |
+| `operation` | With workstation | An existing operation. Both this and `workstation`, or neither |
+| `workstation` | With operation | An existing workstation. Both set plans one job. Both blank leaves jobs alone |
+| `planned_start` | No | A date (`YYYY-MM-DD`, local midnight in the site time zone) or an ISO-8601 time with `Z` or an offset. It does not start a job. Blank on update leaves the stored time |
+| `due_date` | No | `YYYY-MM-DD`. Blank on update leaves the stored date |
+| `priority` | No | A whole number. Blank on create is 0. Blank on update leaves the stored priority |
+| `cancelled` | No | `true`, `false`, `yes`, `no`, `y`, `n`, `1`, or `0`. `true` marks the order cancelled and does not delete jobs. `false` reopens it. Blank leaves the status |
+
+| Setting | What it does | Recommended default | When to change | Effect on metrics | Risk if wrong | Example |
+|---|---|---|---|---|---|---|
+| Schedule commit mode | What happens when any row is invalid | `reject_file`. This is the only mode. It is not a setting you can change | — | A rejected file stores an audit row and no orders | Importing a file that mixes a bad row with good ones saves nothing, including the good rows | Unknown item `MISSING` on row 3 rejects the file |
+| Excel schedule | Workbook import | Not in this release. Use CSV | A later release | None | An `.xlsx` file is a file error | Save the sheet as CSV |
+
+Unknown item, operation, and workstation codes are row errors, including inactive codes when they would be newly assigned. An inactive code that already matches the order or the job is left as it is. When both operation and workstation are set and the order has no job, the import creates one job in `NOT_STARTED`. The job number is the order number, or a short suffix when that number is already a job. The import does not start the job and does not write a production event. Starting it remains a separate action on the operator screen.
+
+A job that already has a production event keeps its product, operation, workstation, processed quantity, and quality. The import will not lower the order quantity below the quantity already processed, or below the quantity still allocated to jobs it will not resize. One job with no events, whose plan matches the order, can be resized with the order. Several jobs on one order are left unchanged.
+
+Operators and reporting accounts receive 403 on the template, preview, commit, and history. Anonymous requests are 401.
+
+| Path | Who | What it does |
+|---|---|---|
+| `GET /api/v1/orders/schedule/template/` | Supervisor or administrator | The CSV template |
+| `POST /api/v1/orders/schedule/import/preview/` | Supervisor or administrator | Multipart field `file`. Writes nothing |
+| `POST /api/v1/orders/schedule/import/commit/` | Supervisor or administrator | The same file plus `Idempotency-Key`. `201` the first time, `200` when that key is retried with the same bytes |
+| `GET /api/v1/orders/schedule/imports/` | Supervisor or administrator | History, one page at a time. The file bytes are not stored |
+| `GET /api/v1/orders/schedule/imports/{id}/` | Supervisor or administrator | One history row, including the stored samples |
 
 ## 7. Shift Calendar Configuration
 

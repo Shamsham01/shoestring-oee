@@ -104,6 +104,9 @@ describe('production orders screen', () => {
       if (path === '/api/v1/products/') {
         return json(200, page([{ id: PRODUCT_ID, code: 'WIDGET-A100', name: 'Example widget' }]))
       }
+      if (path === '/api/v1/orders/schedule/imports/') {
+        return json(200, page([]))
+      }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
   })
