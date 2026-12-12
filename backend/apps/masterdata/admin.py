@@ -41,7 +41,7 @@ for model in (models.ProductFamily, models.Operation):
 
 @admin.register(models.Station)
 class StationAdmin(SiteScopedAdmin):
-    list_display = ("code", "name", "cell", "site", "is_active")
+    list_display = ("code", "name", "cell", "standard_manning", "site", "is_active")
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "cell":
@@ -55,6 +55,12 @@ class StationAdmin(SiteScopedAdmin):
             "description": _COST_HELP + " When this is blank, the site labour cost is used "
             "if one is set.",
             "fields": ("labour_cost_per_hour",),
+        }),
+        ("Standard manning", {
+            "description": "Optional crew size for labour efficiency. Leave blank when it "
+            "is not known. Do not enter 0. Use 0.5 when one person tends more than one "
+            "machine.",
+            "fields": ("standard_manning",),
         }),
     )
 

@@ -45,4 +45,11 @@ def workstation_payload(
         "site_detail": _ref(site),
         "department": _ref(department),
         "area_detail": area_payload(cell),
+        "standard_manning": _manning(station.standard_manning),
     }
+
+
+def _manning(value):
+    if value is None:
+        return None
+    return f"{value:.2f}"

@@ -76,6 +76,15 @@ def build_hour_by_hour(*, station, job_id, shift_window, now: datetime) -> list[
     return buckets
 
 
+def target_pieces(elapsed_seconds: int, cycle_milliseconds: int) -> int:
+    """Standard pieces for ``elapsed_seconds``, rounded half up.
+
+    The operator hour board and the site pace chart both use this rounding.
+    """
+
+    return _target_pieces(elapsed_seconds, cycle_milliseconds)
+
+
 def _target_pieces(elapsed_seconds: int, cycle_milliseconds: int) -> int:
     """Standard pieces for ``elapsed_seconds``, rounded half up."""
 
