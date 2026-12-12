@@ -42,6 +42,42 @@ describe('computeRaceMetrics pace delta', () => {
     expect(race.deltaLabel).toBe('Behind by 30 min')
   })
 
+  it('reports ahead by ~41 min near job completion (live cockpit scenario)', () => {
+    const cycleSec = 3600 / 97
+    const productiveSec = 50 * 60
+    const done = 144
+    const remaining = 6
+    const totalStdSec = (done + remaining) * cycleSec
+    const stdRemSec = Math.round(totalStdSec - productiveSec)
+    const paceRemSec = Math.round((remaining * productiveSec) / done)
+    const result = {
+      progress: { done, planned: 150, remaining },
+      performance: {
+        available: true,
+        operating_minutes: productiveSec / 60,
+        ideal_minutes: (done * cycleSec) / 60,
+      },
+      eta_at_standard: {
+        available: true,
+        finish_at: new Date(Date.now() + stdRemSec * 1000).toISOString(),
+        remaining_productive_seconds: stdRemSec,
+      },
+      eta_at_current_pace: {
+        available: true,
+        finish_at: new Date(Date.now() + paceRemSec * 1000).toISOString(),
+        remaining_productive_seconds: paceRemSec,
+      },
+    }
+    const race = computeRaceMetrics(result)
+    expect(race.deltaMinutes).toBeGreaterThanOrEqual(39)
+    expect(race.deltaMinutes).toBeLessThanOrEqual(43)
+    expect(race.deltaLabel).toMatch(/^Ahead by \d+ min$/)
+    expect(race.standardPct).toBeGreaterThan(50)
+    expect(race.standardPct).toBeLessThan(58)
+    expect(race.actualPct).toBeCloseTo(96, 0)
+    expect(race.status).toBe('ahead')
+  })
+
   it('reports on pace when productive remainings match', () => {
     const result = {
       progress: { done: 15, planned: 20, remaining: 5 },

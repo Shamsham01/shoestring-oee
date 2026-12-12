@@ -37,17 +37,21 @@ export function computeRaceMetrics(result) {
   if (standardAvailable) {
     const remSec = Number(stdEta.remaining_productive_seconds)
     const idealMin = result.performance?.ideal_minutes
-    let standardBudgetDoneSec = null
-    if (result.performance?.available && Number.isFinite(idealMin)) {
-      standardBudgetDoneSec = idealMin * 60
-    } else if (Number.isFinite(remSec) && remSec >= 0 && remaining > 0 && done > 0) {
-      standardBudgetDoneSec = (remSec * done) / remaining
-    } else if (done <= 0) {
-      standardBudgetDoneSec = 0
+    let totalStdSec = null
+    if (
+      Number.isFinite(remSec)
+      && Number.isFinite(productiveElapsedSec)
+      && productiveElapsedSec >= 0
+    ) {
+      totalStdSec = remSec + productiveElapsedSec
+    } else if (result.performance?.available && Number.isFinite(idealMin)) {
+      const standardBudgetDoneSec = idealMin * 60
+      if (Number.isFinite(remSec) && remSec >= 0 && remaining > 0 && done > 0) {
+        totalStdSec = standardBudgetDoneSec + remSec
+      } else if (done <= 0) {
+        totalStdSec = standardBudgetDoneSec
+      }
     }
-    const totalStdSec = Number.isFinite(standardBudgetDoneSec) && Number.isFinite(remSec)
-      ? standardBudgetDoneSec + remSec
-      : null
     if (
       Number.isFinite(totalStdSec) && totalStdSec > 0
       && Number.isFinite(productiveElapsedSec)
@@ -61,8 +65,18 @@ export function computeRaceMetrics(result) {
   if (stdEta?.available && paceEta?.available) {
     const stdRem = Number(stdEta.remaining_productive_seconds)
     const paceRem = Number(paceEta.remaining_productive_seconds)
+    let deltaSeconds = null
     if (Number.isFinite(stdRem) && Number.isFinite(paceRem)) {
-      deltaMinutes = Math.round((stdRem - paceRem) / 60)
+      deltaSeconds = stdRem - paceRem
+    } else {
+      const stdFinishMs = stdEta.finish_at ? Date.parse(stdEta.finish_at) : NaN
+      const paceFinishMs = paceEta.finish_at ? Date.parse(paceEta.finish_at) : NaN
+      if (Number.isFinite(stdFinishMs) && Number.isFinite(paceFinishMs)) {
+        deltaSeconds = (stdFinishMs - paceFinishMs) / 1000
+      }
+    }
+    if (deltaSeconds != null && Number.isFinite(deltaSeconds)) {
+      deltaMinutes = Math.round(deltaSeconds / 60)
       const aheadMin = Math.abs(deltaMinutes)
       if (deltaMinutes > 0) {
         deltaLabel = aheadMin === 0 ? 'On pace' : `Ahead by ${aheadMin} min`
