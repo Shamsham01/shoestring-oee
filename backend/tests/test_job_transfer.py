@@ -270,10 +270,12 @@ def test_transfer_refuses_an_open_shift_at_another_workstation(site, make_user):
 def test_transfer_rejects_a_workstation_at_another_site(site, make_user):
     actor = _actor(make_user, "op-site")
     origin = _station(site, "ST-A5")
-    other = Site.objects.create(code="other-site", name="Other", time_zone="UTC")
-    elsewhere = _station(other, "ST-X")
     _all_day(site, origin, "Days home")
     job, _first = _run_until_suspended(site, actor, origin)
+    # Suspend resolves a free-text reason against the earliest site id. Create
+    # the foreign site after the job is suspended so that lookup stays on site.
+    other = Site.objects.create(code="other-site", name="Other", time_zone="UTC")
+    elsewhere = _station(other, "ST-X")
 
     with pytest.raises(ApiError) as caught:
         start_job(

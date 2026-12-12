@@ -330,6 +330,7 @@ Phase 3a does not assign users to sites. The database is one site. If more than 
 |---|---|---|
 | `POST /jobs/` | roles in `JOB_CREATION_ROLES` (default `operator,supervisor,administrator` after decision 11 on 11 Dec 2026; 3a-D5 had refused operators). Optional `order` links the new job to a production order of the same product and site. The plan counts toward that order's allocated quantity. `GET /jobs/scan/` and `POST /jobs/from-scan/` resolve a scan and create and start one job. | 3a |
 | `POST /jobs/{id}/planned-quantity/` `{quantity, reason}` | supervisor or administrator. Idempotency-Key. Stores one `PLAN_REVISED` event. The original column stays. Operators receive 403. | M3a |
+| `POST /jobs/{id}/split/` `{reason, split_quantity?, target_workstation_id?}` | supervisor or administrator. Idempotency-Key. Revises the source plan down with one `PLAN_REVISED` event and creates a new `NOT_STARTED` job for that quantity. Processed quantity, scrap, rework, and production time are not copied. Operators receive 403. There is no merge. | M3c |
 | `POST /orders/` | supervisor or administrator. Body: `order_number`, `product`, `planned_quantity`, optional `source` (`MANUAL` or `SYSTEM`), `external_reference`, `due_date`, `priority`. Idempotency-Key. | M3a |
 | `GET /orders/` | operator and above. Search by order number or external reference. Page size 50. | M3a |
 | `GET /orders/{id}/` | operator and above. The order plus its quantity summary. | M3a |

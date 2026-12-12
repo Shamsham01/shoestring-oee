@@ -265,6 +265,9 @@ export const api = {
   reviseOrderPlan: (id, body, idempotencyKey) => request(`/orders/${id}/planned-quantity/`, {
     method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey },
   }),
+  splitJob: (id, body, idempotencyKey) => request(`/jobs/${id}/split/`, {
+    method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey },
+  }),
   scheduleImports: (signal) => request('/orders/schedule/imports/', { signal }),
   schedulePreview: (file, signal) => uploadFile('/orders/schedule/import/preview/', file, { signal }),
   scheduleCommit: (file, idempotencyKey, signal) => uploadFile(
