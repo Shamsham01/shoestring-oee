@@ -48,6 +48,7 @@ import {
   statusLabel,
   wouldExceedPlan,
 } from '../operator/words'
+import { jobProgressPercent } from '../lib/jobProgress'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
 import '../operator/operator.css'
 import '../components/operator/workstation-shell.css'
@@ -1364,13 +1365,15 @@ function OperatorHome({
   return (
     <div className="op-home op-jobs-fit">
       <div className="op-home-top">
-        <section className="op-panel op-scan" aria-labelledby="scan-heading">
-          <h2 id="scan-heading" className="visually-hidden">Scan item or job</h2>
+        <section className="op-panel op-scan op-scan-strip" aria-labelledby="scan-heading">
+          <div className="op-scan-head">
+            <span className="op-scan-badge" aria-hidden="true"><IconBarcode /></span>
+            <h2 id="scan-heading" className="op-scan-title">Job Scanner</h2>
+          </div>
           <Form onSubmit={onScan} aria-labelledby="scan-heading">
             <div className="op-scan-row">
               <div className="op-scan-field">
-                <span className="op-scan-icon" aria-hidden="true"><IconBarcode /></span>
-                <label className="visually-hidden" htmlFor="scan-job">Job, item, or order</label>
+                <label className="visually-hidden" htmlFor="scan-job">Scan barcode or enter job</label>
                 <input
                   id="scan-job"
                   className="op-scan-input"
@@ -1381,7 +1384,7 @@ function OperatorHome({
                   autoCapitalize="none"
                   spellCheck={false}
                   enterKeyHint="go"
-                  placeholder="Scan or type job, item, or order"
+                  placeholder="Scan barcode or enter job"
                   onChange={(event) => onScanChange(event.target.value)}
                 />
               </div>
@@ -1582,42 +1585,65 @@ function JobButtons({ jobs, onSelect, onAdd, statusKey, searching }) {
   }
   return (
     <div className="op-job-list">
-      {jobs.map((job) => (
-        <div key={job.id} className="op-job-row">
-          <button type="button" className="op-job" onClick={() => onSelect(job)}>
-            <span className="op-job-top">
-              <span className="op-job-number ss-mono" title={job.job_number}>{job.job_number}</span>
-              <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
-            </span>
-            <span className="op-job-product">
-              {job.product_name}
-              {job.operation_name ? ` · ${job.operation_name}` : ''}
-            </span>
-            <span className="op-job-foot">
-              <span className="op-job-meta tabular-nums">
-                {quantityWithUnit(job.good_total ?? job.processed_total, unitLabel(job))}
-                {' / '}
-                {quantityWithUnit(job.planned_quantity, unitLabel(job))}
-              </span>
-              <span className="visually-hidden">
-                {job.station_name || 'No workstation'}
-                {' Planned '}{quantityWithUnit(job.planned_quantity, unitLabel(job))}
-                {' Processed '}{quantityWithUnit(job.processed_total, unitLabel(job))}
-                {' Remaining '}{quantityWithUnit(remainingQuantity(job), unitLabel(job))}
-              </span>
-              <span className="op-job-view">
-                {job.status === 'SUSPENDED' ? 'Resume' : 'Open'}
-                <span className="visually-hidden"> View</span>
-              </span>
-            </span>
-          </button>
-          {onAdd && job.status !== 'COMPLETED' && (
-            <button type="button" className="btn btn-outline-primary op-add-job" onClick={() => onAdd(job)}>
-              Add <span className="visually-hidden">{job.job_number} to my schedule</span>
-            </button>
-          )}
-        </div>
-      ))}
+      {jobs.map((job) => {
+        const good = job.good_total ?? job.processed_total ?? 0
+        const planned = job.planned_quantity ?? 0
+        const pct = jobProgressPercent(good, planned)
+        const openLabel = job.status === 'SUSPENDED' ? 'Resume' : 'Open'
+        return (
+          <div key={job.id} className="op-job-row">
+            <div className="op-job-surface">
+              <button type="button" className="op-job" onClick={() => onSelect(job)}>
+                <span className="op-job-top">
+                  <span className="op-job-number ss-mono" title={job.job_number}>{job.job_number}</span>
+                  <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
+                </span>
+                <span className="op-job-product">
+                  {job.product_name}
+                  {job.operation_name ? ` · ${job.operation_name}` : ''}
+                </span>
+                <span className="op-job-foot">
+                  <span className="op-job-meta tabular-nums">
+                    {quantityWithUnit(good, unitLabel(job))}
+                    {' / '}
+                    {quantityWithUnit(planned, unitLabel(job))}
+                  </span>
+                  <span className="visually-hidden">
+                    {job.station_name || 'No workstation'}
+                    {' Planned '}{quantityWithUnit(planned, unitLabel(job))}
+                    {' Processed '}{quantityWithUnit(job.processed_total, unitLabel(job))}
+                    {' Remaining '}{quantityWithUnit(remainingQuantity(job), unitLabel(job))}
+                  </span>
+                </span>
+                {planned > 0 && (
+                  <div
+                    className="op-job-progress"
+                    role="progressbar"
+                    aria-valuenow={pct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`${pct}% of plan recorded`}
+                  >
+                    <span className="op-job-progress-bar" style={{ width: `${Math.min(100, pct)}%` }} />
+                  </div>
+                )}
+                <span className="visually-hidden">View</span>
+              </button>
+              <div className="op-job-actions">
+                <button type="button" className="btn btn-primary op-job-open" onClick={() => onSelect(job)}>
+                  {openLabel}
+                  <span className="visually-hidden"> {job.job_number}</span>
+                </button>
+                {onAdd && job.status !== 'COMPLETED' && (
+                  <button type="button" className="btn btn-outline-primary op-add-job" onClick={() => onAdd(job)}>
+                    Add <span className="visually-hidden">{job.job_number} to my schedule</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }

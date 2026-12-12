@@ -215,13 +215,24 @@
   overflow: hidden;
 }
 
-.op-jobs-fit .op-home-top,
+.op-jobs-fit .op-home-top {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 100%;
+}
+
+.op-jobs-fit .op-home-top .op-scan-strip {
+  width: 100%;
+  max-width: min(100%, 52rem);
+}
+
 .op-jobs-fit .op-panel {
   gap: 0.4rem;
   padding: 0.55rem 0.7rem;
 }
 
-.op-jobs-fit .op-scan h2 {
+.op-jobs-fit .op-scan-title {
   font-size: 1rem;
 }
 
@@ -253,6 +264,15 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  align-content: start;
+  align-items: start;
+}
+
+.op-jobs-main .op-schedule-row,
+.op-jobs-main .op-job-row {
+  flex: 0 0 auto;
+  align-self: start;
+  width: 100%;
 }
 
 .op-jobs-main .op-board {

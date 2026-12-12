@@ -184,24 +184,61 @@
   gap: 4px;
 }
 
+.op-scan-strip {
+  gap: 0.55rem;
+  border: 1px solid var(--ss-border);
+  border-left: 4px solid var(--ss-primary);
+  box-shadow: var(--ss-shadow-raised, var(--ss-shadow));
+  background: var(--ss-card);
+}
+
+.op-scan-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.op-scan-badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 10px;
+  background: var(--ss-accent-soft);
+  color: var(--ss-primary);
+}
+
+:root[data-theme="dark"] .op-scan-badge {
+  color: var(--ss-link);
+}
+
+.op-scan-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
 .op-scan-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  align-items: stretch;
+  align-items: center;
 }
 
 .op-scan-field {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  flex: 1 1 260px;
-  min-width: min(100%, 260px);
-  min-height: 44px;
+  flex: 1 1 200px;
+  min-width: min(100%, 200px);
+  max-width: 30rem;
+  min-height: 40px;
   padding: 0 0.75rem;
   border: 2px solid var(--ss-primary);
   border-radius: var(--ss-radius-control);
-  background: var(--ss-card);
+  background: var(--ss-input-bg, var(--ss-card));
   color: var(--ss-text-secondary);
 }
 
@@ -235,7 +272,8 @@
 .op-add-scan,
 .op-search-btn {
   flex: 0 0 auto;
-  min-height: 44px;
+  min-height: 40px;
+  min-block-size: 40px;
   gap: 0.35rem;
   font-size: 14px;
   font-weight: 600;
@@ -356,19 +394,84 @@
 .op-schedule-list {
   display: grid;
   gap: 0.75rem;
+  align-content: start;
 }
 
 .op-job-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   align-items: stretch;
 }
 
+.op-job-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-card);
+  overflow: hidden;
+}
+
+.op-job-surface:focus-within {
+  border-color: var(--ss-accent);
+  box-shadow: 0 0 0 1px var(--ss-accent);
+}
+
+.op-job-surface .op-job {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 0;
+}
+
+.op-job-surface .op-job:hover {
+  background: var(--ss-accent-soft);
+}
+
+.op-job-progress {
+  height: 4px;
+  margin: 0.15rem 0 0;
+  border-radius: 999px;
+  background: var(--ss-idle-bg);
+  overflow: hidden;
+}
+
+.op-job-progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--ss-primary), var(--ss-good));
+}
+
+.op-job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-top: 1px solid var(--ss-border);
+  background: var(--ss-idle-bg);
+}
+
+.op-job-actions .btn {
+  flex: 0 0 auto;
+  min-height: 40px;
+  min-block-size: 40px;
+  padding-inline: 0.85rem;
+  font-weight: 700;
+}
+
+.op-job-open {
+  min-width: 5.25rem;
+}
+
 .op-add-job {
-  align-self: center;
   min-width: 5.5rem;
-  min-height: 56px;
+  min-height: 40px;
+  min-block-size: 40px;
   padding-inline: 1rem;
   font-weight: 700;
 }
@@ -409,6 +512,7 @@
 .op-schedule-row {
   display: grid;
   gap: 0.45rem;
+  align-content: start;
   padding: 0.85rem 1rem;
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius-card);
@@ -427,12 +531,17 @@
 .op-schedule-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
   gap: 0.5rem;
 }
 
 .op-schedule-actions .btn,
 .op-schedule-next {
-  min-height: 48px;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  min-height: 40px;
+  min-block-size: 40px;
   font-weight: 700;
 }
 
@@ -441,12 +550,12 @@
 }
 
 @container operator (max-width: 32rem) {
-  .op-job-row {
-    grid-template-columns: 1fr;
+  .op-job-actions {
+    justify-content: stretch;
   }
 
-  .op-add-job {
-    width: 100%;
+  .op-job-actions .btn {
+    flex: 1 1 8rem;
   }
 }
 
@@ -541,7 +650,7 @@
   justify-content: flex-end;
   margin-top: 0;
   padding-top: 0;
-  border-top: 1px solid var(--ss-border);
+  border-top: 0;
   color: var(--ss-text);
   font-weight: 700;
 }
@@ -1102,11 +1211,12 @@
   }
 
   .op-scan-row {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 
   .op-scan-field {
-    flex: 1 1 auto;
+    flex: 1 1 16rem;
+    max-width: 30rem;
     min-width: 0;
   }
 
