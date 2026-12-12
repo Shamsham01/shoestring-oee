@@ -16,6 +16,7 @@ from apps.core.errors import ApiError
 from apps.jobs.models import JobState, PauseInterval, SessionState, WorkstationState
 from apps.masterdata.models import AssemblyCell, Department
 from apps.masterdata.unit_of_measure import DEFAULT_UNIT_OF_MEASURE
+from apps.oee.assemble import job_order_fulfillment_good
 from apps.oee.dashboard import (
     _FACTORS,
     PERIODS,
@@ -477,6 +478,10 @@ def _job_payload(session):
             job.planned_quantity if job_state is None else job_state.current_planned_quantity
         ),
         "processed": 0 if job_state is None else job_state.processed_total,
+        "good": (
+            0 if job_state is None
+            else job_order_fulfillment_good(job, job_state)
+        ),
         "unit_of_measure": product.unit_of_measure,
     }
 

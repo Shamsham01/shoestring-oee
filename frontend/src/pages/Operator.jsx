@@ -1595,7 +1595,7 @@ function JobButtons({ jobs, onSelect, onAdd, statusKey, searching }) {
             </span>
             <span className="op-job-foot">
               <span className="op-job-meta tabular-nums">
-                {quantityWithUnit(job.processed_total, unitLabel(job))}
+                {quantityWithUnit(job.good_total ?? job.processed_total, unitLabel(job))}
                 {' / '}
                 {quantityWithUnit(job.planned_quantity, unitLabel(job))}
               </span>
