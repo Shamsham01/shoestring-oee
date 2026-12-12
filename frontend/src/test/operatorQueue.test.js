@@ -10,6 +10,7 @@ import {
 import {
   completionPreview,
   describeEvent,
+  compactDurationLabel,
   durationLabel,
   liveAccount,
   panelMode,
@@ -132,6 +133,8 @@ describe('quantity and history words', () => {
   it('keeps net time still while paused and does not grow a closed session', () => {
     expect(durationLabel(180)).toBe('3 min 0 s')
     expect(durationLabel(3661)).toBe('1 h 1 min 1 s')
+    expect(compactDurationLabel(9)).toBe('9s')
+    expect(compactDurationLabel(125)).toBe('2m 5s')
     const account = {
       production_elapsed_seconds: 100,
       recorded_interruption_seconds: 40,

@@ -320,15 +320,15 @@ body {
 }
 
 #nav-filter {
-  min-height: 44px;
-  margin: 0 0 0.75rem;
-  padding: 0.4rem 0.85rem;
+  min-height: 34px;
+  margin: 0 0 0.5rem;
+  padding: 4px 10px;
   border: 1px solid var(--border-color);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--ss-card);
   color: var(--ss-text);
   font: inherit;
-  font-size: 1rem;
+  font-size: 13px;
 }
 
 #nav-sidebar table {
@@ -349,10 +349,12 @@ body {
 #nav-sidebar th a {
   display: flex;
   align-items: center;
-  min-height: 40px;
-  padding: 0.35rem 0.7rem;
-  border-radius: 10px;
+  min-height: 0;
+  padding: 7px 12px;
+  border-radius: 8px;
   color: var(--ss-text);
+  font-size: 13px;
+  line-height: 1.25;
   font-weight: 500;
   text-decoration: none;
 }
@@ -374,14 +376,29 @@ body {
   color: var(--ss-text);
 }
 
-.ss-side-label {
-  margin: 0.85rem 0 0.25rem;
-  padding: 0 0.7rem;
-  color: var(--ss-text-secondary);
-  font-size: 0.7rem;
+#nav-sidebar .ss-side-label {
+  margin: 0.55rem 0 0.3rem;
+  padding: 0.45rem 12px 0.2rem;
+  color: #334155;
+  font-size: 0.6875rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+  border-top: 1px solid var(--hairline-color);
+}
+
+#nav-sidebar .ss-side-label:first-of-type {
+  margin-top: 0.2rem;
+  border-top: 0;
+  padding-top: 0;
+}
+
+html[data-theme="dark"] #nav-sidebar .ss-side-label {
+  color: #5eead4;
+}
+
+html[data-theme="light"] #nav-sidebar .ss-side-label {
+  color: #0f766e;
 }
 
 .ss-side-note {
@@ -420,21 +437,47 @@ body {
   margin: 0;
   background: var(--ss-card);
   border: 1px solid var(--hairline-color);
-  border-radius: 12px;
-  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  padding: 0.5rem 0.75rem;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 0.65rem 1rem;
+  gap: 0.4rem 0.75rem;
 }
 
 #changelist-filter h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   flex: 1 0 100%;
-  margin: 0;
-  padding: 0;
-  font-size: 0.75rem;
-  letter-spacing: 0.04em;
+  margin: 0 0 0.25rem;
+  padding: 0 0 0.35rem;
+  border-bottom: 1px solid var(--hairline-color);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--ss-text-secondary);
+}
+
+#changelist-filter h2 a {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-color);
+  background: transparent;
+  color: var(--ss-link);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  text-decoration: none;
+}
+
+#changelist-filter h2 a:hover {
+  background: var(--ss-accent-soft);
 }
 
 #changelist-filter details {
@@ -455,9 +498,9 @@ body {
 #changelist-filter ul {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
-  max-height: 8.5rem;
-  overflow: auto;
+  gap: 0.3rem;
+  max-height: none;
+  overflow: visible;
   margin: 0;
   padding: 0;
   border: 0;
@@ -474,12 +517,14 @@ body {
 #changelist-filter a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0.2rem 0.8rem;
+  min-height: 0;
+  padding: 3px 9px;
   border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--ss-card);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ss-card) 92%, var(--ss-canvas));
   color: var(--ss-text);
+  font-size: 12px;
+  line-height: 1.3;
   text-decoration: none;
 }
 
@@ -525,18 +570,18 @@ body {
 }
 
 #toolbar #searchbar {
-  height: auto;
-  min-height: 44px;
+  height: 34px;
+  min-height: 34px;
   flex: 1 1 16rem;
   width: min(100%, 24rem);
   max-width: 100%;
-  padding: 0.45rem 0.95rem;
+  padding: 4px 10px;
   border: 1px solid var(--border-color);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--ss-card);
   color: var(--ss-text);
   font: inherit;
-  font-size: 1rem;
+  font-size: 13px;
 }
 
 .actions {
@@ -575,15 +620,16 @@ body {
 }
 
 #toolbar form input[type="submit"] {
-  min-height: 44px;
-  padding: 0.4rem 0.95rem;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 12px;
   border: 1px solid var(--border-color);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--ss-card);
   box-shadow: none;
   color: var(--ss-text);
   font: inherit;
-  font-size: 1rem;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }

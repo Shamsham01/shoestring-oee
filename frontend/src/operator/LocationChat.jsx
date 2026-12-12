@@ -29,6 +29,20 @@ function roleLabel(role) {
   return null
 }
 
+function IconAttachPhoto() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M4 7a2 2 0 012-2h2.2l1.2-1.6A2 2 0 0111.1 2h1.8a2 2 0 011.7 1.4L15.8 5H18a2 2 0 012 2v11a2 2 0 01-2 2H6a2 2 0 01-2-2V7z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="13" r="3.25" stroke="currentColor" strokeWidth="1.75" />
+    </svg>
+  )
+}
+
 function formatClock(value) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
@@ -334,14 +348,16 @@ export default function LocationChat({
               type="button"
               variant="outline-secondary"
               className="op-location-chat-camera"
-              aria-label="Add photo"
+              aria-label="Attach photo"
+              title="Attach photo"
               disabled={!workstationId || busy}
               onClick={() => fileRef.current?.click()}
             >
-              <span aria-hidden="true">📷</span>
+              <IconAttachPhoto />
             </Button>
             <Button
               type="submit"
+              variant="primary"
               className="op-location-chat-send"
               disabled={!canSend}
               aria-label="Send message"
