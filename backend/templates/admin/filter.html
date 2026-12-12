@@ -1,5 +1,5 @@
 {% load i18n %}
-<details data-filter-title="{{ title }}" open>
+<details data-filter-title="{{ title }}"{% if choices|length <= 6 %} open{% else %}{% for choice in choices %}{% if choice.selected and not forloop.first %} open{% endif %}{% endfor %}{% endif %}>
   <summary>
     {% blocktranslate with filter_title=title %} By {{ filter_title }} {% endblocktranslate %}
   </summary>

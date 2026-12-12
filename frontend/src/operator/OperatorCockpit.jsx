@@ -14,6 +14,7 @@ import { QualityHistory, QualitySummary } from './QualityPanel'
 import {
   QUALITY_ACTIONS,
   describeEvent,
+  compactDurationLabel,
   durationLabel,
   interruptionSeconds,
   liveAccount,
@@ -693,7 +694,7 @@ export default function OperatorCockpit({
             <div className="op-cockpit-action-grid">
               {mode === 'paused' ? (
                 <Button type="button" className="op-cockpit-btn-downtime-live" onClick={onResume} disabled={blocked}>
-                  End downtime · {durationLabel(pauseSeconds)}
+                  End downtime · {compactDurationLabel(pauseSeconds)}
                 </Button>
               ) : (
                 <Button type="button" className="op-cockpit-btn-downtime" onClick={onPause} disabled={blocked || mode !== 'active'}>

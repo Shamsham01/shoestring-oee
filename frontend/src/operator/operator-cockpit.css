@@ -14,10 +14,12 @@
   --op-good-bg: #dcfce7;
   --op-warn: #d97706;
   --op-warn-bg: #fef3c7;
-  --op-warn-text: #78350f;
+  --op-warn-text: #92400e;
   --op-scrap: #dc2626;
   --op-scrap-bg: #fee2e2;
-  --op-scrap-text: #7f1d1d;
+  --op-scrap-text: #991b1b;
+  --op-complete-text: #115e59;
+  --op-neutral-text: #1e293b;
   --op-rework-bg: #f1f5f9;
   --op-rework-border: #64748b;
   --op-race-wheel: #0f172a;
@@ -37,8 +39,12 @@
   --op-border: #334155;
   --op-chip-border: #475569;
   --op-card-shadow: none;
-  --op-warn-text: var(--op-warn);
-  --op-scrap-text: var(--op-scrap);
+  --op-warn-text: #fcd34d;
+  --op-scrap-text: #fca5a5;
+  --op-complete-text: #5eead4;
+  --op-neutral-text: #e2e8f0;
+  --op-warn-bg: color-mix(in srgb, var(--op-warn) 22%, var(--op-card));
+  --op-scrap-bg: color-mix(in srgb, var(--op-scrap) 24%, var(--op-card));
   --op-rework-bg: var(--op-subtle);
   --op-rework-border: var(--op-border);
   --op-text: #f8fafc;
@@ -62,7 +68,23 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
   color: var(--op-text);
+}
+
+.op-cockpit > .op-downtime {
+  flex: none;
+  margin: 4px 10px 0;
+  padding: 6px 10px;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  border-width: 1px;
+}
+
+.op-cockpit > .op-cockpit-alert {
+  flex-shrink: 0;
+  margin: 4px 10px 0;
+  padding: 6px 10px;
 }
 
 .op-cockpit-command {
@@ -908,8 +930,61 @@
 }
 
 .op-cockpit-btn-downtime-live {
-  background: color-mix(in srgb, var(--op-scrap) 15%, var(--op-card));
-  color: var(--op-scrap);
+  background: color-mix(in srgb, var(--op-warn) 24%, var(--op-card));
+  color: var(--op-warn-text, var(--op-warn));
+  border-color: var(--op-warn);
+  white-space: nowrap;
+}
+
+.op-cockpit-actions .btn:disabled,
+.op-cockpit-footer-actions .btn:disabled,
+.op-cockpit-quality-row .btn:disabled {
+  opacity: 1;
+  color: color-mix(in srgb, var(--op-text) 42%, var(--op-text-secondary));
+  border-color: color-mix(in srgb, var(--op-border) 80%, var(--op-subtle));
+  background: color-mix(in srgb, var(--op-subtle) 55%, var(--op-card));
+}
+
+.op-cockpit-btn-downtime:disabled,
+.op-cockpit-btn-downtime-live:disabled {
+  color: color-mix(in srgb, var(--op-warn-text, var(--op-warn)) 50%, var(--op-text-secondary));
+  background: color-mix(in srgb, var(--op-warn-bg) 65%, var(--op-card));
+}
+
+.op-cockpit-btn-scrap:disabled {
+  color: color-mix(in srgb, var(--op-scrap-text, var(--op-scrap)) 50%, var(--op-text-secondary));
+  background: color-mix(in srgb, var(--op-scrap-bg) 65%, var(--op-card));
+}
+
+.op-cockpit-quality-row .btn-outline-primary,
+.op-cockpit-btn-secondary.btn-outline-primary {
+  color: var(--op-complete-text);
+  border-color: var(--op-primary);
+  background: color-mix(in srgb, var(--op-primary) 10%, var(--op-card));
+}
+
+.op-cockpit-quality-row .btn-outline-danger {
+  color: var(--op-scrap-text, var(--op-scrap));
+  border-color: var(--op-scrap);
+  background: color-mix(in srgb, var(--op-scrap-bg) 85%, var(--op-card));
+}
+
+.op-cockpit-footer-actions .btn-outline-warning {
+  color: var(--op-warn-text, var(--op-warn));
+  border-color: var(--op-warn);
+  background: var(--op-warn-bg);
+}
+
+.op-cockpit-footer-actions .btn-outline-success {
+  color: var(--op-complete-text);
+  border-color: var(--op-primary);
+  background: color-mix(in srgb, var(--op-primary) 12%, var(--op-card));
+}
+
+.op-cockpit-footer-actions .btn-outline-secondary {
+  color: var(--op-neutral-text, var(--op-text));
+  border-color: var(--op-chip-border, var(--op-border));
+  background: color-mix(in srgb, var(--op-subtle) 45%, var(--op-card));
 }
 
 .op-cockpit-quality-row {
@@ -1124,17 +1199,20 @@
 
 .op-location-chat-compose-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 6px;
+  padding-top: 6px;
 }
 
 .op-location-chat-input {
   width: 100%;
   resize: vertical;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.3;
-  min-height: 44px;
+  font-family: inherit;
+  font-size: 0.78125rem;
+  line-height: 1.35;
+  min-height: 2.5rem;
+  max-height: 54px;
   padding: 6px 8px;
   border: 1px solid var(--op-border);
   border-radius: var(--ss-radius-control);
@@ -1142,13 +1220,63 @@
   color: var(--op-text);
 }
 
-.op-location-chat-camera,
+.op-location-chat-input::placeholder {
+  color: var(--op-text-secondary);
+  opacity: 0.9;
+}
+
+.op-location-chat-input:focus {
+  outline: 2px solid color-mix(in srgb, var(--op-primary) 35%, transparent);
+  outline-offset: 1px;
+  border-color: var(--op-primary);
+}
+
+.op-location-chat-camera {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--op-border);
+  background: var(--op-card);
+  color: var(--op-text);
+}
+
+.op-location-chat-camera:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--op-primary) 8%, var(--op-card));
+  border-color: var(--op-primary);
+  color: var(--op-primary);
+}
+
 .op-location-chat-send {
   height: 32px;
   min-height: 32px;
-  min-width: 40px;
-  padding-inline: 10px;
-  font-size: 13px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 0.78125rem;
+  font-weight: 600;
+  border: 1px solid var(--op-primary);
+  background: #0f766e;
+  color: #fff;
+}
+
+.op-location-chat-send:hover:not(:disabled) {
+  background: var(--op-primary-hover);
+  border-color: var(--op-primary-hover);
+}
+
+.op-location-chat-send:disabled {
+  background: color-mix(in srgb, var(--op-subtle) 70%, var(--op-card));
+  border-color: var(--op-border);
+  color: var(--op-text-secondary);
+  opacity: 1;
+}
+
+.op-ws-rail .op-location-chat-compose {
+  padding-bottom: 9px;
 }
 
 .op-location-chat-attach {

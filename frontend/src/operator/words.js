@@ -264,6 +264,17 @@ export function durationLabel(seconds) {
   return `${secs} s`
 }
 
+/** Compact timer for tight cockpit controls (no spaces inside unit suffixes). */
+export function compactDurationLabel(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  if (hours) return `${hours}h ${minutes}m`
+  if (minutes) return `${minutes}m ${secs}s`
+  return `${secs}s`
+}
+
 /** Move open totals forward from the server figure. A closed session does not move. */
 export function liveAccount(account, { now, fetchedAt, sessionOpen, paused }) {
   if (!account) return null

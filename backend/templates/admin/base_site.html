@@ -15,7 +15,34 @@
       localStorage.setItem("theme", chosen);
     }
   } catch (error) {}
+  var NAV_SCROLL_KEY = "shoestring-admin-nav-scroll";
+  function saveNavScroll(sidebar) {
+    try { sessionStorage.setItem(NAV_SCROLL_KEY, String(sidebar.scrollTop)); } catch (error) {}
+  }
+  function restoreNavScroll(sidebar) {
+    try {
+      var saved = sessionStorage.getItem(NAV_SCROLL_KEY);
+      if (saved !== null) sidebar.scrollTop = Number(saved) || 0;
+    } catch (error) {}
+    var active = sidebar.querySelector(".current-model, [aria-current='page']");
+    if (!active) return;
+    var top = active.getBoundingClientRect().top;
+    var bottom = active.getBoundingClientRect().bottom;
+    var viewTop = sidebar.getBoundingClientRect().top;
+    var viewBottom = sidebar.getBoundingClientRect().bottom;
+    if (top < viewTop || bottom > viewBottom) {
+      active.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  }
   window.addEventListener("load", function () {
+    var sidebar = document.getElementById("nav-sidebar");
+    if (sidebar) {
+      restoreNavScroll(sidebar);
+      sidebar.addEventListener("scroll", function () { saveNavScroll(sidebar); }, { passive: true });
+      sidebar.addEventListener("click", function (event) {
+        if (event.target.closest("a")) saveNavScroll(sidebar);
+      });
+    }
     document.querySelectorAll(".theme-toggle").forEach(function (button) {
       button.addEventListener("click", function () {
         var mode = document.documentElement.dataset.theme;
