@@ -13,11 +13,19 @@ from apps.reporting.datasets import (
     CHART_COLUMNS,
     EVENT_COLUMNS,
     HOME_COLUMNS,
+    JOB_COLUMNS,
+    PRODUCT_COLUMNS,
+    REASON_COLUMNS,
+    STATION_COLUMNS,
     chart_rows,
     charts_dataset,
     events_dataset,
     home_dataset,
     home_rows,
+    jobs_dataset,
+    products_dataset,
+    reasons_dataset,
+    stations_dataset,
     to_csv,
 )
 from apps.reporting.watermark import WatermarkEpochChanged
@@ -30,7 +38,9 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
-        parser.add_argument("--dataset", required=True, choices=["home", "charts", "events"])
+        parser.add_argument(
+            "--dataset", required=True,
+            choices=["home", "charts", "events", "stations", "products", "reasons", "jobs"])
         parser.add_argument("--format", default="csv", choices=["csv", "json"])
         parser.add_argument("--since", default="",
                             help="Event watermark token. Omit it for a full extract.")
@@ -38,6 +48,8 @@ class Command(BaseCommand):
         parser.add_argument("--department", default="")
         parser.add_argument("--area", default="")
         parser.add_argument("--workstation", default="")
+        parser.add_argument("--updated-since", default="",
+                            help="Jobs only: include jobs updated at or after this time.")
 
     def handle(self, *args, **options):
         dataset = options["dataset"]
@@ -46,6 +58,19 @@ class Command(BaseCommand):
                 body = events_dataset(options["since"] or None)
                 columns, rows = EVENT_COLUMNS, body["events"]
                 watermark = body["watermark"]
+            elif dataset == "stations":
+                body = stations_dataset()
+                columns, rows, watermark = STATION_COLUMNS, body["stations"], None
+            elif dataset == "products":
+                body = products_dataset()
+                columns, rows, watermark = PRODUCT_COLUMNS, body["products"], None
+            elif dataset == "reasons":
+                body = reasons_dataset()
+                columns, rows, watermark = REASON_COLUMNS, body["reasons"], None
+            elif dataset == "jobs":
+                since = options["updated_since"] or options["since"] or None
+                body = jobs_dataset(updated_since=since)
+                columns, rows, watermark = JOB_COLUMNS, body["jobs"], None
             elif dataset == "home":
                 body = home_dataset(
                     period=options["period"],

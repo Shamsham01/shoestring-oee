@@ -289,6 +289,10 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
 }
 
+# Optional read-only token for Power BI Web.Contents and other scheduled extract
+# clients. Blank disables token auth; export URLs still require a supervisor session.
+EXPORT_API_TOKEN = env("EXPORT_API_TOKEN", "")
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

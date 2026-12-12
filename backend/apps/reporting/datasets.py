@@ -10,7 +10,11 @@ from __future__ import annotations
 import csv
 import io
 
+from django.utils.dateparse import parse_datetime
+
 from apps.core.errors import ApiError
+from apps.jobs.models import ProductionJob
+from apps.masterdata.models import Product, ReasonCode, Station
 from apps.oee.dashboard import PERIODS, charts, home
 from apps.reporting.contract import CONTRACT
 from apps.reporting.watermark import extract_events
@@ -43,6 +47,25 @@ EVENT_COLUMNS = (
     "quantity", "quantity_category", "reason_id", "supersedes_id", "source",
 )
 
+STATION_COLUMNS = (
+    "id", "code", "name", "site_id", "site_name",
+    "department_id", "department_name", "area_id", "area_name", "active",
+)
+
+PRODUCT_COLUMNS = (
+    "id", "code", "name", "active", "unit_of_measure", "quantity_mode",
+    "unit_cost", "selling_price",
+)
+
+REASON_COLUMNS = (
+    "id", "code", "name", "kind", "category", "active",
+)
+
+JOB_COLUMNS = (
+    "id", "job_number", "status", "station_id", "product_id", "planned_quantity",
+    "started_at", "completed_at", "created_at",
+)
+
 _FACTORS = ("availability", "performance", "quality", "oee")
 _COSTS = ("output_value", "scrap_cost", "downtime_cost", "potential_sales")
 _FORMULA = frozenset("=+-@\t\r")
@@ -67,6 +90,88 @@ def charts_dataset(*, period: str | None, department: str | None, area: str | No
         scope=scope, bounds=bounds, applied=applied, catalogue_reason=catalogue_reason))
     body["contract"] = CONTRACT
     return body
+
+
+def stations_dataset() -> dict:
+    rows = []
+    stations = Station.objects.select_related(
+        "site", "cell", "cell__department").order_by("site__code", "code")
+    for station in stations:
+        cell = station.cell
+        department = cell.department if cell else None
+        rows.append({
+            "id": str(station.id),
+            "code": station.code,
+            "name": station.name,
+            "site_id": str(station.site_id),
+            "site_name": station.site.name,
+            "department_id": _text(department.id if department else None),
+            "department_name": department.name if department else "",
+            "area_id": _text(cell.id if cell else None),
+            "area_name": cell.name if cell else "",
+            "active": station.is_active,
+        })
+    return {"contract": CONTRACT, "dataset": "stations", "stations": rows}
+
+
+def products_dataset() -> dict:
+    rows = []
+    for product in Product.objects.select_related("site").order_by("site__code", "code"):
+        rows.append({
+            "id": str(product.id),
+            "code": product.code,
+            "name": product.name,
+            "active": product.is_active,
+            "unit_of_measure": product.unit_of_measure,
+            "quantity_mode": product.quantity_mode,
+            "unit_cost": product.unit_cost,
+            "selling_price": product.selling_price,
+        })
+    return {"contract": CONTRACT, "dataset": "products", "products": rows}
+
+
+def reasons_dataset() -> dict:
+    rows = []
+    for reason in ReasonCode.objects.select_related("site").order_by(
+            "site__code", "kind", "code"):
+        rows.append({
+            "id": str(reason.id),
+            "code": reason.code,
+            "name": reason.name,
+            "kind": reason.kind,
+            "category": reason.category,
+            "active": reason.is_active,
+        })
+    return {"contract": CONTRACT, "dataset": "reasons", "reasons": rows}
+
+
+def jobs_dataset(*, updated_since: str | None = None) -> dict:
+    queryset = ProductionJob.objects.select_related("state").order_by("-created_at")
+    if updated_since is not None:
+        when = parse_datetime(updated_since)
+        if when is None:
+            raise ApiError(
+                "updated_since is not a timezone-aware time.",
+                code="validation_error",
+                status_code=400,
+                details={"field": "updated_since"},
+            )
+        queryset = queryset.filter(updated_at__gte=when)
+    rows = []
+    for job in queryset:
+        state = job.state
+        rows.append({
+            "id": str(job.id),
+            "job_number": job.job_number,
+            "status": state.status,
+            "station_id": _text(job.station_id),
+            "product_id": str(job.product_id),
+            "planned_quantity": job.planned_quantity,
+            "started_at": _iso(state.first_started_at),
+            "completed_at": _iso(state.completed_at),
+            "created_at": job.created_at.isoformat(),
+        })
+    return {"contract": CONTRACT, "dataset": "jobs", "jobs": rows}
 
 
 def events_dataset(since: str | None) -> dict:
@@ -196,6 +301,12 @@ def _text(value) -> str:
     if value is None:
         return ""
     return str(value)
+
+
+def _iso(value) -> str:
+    if value is None:
+        return ""
+    return value.isoformat()
 
 
 def _cell(value) -> str:
