@@ -2,6 +2,8 @@
 
 import pytest
 
+pytest_plugins = ["tests.test_production_api"]
+
 from apps.core.errors import ApiError
 from apps.events.models import EventType, ProductionEvent
 from apps.jobs.models import PauseInterval
