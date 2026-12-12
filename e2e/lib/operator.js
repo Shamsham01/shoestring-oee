@@ -85,6 +85,11 @@ export async function findJob(page, number) {
 
 /** Job panel event history (cockpit command bar or legacy tabs). */
 export async function openJobHistory(page) {
+  const legacyTabs = page.locator('.op-tablist')
+  if (await legacyTabs.isVisible().catch(() => false)) {
+    await legacyTabs.getByRole('button', { name: 'History', exact: true }).click()
+    return
+  }
   const cockpit = page.getByTestId('cockpit-command-bar')
   if (await cockpit.isVisible().catch(() => false)) {
     await cockpit.getByRole('button', { name: /^History/ }).click()
