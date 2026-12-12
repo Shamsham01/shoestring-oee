@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import { ensureE2eShiftCalendar, ensureE2eShiftCalendarViaApi } from './calendar.js'
 
 export const ST01 = 'Line A1 bench (ST-01)'
 export const ST02 = 'Line A2 bench (ST-02)'
@@ -132,21 +133,43 @@ export async function expectRunOeeNotReady(page) {
   }
 }
 
+async function refreshShiftSuggestion(page) {
+  let result = ensureE2eShiftCalendar()
+  if (result.status !== 'ok') {
+    result = await ensureE2eShiftCalendarViaApi(page)
+  }
+  if (result.action === 'ensured' || result.status === 'still_blocked') {
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: 'Operator' })).toBeVisible()
+  }
+  return result
+}
+
 export async function ensureShiftStarted(page) {
   if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return
 
   const gate = page.getByRole('button', { name: /^Start shift \(/ })
   const legacy = page.getByRole('button', { name: 'Start my shift', exact: true })
+  const plainStart = page.getByRole('button', { name: 'Start shift', exact: true })
   const pill = page.getByTestId('shift-command-pill').getByRole('button', { name: /^Start shift$/ })
+  const startControl = gate.or(legacy).or(plainStart).or(pill)
+
+  if (!(await startControl.isVisible().catch(() => false))
+    && !(await page.getByText(/On shift:/).isVisible().catch(() => false))) {
+    await refreshShiftSuggestion(page)
+  }
+
+  await expect(startControl.or(page.getByText(/On shift:/))).toBeVisible({ timeout: 30_000 })
+  if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return
 
   if (await gate.isVisible().catch(() => false)) {
     await gate.click()
   } else if (await legacy.isVisible().catch(() => false)) {
     await legacy.click()
-  } else if (await pill.isVisible().catch(() => false)) {
-    await pill.click()
+  } else if (await plainStart.isVisible().catch(() => false)) {
+    await plainStart.click()
   } else {
-    throw new Error('No shift start control is visible; the calendar may not suggest a shift at this time.')
+    await pill.click()
   }
 
   await expect(page.getByText(/On shift:/)).toBeVisible({ timeout: 15_000 })
