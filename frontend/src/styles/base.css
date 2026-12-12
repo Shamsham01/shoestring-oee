@@ -51,12 +51,26 @@ code {
 }
 
 :where(a, button, input, select, textarea, summary):focus-visible {
-  outline: 3px solid var(--ss-focus);
+  outline: 2px solid var(--focus-ring, #14b8a6);
   outline-offset: 2px;
 }
 
-.btn:focus,
+:where(button, [role="button"], .btn):focus:not(:focus-visible) {
+  outline: none;
+}
+
 .btn:focus-visible,
+.btn-check:checked + .btn:focus-visible,
+:not(.btn-check) + .btn:active:focus-visible,
+.btn:first-child:active:focus-visible,
+.btn.active:focus-visible,
+.btn.show:focus-visible,
+.btn-check:checked:focus-visible + .btn {
+  outline: 2px solid var(--focus-ring, #14b8a6);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
 .form-control:focus,
 .form-select:focus {
   box-shadow: none;
@@ -64,7 +78,20 @@ code {
 
 .btn {
   --bs-btn-border-radius: var(--ss-radius-control);
+  --bs-btn-focus-shadow-rgb: 20, 184, 166;
   font-weight: 600;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn:active:not(:disabled):not(.disabled) {
+    transform: scale(0.985);
+  }
 }
 
 .btn-primary:disabled,
