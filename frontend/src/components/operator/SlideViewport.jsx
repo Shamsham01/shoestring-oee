@@ -140,6 +140,12 @@ export function SlideTrack({
 
   function onPointerDown(event) {
     if (event.pointerType === 'mouse' && event.button !== 0) return
+    const target = event.target
+    if (target && typeof target.closest === 'function'
+      && target.closest('button, a, input, textarea, select, [role="tab"]')) {
+      gesture.current = null
+      return
+    }
     gesture.current = {
       id: event.pointerId,
       x: event.clientX,

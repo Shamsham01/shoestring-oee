@@ -94,6 +94,18 @@ describe('workstation slide viewport', () => {
     expect(screen.getByRole('tab', { name: 'Jobs & Schedule' })).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('keeps a press on a button from changing the slide', () => {
+    render(<Harness start={1} />)
+    const viewport = screen.getByTestId('slide-viewport')
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = 'Work'
+    viewport.querySelector('.slide-panel').append(button)
+    swipe(button, 280, 40)
+    expect(screen.getByRole('tab', { name: 'Live Cockpit' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Live job cockpit')).toBeInTheDocument()
+  })
+
   it('moves focus off a chevron that the slide disables', async () => {
     render(<Harness start={1} />)
     const next = screen.getByRole('button', { name: 'Next section' })

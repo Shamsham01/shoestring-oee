@@ -107,8 +107,16 @@ export default function HourByHourBoard({ hours, unit = 'pcs', now = Date.now() 
   const currentKey = rows.find((row) => row.isCurrent)?.hourStart || rows[0]?.hourStart || ''
   useLayoutEffect(() => {
     const node = currentRef.current
-    if (!node || typeof node.scrollIntoView !== 'function') return
-    node.scrollIntoView({ block: 'nearest' })
+    const list = node?.parentElement
+    if (!node || !list) return
+    const listRect = list.getBoundingClientRect()
+    const rowRect = node.getBoundingClientRect()
+    if (rowRect.height === 0 || listRect.height === 0) return
+    if (rowRect.top < listRect.top) {
+      list.scrollTop -= listRect.top - rowRect.top
+    } else if (rowRect.bottom > listRect.bottom) {
+      list.scrollTop += rowRect.bottom - listRect.bottom
+    }
   }, [currentKey])
 
   return (
