@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import { AuthProvider } from '../auth/AuthContext'
 import Orders from '../pages/Orders'
 
 const ORDER_ID = '11111111-1111-1111-1111-111111111111'
@@ -68,6 +69,9 @@ describe('production orders screen', () => {
       const parsed = new URL(String(url), 'http://test')
       const path = parsed.pathname
       if (path === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
+      if (path === '/api/v1/auth/me/') {
+        return json(200, { id: 1, username: 'supervisor', roles: ['supervisor'] })
+      }
       if (path === '/api/v1/orders/') {
         if (options.method === 'POST') {
           return json(201, { ...ORDER, order_number: JSON.parse(options.body).order_number })
@@ -115,9 +119,11 @@ describe('production orders screen', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
     return render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <Orders />
-        </MemoryRouter>
+        <AuthProvider>
+          <MemoryRouter>
+            <Orders />
+          </MemoryRouter>
+        </AuthProvider>
       </QueryClientProvider>,
     )
   }

@@ -1,6 +1,6 @@
 # 15 – Remaining development roadmap
 
-Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), Site organisation setup UI, and L1 (labour productivity and unit cost reporting)** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
+Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3b (transfer a suspended job to another workstation at the same site), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), Site organisation setup UI, and L1 (labour productivity and unit cost reporting)** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
 
 The approved manufacturing rules in [07](07-manufacturing-requirements.md) stay the requirements. This plan says how the remaining work should be sequenced on top of the code that already exists. A proposed amendment to rule R15 is written in §9. It is not a change to that rule. The approved text in [07](07-manufacturing-requirements.md) stays in force until Shamsham01 approves the amendment.
 
@@ -57,7 +57,6 @@ Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework
 |---|---|---|
 | K1 | Shift calendar **React** admin UI | Calendars work through API and Django admin; no styled Administration screen yet |
 | F1 | Dashboard **filters** | Product, family, operation, and free date range not on Home |
-| M3b | Transfer suspended job | Extend `start` at another workstation |
 | M3c | Split remaining plan | After revision command (done) |
 | R15 | Standard **fallback** resolution | R15 amendment not approved; family equivalence §5.2 still planned |
 | R2 | Community release packaging | Docs and examples; see §8 |
@@ -115,7 +114,7 @@ M1  journey specified; screen labels and suspend reason only. No shift tracking
 M2a product catalogue CSV
 M3a order table (nullable on existing jobs) and the R16 plan revision
 M2b schedule CSV onto orders (implemented; Excel not in this release)
-M3b transfer of a suspended job, then split of remaining plan
+M3b transfer of a suspended job (implemented), then split of remaining plan
 M4A shift calendar, configured by administrators
 M4B operator journey: START MY SHIFT, participation, handover, labour time
 M5  Target Learning, approval last. Resolution stays off until the R15 amendment
@@ -257,7 +256,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 **Technical scope.**
 - M3a adds `ProductionOrder` and a nullable foreign key from job to order. Existing jobs stay valid with a null order. No dummy order is inserted for them. The audited plan revision from rule R16 is the same milestone, in its own pull request before any split: original plan preserved, new plan, time, reason, and user stored as events, rejected when the new plan is below processed quantity. Operators cannot revise.
-- M3b transfer. A suspended job can be started at another authorised workstation. The job id, processed quantity, quality events, and earlier workstation attribution stay. The new session records the new workstation. Operator participation, once M4B exists, stays on the intervals already closed. Until M4B, transfer does not invent participation. Authorised, for the first version, means an active workstation at the same site. A compatibility list (operation allowed at a workstation) is a later pull request, because that table does not exist. The implementation extends `start` with those checks. It does not add a parallel transfer event that also moves quantity.
+- **M3b status: implemented.** A suspended job can be started at another authorised workstation. The job id, job number, processed quantity, quality events, and earlier workstation attribution stay. The new session records the new workstation. The assigned workstation on the job is not rewritten. Authorised, for the first version, means an active workstation at the same site: an inactive workstation is `workstation_inactive` (400) and a workstation at another site is `workstation_not_authorised` (403). A job that is not suspended (`IN_PROGRESS` or `COMPLETED`) is `transfer_not_suspended` (409). Resume of a paused session does not move it. `JOB_STARTED` carries `transferred_from_workstation_id` when the workstation changes. There is no second event and no quantity copy. Closed participation intervals stay as they were. The operator is placed on the shift at the destination: an open shift there is joined to the job; otherwise the calendar shift is started and the job is joined. An open shift at another workstation is `already_on_shift` (409). No scheduled shift at the destination is `shift_not_open` (409), and the start is rolled back. The same idempotency key stores one result. Production orders (`/admin/orders`) offers Transfer / Resume at workstation for a suspended job to an operator, supervisor, or administrator. A compatibility list (operation allowed at a workstation) is a later pull request, because that table does not exist.
 - M3c split. Remaining planned quantity becomes a new job linked to the same order. The source job's current plan becomes its processed quantity, through the revision command, with a recorded reason. The new job has processed quantity 0, its own id, and its own job number. Processed quantity, scrap, rework, and production time are not copied. There is no merge.
 - Operator scan-to-create is built (decision 11, 11 Dec 2026): scan an item and create a single-unit job (planned quantity defaults to 1), scan an item and enter a batch quantity, or scan an existing order. A repeated scan of the same item or order does not create a second open job. The server's idempotency key is the scan plus the resolved item or order, not the operator's click count. After that job is completed, the same scan can open another job. Selecting an imported schedule is still not built. `JOB_CREATION_ROLES` includes `operator` by a deliberate code change. Decision 8 kept that change out of M1. An environment value cannot add a role that the code does not list.
 
@@ -278,7 +277,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 | M3a-1 | `ProductionOrder`, nullable job link, no backfill | Medium |
 | M3a-2 | R16 revision command and events. Original plan kept. Below-processed rejected | Medium |
 | M2b | Schedule CSV import onto orders (see M2). **Implemented.** Excel is not in this release | Large |
-| M3b | Transfer by extending `start`. Same job id. No quantity copy | Medium |
+| M3b | Transfer by extending `start`. Same job id. No quantity copy. **Implemented.** | Medium |
 | M3c | Split of remaining plan. Depends on M3a-2 | Large |
 | M3d | Operator create-from-scan — **implemented** (decision 11, scan/from-scan API and operator UI) | Large |
 
@@ -717,7 +716,7 @@ The M1–M8 core on this roadmap is **done on `main`**. Pick up remaining items 
 
 1. **K1** – React shift calendar administration (API already complete).
 2. **F1** – Home dashboard filters (product, family, operation, date range).
-3. **M3b / M3c** – Transfer then split, each with its own pull request.
+3. **M3c** – Split remaining plan. Transfer of a suspended job (M3b) is implemented.
 4. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
 5. **E1** – Broader end-to-end coverage.
 6. **R2** – Community release checklist (§8).
