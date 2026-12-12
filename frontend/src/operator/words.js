@@ -1,3 +1,9 @@
+import {
+  jobOrderGood,
+  jobPlannedQuantity,
+  jobProgressLabel,
+  remainingGoodParts,
+} from '../lib/jobProgress'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
 
 const QUALITY_WORDS = {
@@ -121,17 +127,16 @@ export function statusLabel(job) {
   return 'Not started'
 }
 
-export function progressText(job) {
+export function progressText(job, quality, bars, progress) {
   const unit = unitLabel(job)
-  return `${quantityWithUnit(job.processed_total, unit)} of ${quantityWithUnit(job.planned_quantity, unit)}`
+  const planned = jobPlannedQuantity(job, progress)
+  const good = jobOrderGood(job, quality, bars, progress)
+  return jobProgressLabel(job, good, planned, unit).replace(' / ', ' of ')
 }
 
-/** Units still to record. Over-plan output leaves none remaining. */
-export function remainingQuantity(job) {
-  const planned = Number(job?.planned_quantity)
-  const processed = Number(job?.processed_total)
-  if (!Number.isInteger(planned) || !Number.isInteger(processed)) return 0
-  return Math.max(0, planned - processed)
+/** Good parts still needed to fulfill the order. Over-plan good output leaves none remaining. */
+export function remainingQuantity(job, quality, bars, progress) {
+  return remainingGoodParts(job, quality, bars, progress)
 }
 
 export function qualityAvailable(account, action) {

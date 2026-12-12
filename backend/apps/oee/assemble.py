@@ -35,6 +35,7 @@ from engines.oee import (
     to_public_dict,
 )
 from engines.quality import Counts as QualityCounts
+from engines.quality import order_fulfillment_quantity
 
 _HORIZON = timedelta(days=14)
 _PLANNED_KINDS = {KIND_PRODUCTION, KIND_OVERTIME}
@@ -183,16 +184,20 @@ def _job_parts_for_window(
         quality = _job_quality(job, state)
         planned_quantity = state.current_planned_quantity
         cell_id, staffing = _run_context(job, sessions, as_of)
-        remaining_qty = max(0, state.current_planned_quantity - state.processed_total)
+        fulfillment = order_fulfillment_quantity(
+            quality, quality_definition=job.quality_policy.version)
+        remaining_qty = max(0, planned_quantity - fulfillment)
         remaining = (Remaining(
             str(job.product_id), str(job.operation_id), remaining_qty, cell_id, staffing),)
     standards = _standards(outputs, sessions, job)
     if windowed:
         cell_id, staffing = _run_context(job, sessions, as_of)
+        fulfillment = order_fulfillment_quantity(
+            quality, quality_definition=job.quality_policy.version)
         remaining = (
             Remaining(
                 str(job.product_id), str(job.operation_id),
-                max(0, planned_quantity - done), cell_id, staffing),)
+                max(0, planned_quantity - fulfillment), cell_id, staffing),)
     station = _run_station(sessions)
     result = evaluate(Scope(
         calendar_status=calendar["status"],
@@ -447,6 +452,12 @@ def _job_quality_window(job, start, end, processed: int) -> QualityCounts:
         rework_accepted=totals[QuantityCategory.REWORK_ACCEPTED],
         rework_scrap=totals[QuantityCategory.REWORK_SCRAP],
     )
+
+
+def job_order_fulfillment_good(job, state: JobState | None = None) -> int:
+    state = state or job.state
+    quality = _job_quality(job, state)
+    return order_fulfillment_quantity(quality, quality_definition=job.quality_policy.version)
 
 
 def _job_quality(job, state: JobState) -> QualityCounts:

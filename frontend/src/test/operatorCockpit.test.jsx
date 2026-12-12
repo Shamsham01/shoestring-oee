@@ -256,6 +256,32 @@ describe('OperatorCockpit', () => {
 })
 
 describe('computeRaceMetrics', () => {
+  it('job progress uses good parts only when scrap is present', () => {
+    const panel = performancePanel()
+    panel.performance.progress = { done: 125, planned: 125, remaining: 0 }
+    panel.bars.quality = {
+      processed: 127,
+      good: 125,
+      scrap: 2,
+      rework: 0,
+    }
+    renderCockpit({
+      performancePanel: panel,
+      job: baseJob({
+        planned_quantity: 125,
+        current_planned_quantity: 125,
+        processed_total: 127,
+        good_total: 125,
+      }),
+    })
+    const card = screen.getByTestId('cockpit-progress')
+    expect(card).toHaveTextContent('125')
+    expect(card).toHaveTextContent('100%')
+    expect(card).toHaveTextContent('Remaining 0')
+    expect(card).toHaveTextContent('125 good')
+    expect(card).toHaveTextContent('2 scrap')
+  })
+
   it('computes actual progress percentage from job output', () => {
     const race = computeRaceMetrics({
       progress: { done: 100, planned: 150, remaining: 50 },

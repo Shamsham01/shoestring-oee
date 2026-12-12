@@ -61,7 +61,7 @@ test('suspend keeps quantity, downtime and quality, then the same job resumes', 
   await   openWorkTab(page)
   await startJob(page)
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
-  await expectProgress(page, 3, 12)
+  await expectProgress(page, 2, 12)
 
   facts = jobFacts('E2E-SUSP')
   expect(facts.status).toBe('IN_PROGRESS')

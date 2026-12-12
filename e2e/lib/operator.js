@@ -6,13 +6,13 @@ export const ST02 = 'Line A2 bench (ST-02)'
 export const ST03 = 'Shared tablet (ST-03)'
 export const DEFAULT_UOM = 'pcs'
 
-/** Matches `[data-testid=progress]` on the operator job panel. */
-export function progressLabel(processed, planned, unit = DEFAULT_UOM) {
-  return `${processed} ${unit} of ${planned} ${unit}`
+/** Matches `[data-testid=progress]` — good parts toward the plan, not processed including scrap. */
+export function progressLabel(good, planned, unit = DEFAULT_UOM) {
+  return `${good} ${unit} of ${planned} ${unit}`
 }
 
-export async function expectProgress(page, processed, planned, unit = DEFAULT_UOM) {
-  await expect(page.getByTestId('progress')).toHaveText(progressLabel(processed, planned, unit))
+export async function expectProgress(page, good, planned, unit = DEFAULT_UOM) {
+  await expect(page.getByTestId('progress')).toHaveText(progressLabel(good, planned, unit))
 }
 
 /** A single quantity with its unit (e.g. "3 pcs"). */

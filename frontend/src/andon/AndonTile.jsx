@@ -38,7 +38,8 @@ export default function AndonTile({ tile, options = {}, kiosk = false, spotlight
     : null
   const planned = Number(job?.planned) || 0
   const processed = Number(job?.processed) || 0
-  const progress = planned > 0 ? Math.min(100, (100 * processed) / planned) : 0
+  const good = Number.isInteger(job?.good) ? job.good : processed
+  const progress = planned > 0 ? Math.min(100, (100 * good) / planned) : 0
   const inner = (
     <article
       className={`andon-tile is-${cls}${spotlight ? ' is-spotlight' : ''}`}
@@ -87,7 +88,7 @@ export default function AndonTile({ tile, options = {}, kiosk = false, spotlight
             <div className="andon-progress-bar" style={{ width: `${progress}%` }} />
           </div>
           <p className="andon-qty">
-            {processed} / {planned} <u>{job.unit_of_measure || 'pcs'}</u>
+            {good} / {planned} <u>{job.unit_of_measure || 'pcs'}</u>
           </p>
           {options.show_eta !== false && metrics?.deltaLabel && (
             <p className="andon-pace">

@@ -3,6 +3,12 @@ import { Alert, Button } from 'react-bootstrap'
 import StatusBadge from '../components/StatusBadge'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
+import {
+  jobOrderGood,
+  jobPlannedQuantity,
+  jobProgressPercent,
+  remainingGoodParts,
+} from '../lib/jobProgress'
 import { quantityWithUnit, runRateText, unitLabel } from '../lib/uom'
 import { computeRaceMetrics, formatEtaFinish } from './runPerformanceRace'
 import { groupParetoRows, barScale } from './operatorPareto'
@@ -19,7 +25,6 @@ import {
   interruptionSeconds,
   liveAccount,
   progressText,
-  remainingQuantity,
   statusLabel,
   goodByDefault,
   qualityAvailable,
@@ -328,15 +333,14 @@ export default function OperatorCockpit({
   const performance = performancePanel?.performance
   const bars = performancePanel?.bars
   const pareto = bars?.pareto
-  const progress = performance?.progress || {
-    done: job.processed_total, planned: job.planned_quantity,
-    remaining: remainingQuantity(job),
-  }
-  const planned = Math.max(0, Number(progress.planned) || 0)
-  const done = Math.max(0, Number(progress.done) || 0)
+  const progress = performance?.progress
+  const planned = jobPlannedQuantity(job, progress)
+  const barPayload = bars?.quality ? { quality: bars.quality } : bars
+  const goodQty = jobOrderGood(job, quality, barPayload, progress)
   const scrapQty = bars?.quality?.scrap ?? 0
-  const goodQty = Math.max(0, done - scrapQty)
-  const pctDone = planned > 0 ? Math.round((done / planned) * 1000) / 10 : 0
+  const reworkQty = bars?.quality?.rework ?? 0
+  const remaining = remainingGoodParts(job, quality, barPayload, progress)
+  const pctDone = jobProgressPercent(goodQty, planned)
   const reworkSeconds = reworkElapsed(learning, now)
   const targetLearningActive = Boolean(learning?.learning_mode !== false && learning)
 
@@ -532,11 +536,13 @@ export default function OperatorCockpit({
         <section className="op-cockpit-left" aria-label="Live status and analytics">
           <div className="op-cockpit-row-a">
             <article className="op-cockpit-card op-cockpit-progress" data-testid="cockpit-progress">
-              <p className="visually-hidden" data-testid="progress">{progressText(job)}</p>
+              <p className="visually-hidden" data-testid="progress">
+                {progressText(job, quality, barPayload, progress)}
+              </p>
               <h3 className="op-cockpit-card-title">Job progress</h3>
               <div className="op-cockpit-progress-head">
                 <p className="op-cockpit-progress-main tabular-nums">
-                  {quantityWithUnit(done, uom)}
+                  {quantityWithUnit(goodQty, uom)}
                   {' / '}
                   {quantityWithUnit(planned, uom)}
                 </p>
@@ -544,13 +550,15 @@ export default function OperatorCockpit({
               </div>
               <div className="op-cockpit-segment-bar" aria-hidden="true">
                 <span className="op-cockpit-seg-good" style={{ width: `${segmentPct(goodQty, planned)}%` }} />
-                <span className="op-cockpit-seg-scrap" style={{ width: `${segmentPct(scrapQty, planned)}%` }} />
               </div>
               <p className="op-cockpit-progress-meta tabular-nums">
-                Planned {planned} · Processed {done} · Remaining {remainingQuantity(job)}
+                Planned {planned} · Remaining {remaining}
                 <span className="op-cockpit-legend">
                   <span className="op-cockpit-legend-good">{goodQty} good</span>
                   <span className="op-cockpit-legend-scrap">{scrapQty} scrap</span>
+                  {reworkQty > 0 && (
+                    <span className="op-cockpit-legend-rework">{reworkQty} rework</span>
+                  )}
                 </span>
               </p>
             </article>

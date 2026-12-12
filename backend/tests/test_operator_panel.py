@@ -70,7 +70,7 @@ def test_operator_panel_shift_scope_uses_the_calendar_window(api_client, operato
     assert body["scope"] == "workstation_period"
     assert body["shift_window"]["status"] == "ok"
     assert body["shift_window"]["start"].startswith("2026-06-02T08:00:00")
-    assert body["performance"]["progress"]["done"] == 5
+    assert body["performance"]["progress"]["done"] == 4
     assert len(body["hourly"]) >= 1
 
 

@@ -87,7 +87,8 @@ function JobLine({ station }) {
   if (!job) return <p className="ov-job-empty">No active job</p>
   const planned = Number(job.planned) || 0
   const processed = Number(job.processed) || 0
-  const width = planned > 0 ? Math.max(0, Math.min(100, (100 * processed) / planned)) : 0
+  const good = Number.isInteger(job.good) ? job.good : processed
+  const width = planned > 0 ? Math.max(0, Math.min(100, (100 * good) / planned)) : 0
   const operators = (station.operators || []).join(', ')
   return (
     <div className="ov-job">
@@ -97,7 +98,7 @@ function JobLine({ station }) {
         {job.product_name}
       </p>
       <p className="ov-job-progress-label">
-        {processed} / {planned} {job.unit_of_measure || 'pcs'}
+        {good} / {planned} {job.unit_of_measure || 'pcs'}
       </p>
       {planned > 0 ? (
         <div
@@ -106,7 +107,7 @@ function JobLine({ station }) {
           aria-label={`${job.job_number} progress`}
           aria-valuemin={0}
           aria-valuemax={planned}
-          aria-valuenow={processed}
+          aria-valuenow={good}
         >
           <span className="ov-fill is-good" style={{ inlineSize: `${width}%` }} />
         </div>

@@ -182,16 +182,16 @@ def test_job_run_reports_both_etas_and_the_three_factors(
     assert body["oee"]["numerator"] == 14
     assert body["oee"]["denominator"] == 25
     assert "finish_at" not in body["oee"]
-    assert body["progress"] == {"done": 10, "planned": 20, "remaining": 10}
+    assert body["progress"] == {"done": 7, "planned": 20, "remaining": 13}
     standard = body["eta_at_standard"]
     pace = body["eta_at_current_pace"]
     assert standard["available"] is True
     assert standard["reason"] is None
     assert standard["assumes_no_further_downtime"] is False
-    assert standard["finish_at"].startswith("2026-06-02T10:45:00")
+    assert standard["finish_at"].startswith("2026-06-02T10:51:00")
     assert pace["available"] is True
     assert pace["assumes_no_further_downtime"] is True
-    assert pace["finish_at"].startswith("2026-06-02T10:50:00")
+    assert pace["finish_at"].startswith("2026-06-02T11:11:25")
     assert standard["finish_at"] != pace["finish_at"]
     assert body["unverified_downtime_minutes"] == 0
 
@@ -212,7 +212,7 @@ def test_period_planned_minutes_match_the_calendar(api_client, operator, job, st
     assert body["availability"]["planned_minutes"] == calendar["planned_minutes"] == 480
     assert body["quality"]["numerator"] == 7
     assert body["quality"]["denominator"] == 10
-    assert body["progress"]["done"] == 10
+    assert body["progress"]["done"] == 7
     assert body["progress"]["planned"] == 20
 
 

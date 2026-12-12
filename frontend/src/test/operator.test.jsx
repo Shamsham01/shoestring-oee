@@ -82,7 +82,7 @@ function json(status, body, headers = {}) {
 }
 
 function job(overrides = {}) {
-  return {
+  const row = {
     id: 'job-1',
     job_number: 'J-100',
     site: 'site-1',
@@ -110,6 +110,13 @@ function job(overrides = {}) {
     over_produced: false,
     ...overrides,
   }
+  if (overrides.planned_quantity !== undefined && overrides.current_planned_quantity === undefined) {
+    row.current_planned_quantity = overrides.planned_quantity
+  }
+  if (!Number.isInteger(row.good_total)) {
+    row.good_total = row.processed_total
+  }
+  return row
 }
 
 function sessionFor(row, state, id = 'sess-1') {
@@ -727,6 +734,7 @@ describe('operator screen', () => {
         return null
       }
       row.processed_total = next
+      row.good_total = next
       return { events: [], session: world.station.current_session, job: row }
     }
     if (path.endsWith('/suspend/')) {
@@ -742,6 +750,7 @@ describe('operator screen', () => {
           ? body.final_quantity.value
           : row.processed_total + body.final_quantity.value
         row.processed_total = added
+        row.good_total = added
       }
       row.status = 'COMPLETED'
       row.current_session_status = null
@@ -789,6 +798,15 @@ describe('operator screen', () => {
       current_session_status: 'ACTIVE',
       ...overrides,
     })
+    if (Number.isInteger(row.processed_total) && !Number.isInteger(row.good_total)) {
+      row.good_total = row.processed_total
+    }
+    if (overrides.planned_quantity !== undefined && overrides.current_planned_quantity === undefined) {
+      row.current_planned_quantity = overrides.planned_quantity
+    }
+    if (Number.isInteger(overrides.processed_total) && overrides.good_total === undefined) {
+      row.good_total = overrides.processed_total
+    }
     world.station.current_session = sessionFor(row, overrides.current_session_status || 'ACTIVE')
     world.station.unfinished_jobs = [row, world.jobs['job-2']]
   }

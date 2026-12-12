@@ -564,7 +564,7 @@ def test_evaluate_keeps_the_etas_out_of_the_oee_figure():
     assert "numerator" not in public["eta_at_standard"]
     assert public["eta_at_standard"]["finish_at"] != public["eta_at_current_pace"]["finish_at"]
     assert public["eta_at_current_pace"]["assumes_no_further_downtime"] is True
-    assert public["progress"] == {"done": 10, "planned": 20, "remaining": 10}
+    assert public["progress"] == {"done": 7, "planned": 20, "remaining": 13}
     assert public["definition"] == "OEE_V1"
     # The rolling value was on the scope. Performance still cites the approved version.
     assert public["performance"]["standard_version_ids"] == ["v1"]
