@@ -269,6 +269,10 @@ export const api = {
   reviseOrderPlan: (id, body, idempotencyKey) => request(`/orders/${id}/planned-quantity/`, {
     method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey },
   }),
+  scheduleImports: (signal) => request('/orders/schedule/imports/', { signal }),
+  schedulePreview: (file, signal) => uploadFile('/orders/schedule/import/preview/', file, { signal }),
+  scheduleCommit: (file, idempotencyKey, signal) => uploadFile(
+    '/orders/schedule/import/commit/', file, { idempotencyKey, signal }),
   calendarShifts: (signal) => request('/calendar/shifts/', { signal }),
   createCalendarShift: (body) => request('/calendar/shifts/', { method: 'POST', body }),
   patchCalendarShift: (id, body) => request(`/calendar/shifts/${id}/`, { method: 'PATCH', body }),

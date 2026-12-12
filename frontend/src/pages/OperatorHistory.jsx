@@ -34,7 +34,7 @@ export default function OperatorHistory() {
   const when = scheduleWhen(schedule)
 
   return (
-    <div className="operator">
+    <div className="operator screen-fit" data-testid="screen-fit">
       <div className="op-intro">
         <h1>Schedule history</h1>
         <p>Signed in as {user.display_name}.</p>

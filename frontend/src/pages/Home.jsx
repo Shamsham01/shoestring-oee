@@ -36,14 +36,14 @@ export default function Home() {
   const { user } = useAuth()
   if (hasAnyRole(user, [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR])) {
     return (
-      <>
+      <div className="screen-fit home-shell" data-testid="screen-fit">
         <PerformanceHome />
         <HealthBadge />
-      </>
+      </div>
     )
   }
   return (
-    <>
+    <div className="screen-fit home-shell" data-testid="screen-fit">
       <h1 className="h3 mb-3">Shoestring OEE</h1>
       <HealthBadge />
       {!user && <p>Please <Link to="/login">log in</Link> to continue.</p>}
@@ -59,6 +59,6 @@ export default function Home() {
           </Col>
         ))}
       </Row>
-    </>
+    </div>
   )
 }

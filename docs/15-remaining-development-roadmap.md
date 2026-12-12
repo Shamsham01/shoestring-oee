@@ -1,6 +1,6 @@
 # 15 – Remaining development roadmap
 
-Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M3a (including the React Orders screen), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), Site organisation setup UI, and L1 (labour productivity and unit cost reporting)** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
+Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), Site organisation setup UI, and L1 (labour productivity and unit cost reporting)** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
 
 The approved manufacturing rules in [07](07-manufacturing-requirements.md) stay the requirements. This plan says how the remaining work should be sequenced on top of the code that already exists. A proposed amendment to rule R15 is written in §9. It is not a change to that rule. The approved text in [07](07-manufacturing-requirements.md) stays in force until Shamsham01 approves the amendment.
 
@@ -55,7 +55,6 @@ Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework
 
 | Id | Topic | Notes |
 |---|---|---|
-| M2b | Schedule CSV import onto orders | Waits on stable order model (M3a done); no automatic job overwrite when events exist |
 | K1 | Shift calendar **React** admin UI | Calendars work through API and Django admin; no styled Administration screen yet |
 | F1 | Dashboard **filters** | Product, family, operation, and free date range not on Home |
 | M3b | Transfer suspended job | Extend `start` at another workstation |
@@ -115,7 +114,7 @@ Nothing in this sequence rebuilds job lifecycle, quantity recording, pause, qual
 M1  journey specified; screen labels and suspend reason only. No shift tracking
 M2a product catalogue CSV
 M3a order table (nullable on existing jobs) and the R16 plan revision
-M2b schedule CSV onto orders
+M2b schedule CSV onto orders (implemented; Excel not in this release)
 M3b transfer of a suspended job, then split of remaining plan
 M4A shift calendar, configured by administrators
 M4B operator journey: START MY SHIFT, participation, handover, labour time
@@ -201,17 +200,17 @@ Commit is one transaction. Measured on the development machine: 100 rows in 0.02
 
 Not in this import: operation mapping, Excel, schedule import, orders, shifts, Target Learning, and OEE. A second import updates description, and updates family or the active flag only when the file sets them. The item number does not change. Nothing deletes a product that the file omits; inactive is the off switch. Changing the family does not rewrite events. A future standard has to use the family in force at `occurred_at`.
 
-The earlier plan below, including a product-to-operation table and a separate history pull request, is the plan this delivery replaced for those two points. M2b is unchanged and still waits for M3a.
+The earlier plan below, including a product-to-operation table and a separate history pull request, is the plan this delivery replaced for those two points. M2b is implemented as CSV import onto orders. Excel (M2b-2) is not in this release.
 
-**M2b – schedule.** Columns: production order number, item, planned quantity, operation, workstation, optional start, due date, and priority. CSV first. Validation finishes before any row is committed. The natural key is the order number at that site. Re-import is idempotent: the same file does not create a second order. An update changes the order's plan fields. A cancelled flag marks the order cancelled and does not delete jobs. If any linked job has a production event, the import will not change that job's product, operation, processed quantity, or quality, and it will not lower the order quantity below the sum already processed. Creating the execution jobs from an order is a separate, explicit action, not a side effect of the file. The file keeps a path for a future ERP feed: the same order number and the same validation, another source later. No ERP client is built here.
+**M2b – schedule. Status: implemented** (CSV only). Columns: `order_number`, `item_number`, `planned_quantity`, and optional `operation`, `workstation`, `planned_start`, `due_date`, `priority`, and `cancelled`. A supervisor or administrator previews and commits a UTF-8 or Windows-1252 CSV at Administration → Production orders. Validation finishes before any row is committed. The default, and only, mode is `reject_file`: one invalid row commits nothing. The natural key is the order number at that site. Re-import is idempotent: the same file does not create a second order. An update changes the order's plan fields (due date, priority, planned start, current quantity, and cancelled status). The original quantity, item, and order number stay fixed. A cancelled flag marks the order cancelled and does not delete jobs. When both operation and workstation are set, and the order has no job, the import creates one `NOT_STARTED` job. It does not start that job and does not write a production event. A job that already has a production event keeps its product, operation, workstation, processed quantity, and quality. The order quantity cannot go below the quantity already processed or below the quantity still allocated to jobs that the import will not resize. Unknown item, operation, and workstation codes are row errors. Duplicate order numbers in one file are row errors. Excel is not part of this release. The file keeps a path for a future ERP feed: the same order number and the same validation, another source later. No ERP client is built here.
 
 **Reuse.** `Product`, `ProductFamily`, `Operation`, `Station`, `Site`, Django admin authentication, and, for M2b only, the order model from M3a. Job creation remains the existing command when an administrator explicitly creates a job.
 
-**Database changes.** M2a, as implemented: `Product.description` (the current `name` stays the short name) and `CatalogueImport` in the same migration set. There is no product-to-operation table. M2b: no job columns. It writes the order rows from M3a. It does not add a second order identity.
+**Database changes.** M2a, as implemented: `Product.description` (the current `name` stays the short name) and `CatalogueImport` in the same migration set. There is no product-to-operation table. M2b: no job columns. It writes the order rows from M3a, adds `ProductionOrder.planned_start` and the `CANCELLED` status, and stores each attempt on `ScheduleImport`. It does not add a second order identity.
 
-**API changes.** Administrator-only preview and commit endpoints for each file type. Operators receive the same 403 they receive for other admin actions. Reads of import history are administrator-only.
+**API changes.** Catalogue preview and commit are administrator-only. Schedule preview, commit, template, and history are supervisor or administrator (`/api/v1/orders/schedule/`). Operators and reporting accounts receive 403. A rejected schedule file is `400` and stores an audit row; the details are the preview body.
 
-**Frontend changes.** An administrator import screen: choose file, preview, commit, and a history list. It can be a simple React page. It is not the operator work screen.
+**Frontend changes.** Catalogue import stays on the administrator product screen. Schedule import is on **Administration → Production orders**: choose a CSV, preview row status, commit, download the template, and read history. It is not the operator work screen.
 
 **Dependencies.** M2a depends on M1 only for wording of Assembly Area in any new admin copy. It does not depend on M1 being finished. M2b depends on M3a.
 
@@ -222,8 +221,8 @@ The earlier plan below, including a product-to-operation table and a separate hi
 | M2a-1 | Description and optional operation mapping | Medium |
 | M2a-2 | CSV preview, validation, commit, duplicates, family create-or-map | Medium |
 | M2a-3 | Import history and row errors | Medium |
-| M2b-1 | Schedule preview and commit onto orders, after M3a. Cancellation, idempotent re-import, refusal to rewrite a job that has events | Large |
-| M2b-2 | Excel, only with no new required dependency, otherwise left documented as not in this release | Small or skipped |
+| M2b-1 | Schedule preview and commit onto orders. Cancellation, idempotent re-import, refusal to rewrite a job that has events. **Implemented** | Large |
+| M2b-2 | Excel, only with no new required dependency. **Not in this release** | Skipped |
 
 **Acceptance criteria.**
 - A catalogue of several thousand CSV rows previews without committing, then commits once. A duplicate item number in the file is an error row, not two products.
@@ -278,7 +277,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 |---|---|---|
 | M3a-1 | `ProductionOrder`, nullable job link, no backfill | Medium |
 | M3a-2 | R16 revision command and events. Original plan kept. Below-processed rejected | Medium |
-| M2b | Schedule import (see M2). Sequenced here, after M3a-1 | Large |
+| M2b | Schedule CSV import onto orders (see M2). **Implemented.** Excel is not in this release | Large |
 | M3b | Transfer by extending `start`. Same job id. No quantity copy | Medium |
 | M3c | Split of remaining plan. Depends on M3a-2 | Large |
 | M3d | Operator create-from-scan — **implemented** (decision 11, scan/from-scan API and operator UI) | Large |
@@ -716,12 +715,12 @@ Good by Default is an optional policy, version `GOOD_BY_DEFAULT_V1`, chosen for 
 
 The M1–M8 core on this roadmap is **done on `main`**. Pick up remaining items in an order that matches site risk:
 
-1. **M2b** – Schedule CSV onto orders (after validating M3a order rules in production).
-2. **K1** – React shift calendar administration (API already complete).
-3. **F1** – Home dashboard filters (product, family, operation, date range).
-4. **M3b / M3c** – Transfer then split, each with its own pull request.
-5. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
-6. **E1** – Broader end-to-end coverage.
-7. **R2** – Community release checklist (§8).
+1. **K1** – React shift calendar administration (API already complete).
+2. **F1** – Home dashboard filters (product, family, operation, date range).
+3. **M3b / M3c** – Transfer then split, each with its own pull request.
+4. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
+5. **E1** – Broader end-to-end coverage.
+6. **R2** – Community release checklist (§8).
+7. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented.
 
 The Raspberry Pi Compose profile stays unchanged unless a remaining item explicitly requires it.

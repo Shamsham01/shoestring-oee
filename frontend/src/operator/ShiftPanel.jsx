@@ -46,6 +46,7 @@ export default function ShiftPanel({
   onRetrySuggestion,
   onRetryCoverage,
   compact = false,
+  suppressUnattended = false,
 }) {
   const titleId = useId()
   const dialogRef = useRef(null)
@@ -222,7 +223,7 @@ export default function ShiftPanel({
   }
 
   return (
-    <section className="op-shift-bar" aria-labelledby={titleId}>
+    <section className="op-shift-bar" aria-labelledby={titleId} data-testid="shift-command-pill">
       <h2 id={titleId} className="visually-hidden">Shift</h2>
       {suggestionError && <ErrorAlert error={suggestionError} onRetry={onRetrySuggestion} />}
       {coverageError && <ErrorAlert error={coverageError} onRetry={onRetryCoverage} />}
@@ -271,7 +272,7 @@ export default function ShiftPanel({
       {!checkingShift && !onShift && suggestion && suggestion.status !== 'ok' && (
         <p className="op-shift-bar-hint">Start my shift stays unavailable until the calendar names one shift.</p>
       )}
-      {coverage?.unattended && coverage.job?.status !== 'COMPLETED' && (
+      {coverage?.unattended && !suppressUnattended && coverage.job?.status !== 'COMPLETED' && (
         <p className="op-unattended op-shift-alert" role="status">
           Unattended production. No operator has joined
           {' '}

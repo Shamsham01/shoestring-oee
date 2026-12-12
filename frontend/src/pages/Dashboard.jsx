@@ -101,7 +101,7 @@ export default function Dashboard() {
   const missing = data && ((departmentId && !department) || (zoneId && !zone))
 
   return (
-    <div className="ov-page">
+    <div className="ov-page screen-fit" data-testid="screen-fit">
       <header className="ov-top">
         <div>
           {(departmentId || zoneId) && (
@@ -176,25 +176,31 @@ export default function Dashboard() {
       {data && !missing && (
         <>
           <ActualsStrip kicker={kicker} title={focus?.name || 'Site'} actuals={focus} />
-          {!departmentId && !zoneId && (
-            <DepartmentStrip
-              departments={data.departments || []}
-              hrefFor={(row) => withSearch(`/dashboard/departments/${entityKey(row)}`, params)}
-            />
-          )}
-          {!zoneId && (
-            <ZoneStrip
-              zones={zones}
-              departmentName={(row) => {
-                const match = (data.departments || []).find((item) => item.id && item.id === row.department_id)
-                if (match) return match.name
-                return row.department_id ? '' : 'Unassigned'
-              }}
-              hrefFor={(row) => withSearch(`/dashboard/zones/${entityKey(row)}`, params)}
-            />
-          )}
-          <WorkstationStrip key={`${departmentId || 'site'}:${zoneId || 'all'}`} stations={stations} />
-          <OverviewCharts charts={data.charts} />
+          <div className="ov-fit-body" data-testid="overview-board">
+            <div className="ov-fit-col">
+              {!departmentId && !zoneId && (
+                <DepartmentStrip
+                  departments={data.departments || []}
+                  hrefFor={(row) => withSearch(`/dashboard/departments/${entityKey(row)}`, params)}
+                />
+              )}
+              {!zoneId && (
+                <ZoneStrip
+                  zones={zones}
+                  departmentName={(row) => {
+                    const match = (data.departments || []).find((item) => item.id && item.id === row.department_id)
+                    if (match) return match.name
+                    return row.department_id ? '' : 'Unassigned'
+                  }}
+                  hrefFor={(row) => withSearch(`/dashboard/zones/${entityKey(row)}`, params)}
+                />
+              )}
+              <WorkstationStrip key={`${departmentId || 'site'}:${zoneId || 'all'}`} stations={stations} />
+            </div>
+            <div className="ov-fit-col">
+              <OverviewCharts charts={data.charts} />
+            </div>
+          </div>
         </>
       )}
     </div>

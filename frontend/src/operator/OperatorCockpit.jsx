@@ -305,6 +305,7 @@ export default function OperatorCockpit({
   history, historyError, historyLoading, quality, qualityReady, qualityEvents, qualityEventsError,
   qualityEventsLoading, learning, onReworkTime, performancePanel, performanceFailed,
   performanceLiveRefreshing, shiftProps, historyCount, workstationId,
+  hideChat = false, showShiftPill = true,
 }) {
   const uom = unitLabel(job)
   const sessionOpen = mode === 'active' || mode === 'paused'
@@ -411,6 +412,7 @@ export default function OperatorCockpit({
           onReworkTimeStart={() => onReworkTime('/learning/rework-time/start/')}
           onReworkTimeEnd={() => onReworkTime('/learning/rework-time/end/')}
           shiftProps={shiftProps}
+          showShiftPill={showShiftPill}
           historyCount={historyCount}
           onHistory={() => onTab('work')}
           historyActive
@@ -462,6 +464,7 @@ export default function OperatorCockpit({
         onReworkTimeStart={() => onReworkTime('/learning/rework-time/start/')}
         onReworkTimeEnd={() => onReworkTime('/learning/rework-time/end/')}
         shiftProps={shiftProps}
+        showShiftPill={showShiftPill}
         historyCount={historyCount}
         onHistory={() => onTab('history')}
         onRefresh={onRefresh}
@@ -714,13 +717,15 @@ export default function OperatorCockpit({
               <Button type="button" variant="outline-primary" className="op-cockpit-btn-secondary" onClick={onPlus} disabled={blocked}>+1</Button>
             )}
           </div>
-          <LocationChat
-            workstationId={workstationId}
-            jobId={job.id}
-            events={history || []}
-            eventsLoading={historyLoading}
-            onRefresh={onRefresh}
-          />
+          {!hideChat && (
+            <LocationChat
+              workstationId={workstationId}
+              jobId={job.id}
+              events={history || []}
+              eventsLoading={historyLoading}
+              onRefresh={onRefresh}
+            />
+          )}
           <footer className="op-cockpit-footer">
             <div className="op-cockpit-footer-actions" role="group" aria-label="Job actions">
               <Button type="button" variant="outline-warning" aria-label="Suspend job" onClick={onSuspend} disabled={blocked}>Suspend</Button>
@@ -740,7 +745,7 @@ export default function OperatorCockpit({
 function CommandBar({
   job, mode, pauseSeconds, stationName, stationCode, canConfigure, onChangeStation, onBack,
   learning, blocked, reworkSeconds, hideLearningPill, onReworkTimeStart, onReworkTimeEnd, shiftProps,
-  historyCount, onHistory, historyActive, onRefresh,
+  historyCount, onHistory, historyActive, onRefresh, showShiftPill = true,
 }) {
   return (
     <header className="op-cockpit-command" data-testid="cockpit-command-bar">
@@ -762,7 +767,7 @@ function CommandBar({
         </StatusBadge>
       </motion>
       <motion className="op-cockpit-command-right">
-        <ShiftCommandPill {...shiftProps} />
+        {showShiftPill && <ShiftCommandPill {...shiftProps} />}
         <Button
           type="button"
           variant="outline-secondary"

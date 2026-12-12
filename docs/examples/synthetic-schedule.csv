@@ -1,0 +1,3 @@
+order_number,item_number,planned_quantity,operation,workstation,planned_start,due_date,priority,cancelled
+SYN-ORD-100,SYN-WIDGET-100,40,OP20,ST-01,2026-12-15T06:00:00Z,2026-12-20,1,false
+SYN-ORD-101,SYN-WIDGET-101,10,,,,,0,
