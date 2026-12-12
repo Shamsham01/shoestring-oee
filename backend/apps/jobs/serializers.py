@@ -251,6 +251,8 @@ class StationSerializer(serializers.Serializer):
     cell = serializers.UUIDField(allow_null=True)
     area = serializers.UUIDField(allow_null=True)
     is_active = serializers.BooleanField(required=False)
+    standard_manning = serializers.DecimalField(
+        max_digits=5, decimal_places=2, allow_null=True, required=False)
     site_detail = HierarchyRefSerializer(required=False, allow_null=True)
     department = HierarchyRefSerializer(required=False, allow_null=True)
     area_detail = serializers.JSONField(required=False, allow_null=True)

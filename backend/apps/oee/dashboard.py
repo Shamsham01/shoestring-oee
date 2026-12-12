@@ -65,6 +65,8 @@ _LABELS = {
     "no_output": "No output recorded",
     "no_productive_time": "No productive time",
     "no_cost_set": "No cost set",
+    "no_labour": "No labour time",
+    "no_standard_manning": "No standard manning",
     "unknown_department": "Unknown department",
     "unknown_area": "Unknown assembly area",
     "unknown_workstation": "Unknown workstation",
@@ -85,9 +87,10 @@ def home(*, period: str, department: str | None, area: str | None, now=None,
     if bounds is not None:
         window = "custom"
     if empty_reason:
-        return _shell(
+        payload = _shell(
             site, window, now, None, None, empty_reason, [], None, dept, area_row,
             bounds=bounds, applied=applied)
+        return _with_board(payload, site, None, now)
     if bounds is not None:
         facts = [_window_fact(station, bounds[0], bounds[1], scope) for station in stations]
     else:
@@ -103,9 +106,17 @@ def home(*, period: str, department: str | None, area: str | None, now=None,
     else:
         rows = [_station_row(fact) for fact in visible]
         totals = _group_row(visible, kind="group", ident=None, code="", name="This assembly area")
-    return _shell(
+    payload = _shell(
         site, window, now, facts, visible, None, rows, totals, dept, area_row, level,
         bounds=bounds, applied=applied)
+    board_facts = facts if level == "department" else visible
+    return _with_board(payload, site, board_facts, now)
+
+
+def _with_board(payload, site, facts, now):
+    from apps.oee.site_board import attach_board
+
+    return attach_board(payload, site=site, facts=facts, now=now)
 
 
 def charts(*, period: str, department: str | None, area: str | None,

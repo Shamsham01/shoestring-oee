@@ -30,5 +30,8 @@ class WorkstationWriteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Station
-        fields = ["id", "site", "code", "name", "area", "is_active", "labour_cost_per_hour"]
+        fields = [
+            "id", "site", "code", "name", "area", "is_active",
+            "labour_cost_per_hour", "standard_manning",
+        ]
         read_only_fields = ["id"]

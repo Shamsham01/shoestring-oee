@@ -159,13 +159,16 @@ describe('supervisor home', () => {
 
   it('switches units, percent, and cost without turning a gap into zero', async () => {
     renderHome()
-    expect(await screen.findByRole('heading', { name: 'Site performance' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Site efficiency & profitability' })).toBeInTheDocument()
     expect(screen.getByTestId('screen-fit')).toBeInTheDocument()
     expect(await screen.findAllByText('1 min 30 s')).not.toHaveLength(0)
+    expect(screen.getByTestId('kpi-strip')).toBeInTheDocument()
+    expect(screen.getByTestId('hourly-pace')).toBeInTheDocument()
+    expect(screen.getByTestId('hierarchy-table')).toBeInTheDocument()
     expect(screen.getAllByText('10 pcs').length).toBeGreaterThan(0)
     expect(screen.queryByText('0%')).not.toBeInTheDocument()
     expect(await screen.findAllByText('Not available')).not.toHaveLength(0)
-    expect(screen.getByText('No planned production time')).toBeInTheDocument()
+    expect(screen.getByText('No hourly pace for this period.')).toBeInTheDocument()
     expect(screen.getByText('80%')).toBeInTheDocument()
 
     const user = userEvent.setup()
@@ -180,6 +183,52 @@ describe('supervisor home', () => {
     expect(screen.getAllByText('No cost set').length).toBeGreaterThan(0)
     expect(screen.getAllByText('15.0000').length).toBeGreaterThan(0)
     expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
+    expect(screen.queryByText('0%')).not.toBeInTheDocument()
+  })
+
+  it('names each hour of pace, including a shift with no target', async () => {
+    globalThis.fetch.mockImplementation(async (url) => {
+      const parsed = new URL(String(url), 'http://test')
+      if (parsed.pathname === '/api/v1/auth/me/') return json(200, SUPERVISOR)
+      if (parsed.pathname === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
+      if (parsed.pathname === '/api/v1/health/') {
+        return json(200, { status: 'ok', database: 'ok', version: 'test' })
+      }
+      if (parsed.pathname === '/api/v1/dashboards/home/') {
+        return json(200, {
+          definition: 'OEE_V1',
+          period: { key: 'today', label: 'Today', start: null, end: null, time_zone: 'UTC', as_of: '' },
+          empty_reason: null,
+          totals: row({ kind: 'site', id: 'site', name: 'Site' }),
+          level: 'department',
+          drill: { department: null, area: null },
+          rows: [row()],
+          hourly: {
+            anchor_label: '08:00',
+            grain: 'hour',
+            reason: null,
+            reason_label: null,
+            points: [
+              {
+                label: '08:00', start: 's1', end: 'e1', good: 0, target: null,
+                scrap: 0, downtime_seconds: 0, status: 'learning',
+              },
+              {
+                label: '10:00', start: 's2', end: 'e2', good: 7, target: 13,
+                scrap: 0, downtime_seconds: 0, status: 'below',
+              },
+            ],
+          },
+        })
+      }
+      return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
+    })
+    renderHome()
+    expect(await screen.findByText(/Anchored to the first shift start at 08:00/)).toBeInTheDocument()
+    const learning = screen.getByLabelText('08:00, 0 good, no target, 0 scrap, downtime 0 s')
+    const below = screen.getByLabelText('10:00, 7 good, target 13, 0 scrap, downtime 0 s')
+    expect(learning).toHaveAttribute('data-status', 'learning')
+    expect(below).toHaveAttribute('data-status', 'below')
     expect(screen.queryByText('0%')).not.toBeInTheDocument()
   })
 
@@ -222,6 +271,7 @@ describe('operator home', () => {
     )
     expect(await screen.findByRole('link', { name: 'Operator' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Site performance' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Site efficiency & profitability' })).not.toBeInTheDocument()
     expect(screen.queryByText('No cost set')).not.toBeInTheDocument()
   })
 })

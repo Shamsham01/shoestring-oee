@@ -47,6 +47,19 @@ def reject_non_positive_money(instance, fields):
         raise ValidationError(errors)
 
 
+def reject_non_positive_manning(instance):
+    """Blank is unknown. Zero is not a crew size. 0.5 is one person on two machines."""
+
+    value = instance.standard_manning
+    if value is not None and value <= 0:
+        raise ValidationError({
+            "standard_manning": (
+                "Leave this blank when standard manning is not known. "
+                "Do not enter 0. Use 0.5 when one person tends more than one machine."
+            ),
+        })
+
+
 class Site(MasterDataModel):
     code = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=120)
@@ -125,6 +138,11 @@ class Station(SiteScopedModel):
         help_text="Optional labour cost per hour at this workstation. Leave blank to use "
                   "the site cost, or leave both blank when the cost is not known. "
                   "Do not enter 0.")
+    standard_manning = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True,
+        help_text="Optional standard number of people at this workstation. "
+                  "Use 0.5 when one person tends more than one machine. "
+                  "Leave blank when it is not known. Do not enter 0.")
 
     class Meta(SiteScopedModel.Meta):
         verbose_name = "workstation"
@@ -135,11 +153,17 @@ class Station(SiteScopedModel):
                 | models.Q(labour_cost_per_hour__gt=0),
                 name="station_labour_cost_positive_or_blank",
             ),
+            models.CheckConstraint(
+                condition=models.Q(standard_manning__isnull=True)
+                | models.Q(standard_manning__gt=0),
+                name="station_standard_manning_positive_or_blank",
+            ),
         ]
 
     def clean(self):
         super().clean()
         reject_non_positive_money(self, ("labour_cost_per_hour",))
+        reject_non_positive_manning(self)
         if self.cell_id is not None and self.cell.site_id != self.site_id:
             raise ValidationError({"cell": "The assembly area belongs to another site."})
 

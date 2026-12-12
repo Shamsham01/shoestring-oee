@@ -1,7 +1,10 @@
 """Organisation hierarchy: model validation and REST API."""
 
+from decimal import Decimal
+
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 
 from apps.masterdata.models import AssemblyCell, Department, Station
 
@@ -87,6 +90,45 @@ def test_supervisor_links_workstation_to_area(api_client, supervisor, site, depa
         "area": str(uuid.uuid4()),
     }, format="json")
     assert rejected.status_code == 400
+
+
+@pytest.mark.django_db
+def test_standard_manning_accepts_a_fraction_and_rejects_zero(
+        api_client, supervisor, site, area):
+    login(api_client, supervisor)
+    created = api_client.post("/api/v1/organisation/workstations/", {
+        "code": "WS-M",
+        "name": "Tended",
+        "site": str(site.id),
+        "area": str(area.id),
+        "standard_manning": "0.5",
+    }, format="json")
+    assert created.status_code == 201, created.content
+    assert created.json()["standard_manning"] == "0.50"
+
+    for bad in ("0", "-1", "0.00"):
+        rejected = api_client.post("/api/v1/organisation/workstations/", {
+            "code": f"WS-{bad}",
+            "name": "Rejected",
+            "site": str(site.id),
+            "standard_manning": bad,
+        }, format="json")
+        assert rejected.status_code == 400, bad
+
+    blank = Station.objects.create(site=site, code="BLANK-M", name="Blank manning")
+    assert blank.standard_manning is None
+    for value in (Decimal("1"), Decimal("2"), Decimal("0.50")):
+        blank.standard_manning = value
+        blank.full_clean()
+    blank.standard_manning = Decimal("0")
+    with pytest.raises(ValidationError):
+        blank.full_clean()
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Station.objects.create(
+            site=site, code="ZERO-M", name="Zero manning", standard_manning=Decimal("0"))
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Station.objects.create(
+            site=site, code="NEG-M", name="Negative manning", standard_manning=Decimal("-1"))
 
 
 @pytest.mark.django_db

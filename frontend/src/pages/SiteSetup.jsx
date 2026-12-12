@@ -23,6 +23,9 @@ function WorkstationEditor({ workstation, departments, areas, siteId, onDone }) 
   const [areaId, setAreaId] = useState(() => workstation?.area ?? '')
   const [name, setName] = useState(workstation?.name ?? '')
   const [code, setCode] = useState(workstation?.code ?? '')
+  const [manning, setManning] = useState(
+    () => (workstation?.standard_manning == null ? '' : String(workstation.standard_manning)),
+  )
   const filteredAreas = useMemo(() => pageRows(areas).filter((row) => (
     !departmentId || row.department === departmentId
   )), [areas, departmentId])
@@ -48,6 +51,7 @@ function WorkstationEditor({ workstation, departments, areas, siteId, onDone }) 
           code: code.trim(),
           name: name.trim(),
           area: areaId || null,
+          standard_manning: manning.trim() === '' ? null : manning.trim(),
         })
       }}
     >
@@ -85,6 +89,21 @@ function WorkstationEditor({ workstation, departments, areas, siteId, onDone }) 
         </Form.Select>
         <Form.Text className="text-muted">
           Site → department → assembly area → workstation. Leave the area blank for a shared tablet.
+        </Form.Text>
+      </Form.Group>
+      <Form.Group className="mb-3" controlId="ws-manning">
+        <Form.Label>Standard manning</Form.Label>
+        <Form.Control
+          type="number"
+          inputMode="decimal"
+          min="0.01"
+          step="0.01"
+          value={manning}
+          onChange={(event) => setManning(event.target.value)}
+        />
+        <Form.Text className="text-muted">
+          People at this workstation. Use 0.5 when one person tends more than one machine.
+          Leave blank when it is not known. Do not enter 0.
         </Form.Text>
       </Form.Group>
       {save.error && <ErrorAlert error={save.error} />}
@@ -153,6 +172,7 @@ export default function SiteSetup() {
               <th scope="col">Code</th>
               <th scope="col">Name</th>
               <th scope="col">Hierarchy</th>
+              <th scope="col">Standard manning</th>
               <th scope="col">Active</th>
               <th scope="col"><span className="visually-hidden">Actions</span></th>
             </tr>
@@ -163,6 +183,7 @@ export default function SiteSetup() {
                 <td>{row.code}</td>
                 <td>{row.name}</td>
                 <td>{hierarchyPath(row)}</td>
+                <td>{row.standard_manning ?? '—'}</td>
                 <td>{row.is_active === false ? 'No' : 'Yes'}</td>
                 <td>
                   <Button type="button" size="sm" variant="outline-primary" onClick={() => setEditing(row)}>

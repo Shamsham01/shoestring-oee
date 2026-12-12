@@ -89,6 +89,9 @@ def test_unknown_filters_are_empty_and_not_zero_output(api_client, make_user, si
     assert body["empty_reason"] == "unknown_department"
     assert body["rows"] == []
     assert body["totals"] is None
+    assert body["summary"] is None
+    assert body["hierarchy"] is None
+    assert body["hourly"]["points"] == []
     assert "output" not in str(body["rows"])
     area = _open(api_client, HOME, {"area": str(missing)}).json()
     assert area["empty_reason"] == "unknown_area"

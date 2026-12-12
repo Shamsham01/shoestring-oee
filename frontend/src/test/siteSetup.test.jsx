@@ -73,6 +73,8 @@ describe('SiteSetup', () => {
   await user.click(screen.getByRole('button', { name: 'Edit area' }))
   await user.selectOptions(screen.getByLabelText('Assembly area'), '')
   await user.click(screen.getByRole('button', { name: 'Save workstation' }))
-  expect(patches).toEqual([{ site: SITE, code: 'ST-01', name: 'Bench 1', area: null }])
+  expect(patches).toEqual([{
+    site: SITE, code: 'ST-01', name: 'Bench 1', area: null, standard_manning: null,
+  }])
   })
 })
