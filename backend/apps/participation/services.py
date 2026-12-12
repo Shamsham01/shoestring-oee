@@ -366,7 +366,11 @@ def _safe_join_start(operator, job_id, candidate, moment):
     if candidate >= moment:
         return moment
     if ParticipationInterval.objects.filter(
-            operator=operator, job_id=job_id, started_at__lt=moment, ended_at__gt=candidate).exists():
+            operator=operator,
+            job_id=job_id,
+            started_at__lt=moment,
+            ended_at__gt=candidate,
+    ).exists():
         return moment
     return candidate
 
