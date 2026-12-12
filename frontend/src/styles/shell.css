@@ -318,11 +318,20 @@
   padding: 1.25rem 1.5rem 2.5rem;
 }
 
-.ss-main:has(> .operator.operator-cockpit-mode) {
+.ss-main:has(> .operator.operator-cockpit-mode),
+.ss-main:has(> .operator.operator-anchored),
+.ss-main:has(> .screen-fit) {
   display: flex;
   flex-direction: column;
   padding: 0;
   overflow: hidden;
+}
+
+@media (max-width: 1023px) {
+  .ss-main:has(> .operator.operator-anchored),
+  .ss-main:has(> .screen-fit) {
+    overflow: auto;
+  }
 }
 
 .ss-crumbs {

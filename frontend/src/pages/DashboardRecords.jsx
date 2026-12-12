@@ -90,8 +90,8 @@ export default function DashboardRecords() {
   const open = (body?.data_quality?.ONGOING ?? 0) + (body?.data_quality?.ONGOING_UNCLASSIFIED ?? 0)
 
   return (
-    <>
-      <p className="mb-3"><Link to="/dashboard">Live overview</Link></p>
+    <div className="screen-fit records-page" data-testid="screen-fit">
+      <p className="mb-0"><Link to="/dashboard">Live overview</Link></p>
       <div className="d-flex gap-2 mb-3" role="tablist" aria-label="Dashboard">
         <Button
           type="button"
@@ -132,6 +132,7 @@ export default function DashboardRecords() {
           Trends and losses
         </Button>
       </div>
+      <div className="records-scroll">
       {view === 'trends' ? <TrendsBoard /> : view === 'learning' ? <LearningBoard /> : view === 'quality' ? <QualityBoard /> : (
     <>
       <h1>Recorded interruptions</h1>
@@ -241,7 +242,8 @@ export default function DashboardRecords() {
       )}
     </>
       )}
-    </>
+      </div>
+    </div>
   )
 }
 

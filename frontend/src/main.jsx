@@ -6,6 +6,7 @@ import 'bootstrap/dist/css/bootstrap.min.css'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/shell.css'
+import './components/operator/workstation-shell.css'
 import App from './App'
 import { AuthProvider } from './auth/AuthContext'
 
