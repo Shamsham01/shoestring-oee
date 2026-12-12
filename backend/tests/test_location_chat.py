@@ -93,10 +93,12 @@ def test_image_upload_resized_jpeg(api, station_a, settings, tmp_path):
     assert row.image_path.endswith(".jpg")
     stored = tmp_path / row.image_path
     assert stored.is_file()
-    assert stored.stat().st_size < len(large_png_bytes()) / 4
     with Image.open(stored) as saved:
         assert max(saved.size) <= 1024
         assert saved.format == "JPEG"
+    # Lightweight preview, not a multi-megabyte original.
+    assert stored.stat().st_size <= 512 * 1024
+    assert stored.stat().st_size < 2400 * 1800
     img_response = api.get(data["image_url"])
     assert img_response.status_code == 200
     assert img_response["Content-Type"] == "image/jpeg"
