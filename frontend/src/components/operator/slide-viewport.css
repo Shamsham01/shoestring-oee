@@ -105,11 +105,22 @@
   }
 }
 
-@media (max-width: 1023px) {
-  .slide-viewport,
-  .slide-track,
+@media (max-width: 1099px), (max-height: 699px) {
+  .slide-viewport {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .slide-track {
+    height: auto;
+    min-height: 0;
+  }
+
   .slide-panel {
-    height: 70vh;
-    min-height: 24rem;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
   }
 }

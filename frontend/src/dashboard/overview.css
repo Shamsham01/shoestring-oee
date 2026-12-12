@@ -8,6 +8,25 @@
   gap: 0.75rem;
 }
 
+@media (max-width: 1099px), (max-height: 699px) {
+  .ov-page.screen-fit,
+  .ov-fit-body {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .ov-fit-body {
+    grid-template-columns: 1fr;
+  }
+
+  .ov-table-wrap,
+  .ov-charts {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
 .ov-top {
   display: flex;
   flex-wrap: wrap;

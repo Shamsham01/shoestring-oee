@@ -328,13 +328,42 @@
   display: flex;
   flex-direction: column;
   padding: 0;
-  overflow: hidden;
 }
 
-@media (max-width: 1023px) {
+@media (min-width: 1100px) and (min-height: 700px) {
+  .ss-main:has(> .operator.operator-cockpit-mode),
   .ss-main:has(> .operator.operator-anchored),
   .ss-main:has(> .screen-fit) {
-    overflow: auto;
+    overflow: hidden;
+  }
+}
+
+@media (max-width: 1099px), (max-height: 699px) {
+  .ss-app:has(.operator.operator-anchored),
+  .ss-app:has(.screen-fit) {
+    height: auto;
+    min-height: 100dvh;
+    max-height: none;
+  }
+
+  .ss-body:has(.operator.operator-anchored),
+  .ss-body:has(.screen-fit) {
+    flex: none;
+    min-height: auto;
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .ss-main:has(> .operator.operator-anchored),
+  .ss-main:has(> .operator.operator-cockpit-mode),
+  .ss-main:has(> .screen-fit) {
+    flex: none;
+    min-height: auto;
+    max-height: none;
+    height: auto;
+    overflow-x: clip;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
   }
 }
 
