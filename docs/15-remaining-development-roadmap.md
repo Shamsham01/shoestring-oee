@@ -715,10 +715,11 @@ The M1–M8 core on this roadmap is **done on `main`**. Pick up remaining items 
 
 1. **K1** – React shift calendar administration (API already complete).
 2. **M3c** – Split remaining plan. Transfer of a suspended job (M3b) is implemented.
-4. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
-5. **E1** – Broader end-to-end coverage.
-6. **R2** – Community release checklist (§8).
-7. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented.
+3. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
+4. **E1** – Broader end-to-end coverage.
+5. **R2** – Community release checklist (§8).
+6. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented.
 
+F1 (Home and dashboard filters) is implemented. L1 (labour productivity and unit cost reporting) is implemented.
 
 The Raspberry Pi Compose profile stays unchanged unless a remaining item explicitly requires it.
