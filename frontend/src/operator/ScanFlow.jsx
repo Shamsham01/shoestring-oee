@@ -23,6 +23,7 @@ function initialDigits(draft) {
 
 export default function ScanDraft({
   draft, creating, adding, error, runningNumber, onDismiss, onCreate, onAdd, asModal = false,
+  canStartProduction = true,
 }) {
   const headingId = useId()
   const [selection, setSelection] = useState(null)
@@ -305,7 +306,7 @@ export default function ScanDraft({
               type="button"
               variant="outline-primary"
               className="op-start"
-              disabled={!ready}
+              disabled={!ready || !canStartProduction}
               onClick={submit}
             >
               {creating ? 'Starting…' : 'Create and start'}

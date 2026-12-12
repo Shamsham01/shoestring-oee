@@ -122,7 +122,22 @@ export async function expectRunOeeNotReady(page) {
   }
 }
 
+export async function ensureShiftStarted(page) {
+  const gate = page.getByRole('button', { name: /^Start shift \(/ })
+  const legacy = page.getByRole('button', { name: 'Start my shift' })
+  if (await gate.isVisible().catch(() => false)) {
+    await gate.click()
+    await expect(page.getByText(/On shift:/)).toBeVisible()
+    return
+  }
+  if (await legacy.isVisible().catch(() => false)) {
+    await legacy.click()
+    await expect(page.getByText(/On shift:/)).toBeVisible()
+  }
+}
+
 export async function startJob(page) {
+  await ensureShiftStarted(page)
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })
   const pause = page.getByRole('button', { name: 'Report downtime' })

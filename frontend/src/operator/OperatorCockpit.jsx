@@ -378,7 +378,8 @@ export default function OperatorCockpit({
       {shiftProps?.notice && (
         <p className="op-cockpit-alert" role="status">{shiftProps.notice}</p>
       )}
-      {shiftProps?.coverage?.unattended && (
+      {shiftProps?.coverage?.unattended && job.status !== 'COMPLETED'
+        && shiftProps.coverage.job?.status !== 'COMPLETED' && (
         <p className="op-cockpit-alert" role="status">
           Unattended production. No operator has joined {shiftProps.coverage.job?.job_number || job.job_number}.
         </p>

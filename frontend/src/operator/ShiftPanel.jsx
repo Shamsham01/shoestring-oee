@@ -271,7 +271,7 @@ export default function ShiftPanel({
       {!checkingShift && !onShift && suggestion && suggestion.status !== 'ok' && (
         <p className="op-shift-bar-hint">Start my shift stays unavailable until the calendar names one shift.</p>
       )}
-      {coverage?.unattended && (
+      {coverage?.unattended && coverage.job?.status !== 'COMPLETED' && (
         <p className="op-unattended op-shift-alert" role="status">
           Unattended production. No operator has joined
           {' '}

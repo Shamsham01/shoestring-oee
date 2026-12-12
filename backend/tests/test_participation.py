@@ -554,6 +554,39 @@ def test_logout_leaves_the_session_and_the_interval(api_client, site, job, make_
 
 
 @pytest.mark.django_db
+def test_join_job_is_idempotent_when_already_on_the_job(site, job, make_user):
+    station = _station(site)
+    shift = _days(site)
+    operator = make_user("op-idem", "operator")
+    start_shift(operator=operator, workstation=station, shift_id=shift.id, at=AT)
+    first = join_job(operator=operator, job=job, at=AT)
+    second = join_job(operator=operator, job=job, at=AT + timedelta(minutes=5))
+    assert second.pk == first.pk
+
+
+@pytest.mark.django_db
+def test_join_after_handover_does_not_backdate_into_a_closed_interval(site, job, make_user):
+    station = _station(site)
+    shift = _days(site)
+    operator = make_user("op-rejoin", "operator")
+    actor = Actor(operator)
+    started = start_job(
+        actor=actor, idempotency_key=key(), job_id=job.pk, station_id=station.pk, now=AT)
+    start_shift(operator=operator, workstation=station, shift_id=shift.id, at=AT)
+    join_job(operator=operator, job=job, at=AT)
+    end_shift(operator=operator, at=AT + timedelta(minutes=30))
+
+    shift_again = AT + timedelta(minutes=30)
+    join_at = AT + timedelta(minutes=35)
+    start_shift(operator=operator, workstation=station, shift_id=shift.id, at=shift_again)
+    joined = join_job(operator=operator, job=job, at=join_at)
+    assert joined.started_at >= shift_again
+    assert joined.started_at <= join_at
+    assert ParticipationInterval.objects.filter(operator=operator, job=job).count() == 2
+    assert started.session.state == "ACTIVE"
+
+
+@pytest.mark.django_db
 def test_the_next_operator_is_not_given_the_earlier_session(site, job, make_user):
     station = _station(site)
     shift = _all_day(site)

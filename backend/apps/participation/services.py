@@ -122,9 +122,9 @@ def join_job(*, operator, job, workstation=None, at=None):
         if not open_rows:
             raise ParticipationError(
                 "Start the shift before joining a job.", code="shift_not_open", status_code=409)
-        if any(row.job_id == job.id for row in open_rows):
-            raise ParticipationError(
-                "This operator is already on that job.", code="already_joined", status_code=409)
+        existing = next((row for row in open_rows if row.job_id == job.id), None)
+        if existing is not None:
+            return existing
         anchor = next((row for row in open_rows if row.job_id is None), open_rows[0])
         _same_workstation(job, anchor, workstation)
         if moment < anchor.started_at:
@@ -225,10 +225,13 @@ def coverage(*, workstation, at=None):
     session = None if state is None else state.current_session
     production_running = session is not None and session.state == SessionState.ACTIVE
     job_payload = None
+    job_completed = False
     open_on_job = 0
     if session is not None:
+        job_status = session.job.state.status
+        job_completed = job_status == JobStatus.COMPLETED
         job_payload = {"id": str(session.job_id), "job_number": session.job.job_number,
-                       "status": session.job.state.status}
+                       "status": job_status}
         open_on_job = ParticipationInterval.objects.filter(
             job_id=session.job_id, ended_at__isnull=True).count()
     open_rows = list(_rows().filter(workstation=station, ended_at__isnull=True))
@@ -247,7 +250,7 @@ def coverage(*, workstation, at=None):
         "session_id": None if session is None else str(session.id),
         "job": job_payload,
         "open_interval_count": open_on_job,
-        "unattended": production_running and open_on_job == 0,
+        "unattended": production_running and not job_completed and open_on_job == 0,
         "intervals": [
             _interval_payload(row, _label(row, moment), at=moment) for row in open_rows],
         "uncertain_intervals": uncertain,
@@ -345,12 +348,27 @@ def _joined_start(operator, anchor, job, moment):
         return moment
     if session.started_at >= moment or session.started_at < anchor.started_at:
         return moment
-    already = ParticipationInterval.objects.filter(
-        operator=operator, job_id=job.id, started_at__lt=moment, ended_at__gt=session.started_at,
-    ).exists()
-    if already:
+    return _safe_join_start(
+        operator, job.pk, max(session.started_at, anchor.started_at), moment)
+
+
+def _safe_join_start(operator, job_id, candidate, moment):
+    """Pick a start time that does not overlap a closed interval on the same job."""
+
+    last_end = (
+        ParticipationInterval.objects.filter(
+            operator=operator, job_id=job_id, ended_at__isnull=False)
+        .order_by("-ended_at")
+        .values_list("ended_at", flat=True)
+        .first())
+    if last_end is not None and candidate < last_end:
+        candidate = last_end
+    if candidate >= moment:
         return moment
-    return session.started_at
+    if ParticipationInterval.objects.filter(
+            operator=operator, job_id=job_id, started_at__lt=moment, ended_at__gt=candidate).exists():
+        return moment
+    return candidate
 
 
 def _same_workstation(job, anchor, workstation):

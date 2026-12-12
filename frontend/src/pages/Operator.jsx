@@ -18,7 +18,7 @@ import OperatorCockpit from '../operator/OperatorCockpit'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
 import { QualityDialog, QualityHistory, QualitySummary } from '../operator/QualityPanel'
 import Modal from '../operator/Modal'
-import ShiftPanel from '../operator/ShiftPanel'
+import ShiftPanel, { openIntervalFor } from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
 import { loadStation, saveStation } from '../operator/queue'
@@ -349,6 +349,13 @@ export default function Operator() {
 
   const blocked = commands.items.length > 0 || Boolean(commands.busyKey)
   const waiting = commands.items.length
+  const onShiftHere = Boolean(openIntervalFor(coverageQuery.data, user?.username))
+  const checkingShift = !onShiftHere && (
+    (suggestionQuery.isPending && !suggestionQuery.data && !suggestionQuery.error)
+    || (coverageQuery.isPending && coverageQuery.data === undefined && !coverageQuery.error)
+  )
+  const startBlocked = blocked || checkingShift || !onShiftHere
+  const shiftClaimable = suggestionQuery.data?.status === 'ok' && Boolean(suggestionQuery.data?.shift?.id)
   const joinSerial = useRef(0)
 
   useEffect(() => {
@@ -457,12 +464,13 @@ export default function Operator() {
   }
 
   async function createFromScan(body) {
-    if (pendingCreate) return
+    if (pendingCreate || !onShiftHere) return
     setPendingCreate('start')
     setCreateError('')
     try {
       const result = await api.createFromScan({ ...body, station: station.id })
       applyResult(queryClient, stationRef.current, result)
+      if (result.started && result.job) await ensureParticipationForJob(result.job)
       selectJob(result.job, result.outcome === 'already_open' ? result.message : '')
     } catch (error) {
       setCreateError(error.message || 'The job was not created.')
@@ -582,56 +590,18 @@ export default function Operator() {
   }
 
   async function ensureParticipationForJob(target) {
-    if (!station?.id || !user?.username || !canConfigure) return
-    let coverage
+    if (!station?.id || !user?.username) return
+    const coverage = coverageQuery.data ?? await api.participationCoverage(station.id).catch(() => null)
+    if (!openIntervalFor(coverage, user.username)) return
+    if (openIntervalFor(coverage, user.username, target.id)) return
     try {
-      coverage = await api.participationCoverage(station.id)
-    } catch {
-      return
-    }
-    const mine = (coverage?.intervals || []).filter(
-      (row) => row.operator?.username === user.username && !row.ended_at,
-    )
-    if (mine.some((row) => row.job?.id === target.id)) return
-    const joinOnly = async () => {
-      try {
-        await api.joinJob(target.id, station.id)
-        setShiftError('')
-        await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
-        await queryClient.invalidateQueries({ queryKey: ['learning', target.id] })
-      } catch (error) {
-        if (error.code !== 'already_joined' && error.code !== 'shift_not_open') {
-          setShiftError(error.message || 'The job was not joined.')
-        }
-      }
-    }
-    if (mine.length) {
-      await joinOnly()
-      return
-    }
-    let suggestion
-    try {
-      suggestion = await api.suggestedShift(station.id)
-    } catch {
-      return
-    }
-    if (suggestion?.status !== 'ok' || !suggestion.shift?.id) {
-      setShiftNotice('Start my shift when the calendar allows it so Target Learning can count observations.')
-      return
-    }
-    try {
-      await api.startShift(station.id, suggestion.shift.id)
       await api.joinJob(target.id, station.id)
       setShiftError('')
-      setShiftNotice('Shift started so Target Learning can count observations.')
       await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
       await queryClient.invalidateQueries({ queryKey: ['learning', target.id] })
     } catch (error) {
-      if (error.code === 'already_on_shift') {
-        await joinOnly()
-        return
-      }
-      setShiftError(error.message || 'The shift was not started.')
+      if (error.code === 'already_joined' || error.code === 'shift_not_open') return
+      setShiftError(error.message || 'The job was not joined.')
     }
   }
 
@@ -765,6 +735,14 @@ export default function Operator() {
 
       {station && !showPicker && (
         <>
+          {!cockpitActive && !checkingShift && !onShiftHere && detail && (
+            <ShiftGatePrompt
+              shiftReady={shiftClaimable}
+              shiftName={suggestionQuery.data?.shift?.name || ''}
+              busy={shiftBusy}
+              onStart={confirmShift}
+            />
+          )}
           {!cockpitActive && (
             <ShiftPanel
               displayName={user.display_name}
@@ -820,6 +798,7 @@ export default function Operator() {
                 scheduleFailed={scheduleQuery.error}
                 onRetrySchedule={() => scheduleQuery.refetch()}
                 scheduleBusy={scheduleBusy || blocked}
+                startNextBlocked={startBlocked}
                 detail={detail}
                 onOpenScheduled={(entry) => selectJob(entry.job)}
                 onStartNext={(entry) => startJob(entry.job, true)}
@@ -839,6 +818,7 @@ export default function Operator() {
               job={job}
               mode={mode}
               blocked={blocked}
+              startBlocked={startBlocked}
               canConfigure={canConfigure}
               stationLabel={stationName && stationCode ? `${stationName} (${stationCode})` : ''}
               onChangeStation={() => setPicking(true)}
@@ -864,7 +844,10 @@ export default function Operator() {
                   })
                 }
               }}
-              onResume={() => runSession('/production/resume/')}
+              onResume={async () => {
+                const outcome = await runSession('/production/resume/')
+                if (outcome?.ok) await ensureParticipationForJob(job)
+              }}
               onQuantity={() => setDialog({
                 type: 'quantity', method: 'ADDITIONAL', digits: '', error: '', confirm: false, occurredAt: null,
               })}
@@ -985,6 +968,7 @@ export default function Operator() {
                 draft={draft}
                 creating={pendingCreate === 'start'}
                 adding={pendingCreate === 'add'}
+                canStartProduction={onShiftHere}
                 error={createError}
                 runningNumber={detail?.current_session?.job
                   ? (detail.unfinished_jobs ?? []).find((item) => item.id === detail.current_session.job)?.job_number
@@ -1148,11 +1132,36 @@ function WorkstationPicker({ search, onSearch, rows, loading, error, onChoose, o
   )
 }
 
+function ShiftGatePrompt({ shiftReady, shiftName, busy, onStart }) {
+  return (
+    <Alert variant="info" className="op-shift-gate" role="status">
+      {shiftReady ? (
+        <div className="op-shift-gate-body">
+          <p className="mb-0">Claim this workstation and start your shift to begin production.</p>
+          <Button
+            type="button"
+            variant="primary"
+            className="op-shift-gate-start"
+            onClick={onStart}
+            disabled={busy}
+          >
+            {shiftName ? `Start shift (${shiftName})` : 'Start shift'}
+          </Button>
+        </div>
+      ) : (
+        <p className="mb-0">
+          No shift is scheduled right now — configure a shift in Administration → Calendar before starting a job.
+        </p>
+      )}
+    </Alert>
+  )
+}
+
 function OperatorHome({
   stationName, stationCode, canConfigure, onChangeStation,
   scan, onScanChange, onScan, onAddScan, scanError, lists, onPage, onSelect, onAddJob, onOpenSearch,
   scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule,
-  scheduleBusy, detail, onOpenScheduled, onStartNext, onMoveSchedule, onRemoveScheduled,
+  scheduleBusy, startNextBlocked, detail, onOpenScheduled, onStartNext, onMoveSchedule, onRemoveScheduled,
 }) {
   return (
     <div className="op-home">
@@ -1225,6 +1234,7 @@ function OperatorHome({
         station={detail}
         onOpen={onOpenScheduled}
         onStartNext={onStartNext}
+        startNextBlocked={startNextBlocked}
         onMove={onMoveSchedule}
         onRemove={onRemoveScheduled}
       />
@@ -1434,7 +1444,7 @@ function reasonsByDisposition(rows) {
 }
 
 function JobPanel({
-  job, mode, blocked, canConfigure, stationLabel, stationName, stationCode, onChangeStation, tab, onTab, now,
+  job, mode, blocked, startBlocked, canConfigure, stationLabel, stationName, stationCode, onChangeStation, tab, onTab, now,
   account, accountFetchedAt, interruptions, interruptionsFetchedAt,
   onBack, notice, onStart, onAddSchedule, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend,
   onScrap, onRework, onReworkAccepted, onReworkScrap, onFirstPassAccepted,
@@ -1592,7 +1602,7 @@ function JobPanel({
         <>
           {mode === 'start' && (
             <div className="op-actions op-primary">
-              <Button type="button" variant="success" className="op-start" onClick={onStart} disabled={blocked}>Start</Button>
+              <Button type="button" variant="success" className="op-start" onClick={onStart} disabled={startBlocked}>Start</Button>
               <Button type="button" variant="outline-primary" onClick={onAddSchedule} disabled={blocked}>
                 Add to my schedule <span className="visually-hidden">{job.job_number}</span>
               </Button>
@@ -1611,7 +1621,7 @@ function JobPanel({
                   </>
                 )}
                 {mode === 'paused' && (
-                  <Button type="button" variant="success" onClick={onResume} disabled={blocked}>Resume production</Button>
+                  <Button type="button" variant="success" onClick={onResume} disabled={startBlocked}>Resume production</Button>
                 )}
                 {explicitPolicy && (
                   <Button

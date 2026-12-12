@@ -1005,6 +1005,18 @@
   margin-top: 0.65rem;
 }
 
+.op-shift-gate {
+  margin-bottom: 0.5rem;
+}
+
+.op-shift-gate-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
 .op-shift-bar {
   display: flex;
   flex-direction: column;
