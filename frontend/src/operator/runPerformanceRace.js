@@ -58,13 +58,13 @@ export function computeRaceMetrics(result) {
 
   let deltaLabel = null
   let deltaMinutes = null
-  if (stdEta?.available && paceEta?.available && stdEta.finish_at && paceEta.finish_at) {
-    const stdT = new Date(stdEta.finish_at).getTime()
-    const paceT = new Date(paceEta.finish_at).getTime()
-    if (Number.isFinite(stdT) && Number.isFinite(paceT)) {
-      deltaMinutes = Math.round((paceT - stdT) / 60_000)
+  if (stdEta?.available && paceEta?.available) {
+    const stdRem = Number(stdEta.remaining_productive_seconds)
+    const paceRem = Number(paceEta.remaining_productive_seconds)
+    if (Number.isFinite(stdRem) && Number.isFinite(paceRem)) {
+      deltaMinutes = Math.round((stdRem - paceRem) / 60)
       const aheadMin = Math.abs(deltaMinutes)
-      if (deltaMinutes < 0) {
+      if (deltaMinutes > 0) {
         deltaLabel = aheadMin === 0 ? 'On pace' : `Ahead by ${aheadMin} min`
       } else if (deltaMinutes === 0) {
         deltaLabel = 'On pace'
@@ -108,4 +108,20 @@ export function formatRacePct(pct) {
   if (pct == null || !Number.isFinite(pct)) return '—'
   const rounded = Math.round(pct * 10) / 10
   return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`
+}
+
+/** Clock-only when the ETA is today; weekday + clock when it is on another day. */
+export function formatEtaFinish(iso, now = new Date()) {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate()
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+  if (sameDay) return time
+  const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(date)
+  return `${weekday} ${time}`
 }

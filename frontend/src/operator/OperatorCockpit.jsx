@@ -4,7 +4,7 @@ import StatusBadge from '../components/StatusBadge'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
-import { computeRaceMetrics } from './runPerformanceRace'
+import { computeRaceMetrics, formatEtaFinish } from './runPerformanceRace'
 import { groupParetoRows, barScale } from './operatorPareto'
 import TargetLearningPopover from './TargetLearningPopover'
 import ShiftCommandPill from './ShiftCommandPill'
@@ -48,13 +48,6 @@ function countText(numerator, denominator, unit) {
   return `${numerator} of ${denominator}${suffix}`
 }
 
-function etaClock(iso) {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(date)
-}
 
 function reworkElapsed(learning, now) {
   if (!learning?.open_rework || !learning.rework_started_at) return 0
@@ -134,8 +127,8 @@ function CockpitEtaTrack({ result, liveRefreshing }) {
   const {
     actualPct, standardPct, standardAvailable, learning, status, deltaLabel, planned,
   } = race
-  const stdEtaText = race.stdEta?.available ? etaClock(race.stdEta.finish_at) : ''
-  const paceEtaText = race.paceEta?.available ? etaClock(race.paceEta.finish_at) : ''
+  const stdEtaText = race.stdEta?.available ? formatEtaFinish(race.stdEta.finish_at) : ''
+  const paceEtaText = race.paceEta?.available ? formatEtaFinish(race.paceEta.finish_at) : ''
   const actualStatus = status === 'behind' ? 'behind' : (status === 'ahead' || status === 'on-pace' ? status : 'neutral')
   const actualColor = actualStatus === 'behind' ? 'var(--op-scrap)' : 'var(--op-good)'
   const trackMuted = !standardAvailable || !Number.isFinite(planned) || planned <= 0

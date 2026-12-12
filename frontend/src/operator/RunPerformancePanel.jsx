@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { quantityWithUnit, runRateText } from '../lib/uom'
-import { computeRaceMetrics, formatRacePct } from './runPerformanceRace'
+import { computeRaceMetrics, formatEtaFinish, formatRacePct } from './runPerformanceRace'
 import { qualityUnitCaption } from './words'
 import './RunPerformancePanel.css'
 
@@ -37,11 +37,7 @@ function countText(numerator, denominator, unit) {
 }
 
 function finishText(iso) {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
-  }).format(date)
+  return formatEtaFinish(iso)
 }
 
 function FactorCard({ title, factor, detail, testId, headingId }) {
