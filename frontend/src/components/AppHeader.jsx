@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { AREA_ROLES, adminEntryPath, hasAnyRole } from '../auth/roles'
+import { AREA_ROLES, ROLES, adminEntryPath, hasAnyRole } from '../auth/roles'
 import { initials, primaryRole, roleLabels } from '../shell/user'
 import { IconAdmin, IconDashboard, IconMenu, IconOperator, IconSearch, IconTv } from './icons'
 import ThemeToggle from './ThemeToggle'
@@ -13,7 +13,7 @@ const AREAS = [
   { to: '/tv', label: 'Andon TV', roles: AREA_ROLES.andon, icon: IconTv },
   {
     to: '/admin', label: 'Administration',
-    roles: [...AREA_ROLES.admin, ...AREA_ROLES.production], icon: IconAdmin,
+    roles: [...AREA_ROLES.admin, ...AREA_ROLES.production, ROLES.REPORTING], icon: IconAdmin,
   },
 ]
 
