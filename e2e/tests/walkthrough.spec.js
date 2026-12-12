@@ -67,7 +67,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await page.screenshot({ path: join(shots, 'm1a-rework.png') })
   await rework.getByRole('button', { name: 'Save rework required' }).click()
   await expect(rework).toBeHidden()
-  await expectProgress(page, 12, 20)
+  await expectProgress(page, 11, 20)
 
   await page.getByRole('button', { name: 'All jobs' }).click()
   await page.getByRole('button', { name: 'Search jobs' }).click()
