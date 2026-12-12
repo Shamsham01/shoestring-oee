@@ -1,7 +1,10 @@
 """Location chat API: messages, images, auth, and workstation isolation."""
 
 import io
+import logging
 import uuid
+from pathlib import Path
+from unittest import mock
 
 import pytest
 from django.contrib.auth.models import Group
@@ -9,6 +12,8 @@ from PIL import Image
 from rest_framework.test import APIClient
 
 from apps.accounts.roles import ALL_ROLES
+from apps.core.errors import ApiError
+from apps.jobs.location_chat_images import save_preview
 from apps.jobs.models import LocationMessage
 from apps.masterdata.models import Station
 
@@ -146,3 +151,34 @@ def test_cross_workstation_isolation(api, station_a, station_b, settings, tmp_pa
     assert api.get(image_url(station_a.pk, created["id"])).status_code == 200
     wrong = LocationMessage.objects.get(pk=created["id"])
     assert wrong.workstation_id == station_a.pk
+
+
+def test_save_preview_unwritable_storage(settings, tmp_path, caplog):
+    settings.MEDIA_ROOT = tmp_path
+    with caplog.at_level(logging.ERROR, logger="apps.jobs.location_chat_images"):
+        with pytest.raises(ApiError) as caught:
+            with mock.patch.object(
+                Path,
+                "write_bytes",
+                side_effect=PermissionError(13, "Permission denied"),
+            ):
+                save_preview(uuid.uuid4(), b"jpeg-bytes")
+    error = caught.value
+    assert error.status_code == 503
+    assert error.get_codes() == "storage_unavailable"
+    message = str(error.detail).lower()
+    assert "writable" in message
+    assert "media" in message
+    assert "administrator" in message
+    assert caplog.records
+    assert caplog.records[-1].exc_info is not None
+    assert issubclass(caplog.records[-1].exc_info[0], PermissionError)
+
+
+def test_backend_image_creates_and_chowns_media_for_app():
+    dockerfile = Path(__file__).resolve().parents[1] / "Dockerfile"
+    text = dockerfile.read_text(encoding="utf-8")
+    marker = "mkdir -p /app/media && chown app:app /app/media"
+    assert marker in text
+    user_switch = text.index("\nUSER app")
+    assert text.index(marker) < user_switch

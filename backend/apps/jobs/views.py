@@ -4,7 +4,7 @@ The view does not decide state transitions. It checks the caller, the JSON types
 and the idempotency key, then hands the request to ``apps.jobs.services``.
 """
 
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
@@ -17,7 +17,13 @@ from apps.accounts.roles import Role, has_role
 from apps.core.errors import ApiError
 from apps.events.models import ProductionEvent
 from apps.jobs.actor import Actor
-from apps.jobs.models import JobStatus, ProductionJob, ProductionSession, WorkstationState
+from apps.jobs.models import (
+    JobStatus,
+    ProductionJob,
+    ProductionSession,
+    SessionState,
+    WorkstationState,
+)
 from apps.jobs.scan import create_and_start_from_scan, resolve_scan
 from apps.jobs.serializers import (
     CatalogueSerializer,
@@ -420,7 +426,27 @@ class JobListCreateView(_Page):
         search = _search(request)
         if search:
             rows = rows.filter(job_number__icontains=search)
-        paginator, page = self._page(request, rows.order_by("job_number"))
+        if status == "active":
+            # Running and paused sessions stay above other in-progress work,
+            # then not-started jobs. job_number breaks ties.
+            rows = rows.annotate(
+                active_rank=Case(
+                    When(
+                        state__current_session__state__in=(
+                            SessionState.ACTIVE,
+                            SessionState.PAUSED,
+                        ),
+                        then=Value(0),
+                    ),
+                    When(state__status=JobStatus.IN_PROGRESS, then=Value(1)),
+                    When(state__status=JobStatus.NOT_STARTED, then=Value(2)),
+                    default=Value(3),
+                    output_field=IntegerField(),
+                ),
+            ).order_by("active_rank", "job_number")
+        else:
+            rows = rows.order_by("job_number")
+        paginator, page = self._page(request, rows)
         return paginator.get_paginated_response([_job_data(job) for job in page])
 
     @extend_schema(summary="Create a job", request=CreateJobSerializer,

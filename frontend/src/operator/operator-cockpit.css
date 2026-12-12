@@ -346,7 +346,9 @@
   gap: 10px;
   padding: 10px 12px;
   min-height: 0;
-  overflow: auto;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 @media (min-width: 1024px) {
@@ -373,9 +375,11 @@
 
 .op-cockpit-row-a {
   display: grid;
-  grid-template-columns: 42% 58%;
+  /* fr tracks include the gap. Percent tracks plus gap overflow by 12px. */
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
   gap: 12px;
   min-height: 104px;
+  min-width: 0;
 }
 
 .op-cockpit-row-c {
@@ -752,7 +756,13 @@
 }
 
 .op-cockpit-pareto-row-clickable {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 8px;
   width: 100%;
+  min-width: 0;
   margin: 0;
   padding: 2px 0;
   border: 0;
@@ -781,7 +791,10 @@
 }
 
 .op-cockpit-pareto-bar-wrap {
+  display: block;
+  width: 100%;
   height: 12px;
+  min-height: 12px;
   background: var(--op-subtle);
   border-radius: 999px;
   overflow: hidden;
@@ -790,6 +803,7 @@
 .op-cockpit-pareto-bar {
   display: block;
   height: 100%;
+  min-width: 4px;
   border-radius: 999px;
   background: var(--op-warn);
 }

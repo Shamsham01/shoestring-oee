@@ -34,6 +34,7 @@ CALENDAR_CONFLICT = "calendar_conflict"
 NO_APPROVED_STANDARD = "no_approved_standard"
 NO_OPERATING_TIME = "no_operating_time"
 NO_PROCESSED_QUANTITY = "no_processed_quantity"
+REWORK_OUTCOME_PENDING = "rework_outcome_pending"
 QUALITY_INVALID = "quality_invalid"
 LEARNING = "learning"
 NO_OUTPUT = "no_output"
@@ -258,7 +259,12 @@ def performance(operating: Factor, outputs: tuple[Output, ...], standards: tuple
 
 
 def quality_factor(counts: Counts, *, quality_definition: str = QUALITY_DEFINITION) -> Factor:
-    """First-pass good over processed for the job's quality policy."""
+    """First-pass good over processed for the job's quality policy.
+
+    Open rework does not hide the factor: a unit that required rework is already
+    not first-pass good. ``no_processed_quantity`` is only used when processed
+    quantity is genuinely zero or missing.
+    """
 
     if quality_definition == GOOD_BY_DEFAULT_VERSION:
         reported = account_good_by_default(counts)
@@ -268,7 +274,7 @@ def quality_factor(counts: Counts, *, quality_definition: str = QUALITY_DEFINITI
         return _unavailable(QUALITY_INVALID)
     ratio = reported["first_pass_yield"]
     if ratio is None:
-        return _unavailable(NO_PROCESSED_QUANTITY)
+        return _unavailable(_missing_yield_reason(reported))
     final = reported["final_yield"]
     final_yield = None if final is None else Fraction(final["numerator"], final["denominator"])
     return Factor(
@@ -564,6 +570,21 @@ def to_public_dict(result: Result) -> dict:
             "remaining": result.progress.remaining,
         },
     }
+
+
+def _missing_yield_reason(reported: dict) -> str:
+    """Why first-pass yield was withheld.
+
+    A missing yield with units already processed is never ``no_processed_quantity``.
+    Open rework keeps its own reason if some other edge still withholds the ratio.
+    """
+
+    processed = reported.get("processed")
+    if not isinstance(processed, int) or isinstance(processed, bool) or processed <= 0:
+        return NO_PROCESSED_QUANTITY
+    if "rework_outcome_pending" in reported["flags"]:
+        return REWORK_OUTCOME_PENDING
+    return QUALITY_INVALID
 
 
 def _unavailable(reason: str, unverified_downtime_seconds: int = 0) -> Factor:

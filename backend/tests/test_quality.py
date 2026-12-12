@@ -98,12 +98,30 @@ def test_good_by_default_first_pass_is_not_reduced_twice_by_rework_scrap():
     assert body["flags"] == []
 
 
-def test_good_by_default_withholds_rates_when_rework_is_still_open():
+def test_good_by_default_keeps_first_pass_yield_while_rework_is_still_open():
     counts = Counts(processed=4, rework_required=2, rework_accepted=1)
     body = account_good_by_default(counts)
-    assert body["first_pass_yield"] is None
+    scrap = counts.first_pass_scrap + counts.rework_scrap
+    first_pass_good = counts.processed - scrap - counts.rework_required
+    assert body["first_pass_good"] == first_pass_good
+    assert body["first_pass_yield"] == {
+        "numerator": first_pass_good,
+        "denominator": counts.processed,
+    }
+    assert body["rework_unresolved"] == 1
     assert "rework_outcome_pending" in body["flags"]
     assert "policy_counts_do_not_match" not in body["flags"]
+    assert body["final_yield"] is None
+    assert body["scrap_rate"] is None
+    assert body["rework_rate"] is None
+
+
+def test_explicit_account_keeps_first_pass_yield_while_rework_is_still_open():
+    counts = Counts(processed=109, first_pass_good=106, first_pass_scrap=1, rework_required=2)
+    body = account(counts)
+    assert body["first_pass_yield"] == {"numerator": 106, "denominator": 109}
+    assert "rework_outcome_pending" in body["flags"]
+    assert body["rework_unresolved"] == 2
 
 
 def test_completed_rework_moves_both_counters_and_does_not_increase_processed():

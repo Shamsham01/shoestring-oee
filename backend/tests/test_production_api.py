@@ -646,17 +646,17 @@ def test_job_list_pages_each_status_and_a_finished_job_stays_read_only(
         return body, [row["job_number"] for row in body["results"]]
 
     active, active_numbers = numbers({"status": "active", "station": str(station.pk)})
-    assert active_numbers == ["A-WAIT", "B-RUN"]
+    assert active_numbers == ["B-RUN", "A-WAIT"]
     assert active["count"] == 2
     first_page, first_numbers = numbers({
         "status": "active", "station": str(station.pk), "page_size": 1, "page": 1,
     })
-    assert first_numbers == ["A-WAIT"]
+    assert first_numbers == ["B-RUN"]
     assert first_page["next"]
     second_page, second_numbers = numbers({
         "status": "active", "station": str(station.pk), "page_size": 1, "page": 2,
     })
-    assert second_numbers == ["B-RUN"]
+    assert second_numbers == ["A-WAIT"]
     assert second_page["previous"]
     _suspended, suspended_numbers = numbers({"status": "suspended", "search": "HOLD"})
     assert suspended_numbers == ["C-HOLD"]
@@ -689,3 +689,33 @@ def test_job_list_pages_each_status_and_a_finished_job_stays_read_only(
     }), 409, "job_completed")
     assert ProductionEvent.objects.count() == before
     assert_error(api_client.get("/api/v1/jobs/", {"status": "running"}), 400, "validation_error")
+
+
+@pytest.mark.django_db
+def test_active_jobs_sort_running_and_paused_ahead_of_not_started(
+        api_client, operator, supervisor, job, station):
+    """A paused or running job stays above not-started jobs with lower numbers."""
+    login(api_client, supervisor)
+    created = {}
+    for number in ("A-WAIT", "M-LATER", "Z-PAUSE"):
+        response = _create(api_client, job.site, job, station, number)
+        assert response.status_code == 201, response.content
+        created[number] = response.json()["job"]["id"]
+    login(api_client, operator)
+    started = post(api_client, "/api/v1/production/start/", {
+        "station": str(station.pk), "job": created["Z-PAUSE"],
+    })
+    assert started.status_code == 201, started.content
+    session = started.json()["session"]["id"]
+    paused = post(api_client, "/api/v1/production/pause/", {"session": session})
+    assert paused.status_code == 201, paused.content
+
+    listed = api_client.get("/api/v1/jobs/", {"status": "active", "station": str(station.pk)})
+    assert listed.status_code == 200, listed.content
+    rows = listed.json()["results"]
+    numbers = [row["job_number"] for row in rows]
+    assert numbers == ["Z-PAUSE", "A-WAIT", "M-LATER"]
+    assert rows[0]["current_session_status"] == "PAUSED"
+    assert rows[0]["status"] == "IN_PROGRESS"
+    assert rows[1]["status"] == "NOT_STARTED"
+    assert rows[2]["status"] == "NOT_STARTED"

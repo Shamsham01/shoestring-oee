@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import uuid
 from pathlib import Path
 
@@ -10,6 +11,13 @@ from django.conf import settings
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from apps.core.errors import ApiError
+
+logger = logging.getLogger(__name__)
+
+STORAGE_MESSAGE = (
+    "Photo storage is not writable. Ask an administrator to give the "
+    "application write access to the media folder."
+)
 
 MAX_EDGE = 1024
 JPEG_QUALITY = 75
@@ -61,8 +69,21 @@ def save_preview(workstation_id, jpeg_bytes: bytes) -> str:
     name = f"{uuid.uuid4().hex}.jpg"
     relative = Path(RELATIVE_PREFIX) / str(workstation_id) / name
     absolute = Path(settings.MEDIA_ROOT) / relative
-    absolute.parent.mkdir(parents=True, exist_ok=True)
-    absolute.write_bytes(jpeg_bytes)
+    try:
+        absolute.parent.mkdir(parents=True, exist_ok=True)
+        absolute.write_bytes(jpeg_bytes)
+    except OSError as exc:
+        logger.exception(
+            "Could not save location chat photo for workstation %s under %s",
+            workstation_id,
+            absolute.parent,
+        )
+        raise ApiError(
+            STORAGE_MESSAGE,
+            code="storage_unavailable",
+            status_code=503,
+            details={"field": "image"},
+        ) from exc
     return relative.as_posix()
 
 
