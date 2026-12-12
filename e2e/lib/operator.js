@@ -152,24 +152,31 @@ export async function ensureShiftStarted(page) {
   const legacy = page.getByRole('button', { name: 'Start my shift', exact: true })
   const plainStart = page.getByRole('button', { name: 'Start shift', exact: true })
   const pill = page.getByTestId('shift-command-pill').getByRole('button', { name: /^Start shift$/ })
-  const startControl = gate.or(legacy).or(plainStart).or(pill)
+  const onShift = page.getByText(/On shift:/)
 
-  if (!(await startControl.isVisible().catch(() => false))
-    && !(await page.getByText(/On shift:/).isVisible().catch(() => false))) {
+  const anyStartVisible = async () => (
+    (await onShift.isVisible().catch(() => false))
+    || (await gate.isVisible().catch(() => false))
+    || (await legacy.isVisible().catch(() => false))
+    || (await plainStart.isVisible().catch(() => false))
+    || (await pill.isVisible().catch(() => false))
+  )
+
+  if (!(await anyStartVisible())) {
     await refreshShiftSuggestion(page)
   }
 
-  await expect(startControl.or(page.getByText(/On shift:/))).toBeVisible({ timeout: 30_000 })
-  if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return
+  await expect.poll(anyStartVisible, { timeout: 30_000 }).toBe(true)
+  if (await onShift.isVisible().catch(() => false)) return
 
   if (await gate.isVisible().catch(() => false)) {
-    await gate.click()
+    await gate.first().click()
   } else if (await legacy.isVisible().catch(() => false)) {
-    await legacy.click()
+    await legacy.first().click()
   } else if (await plainStart.isVisible().catch(() => false)) {
-    await plainStart.click()
+    await plainStart.first().click()
   } else {
-    await pill.click()
+    await pill.first().click()
   }
 
   await expect(page.getByText(/On shift:/)).toBeVisible({ timeout: 15_000 })
