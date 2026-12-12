@@ -65,6 +65,7 @@
   --ss-radius-pill: 999px;
   --ss-shadow: 0 1px 2px rgb(15 23 42 / 0.06);
   --ss-focus: #0d9488;
+  --focus-ring: #14b8a6;
   --ss-header-pad: 14px;
   --ss-header-block: 48px;
   --ss-nav-height: 48px;
@@ -134,6 +135,8 @@
   --ss-idle-text: #cbd5e1;
 
   --ss-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+  --ss-focus: #2dd4bf;
+  --focus-ring: #2dd4bf;
   --bs-primary-rgb: 15, 118, 110;
 }
 
@@ -172,6 +175,7 @@
     --ss-link: LinkText;
     --ss-link-hover: LinkText;
     --ss-focus: Highlight;
+    --focus-ring: Highlight;
     --ss-shadow: none;
     --ss-good-bg: Canvas;
     --ss-good-text: CanvasText;

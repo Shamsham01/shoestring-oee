@@ -24,7 +24,7 @@
   white-space: nowrap;
 }
 
-.ss-skip:focus {
+.ss-skip:focus-visible {
   clip-path: none;
   height: auto;
   width: auto;

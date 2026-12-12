@@ -95,7 +95,7 @@
 
 .slide-tabs [role="tab"]:focus-visible,
 .slide-chevron:focus-visible {
-  outline: 3px solid var(--ss-focus, #0d9488);
+  outline: 2px solid var(--focus-ring, #14b8a6);
   outline-offset: 2px;
 }
 

@@ -17,9 +17,18 @@
   min-block-size: 48px;
 }
 
+.operator :where(button, [role="button"], .btn):focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
 .operator :where(button, input, select, a):focus-visible {
-  outline: 3px solid var(--ss-focus, #0d9488);
+  outline: 2px solid var(--focus-ring, #14b8a6);
   outline-offset: 2px;
+}
+
+.operator .btn {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .op-intro {
@@ -787,9 +796,23 @@
   background: var(--ss-accent-soft);
 }
 
+.op-choice:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .op-choice:focus-visible {
-  outline: 3px solid var(--ss-focus);
+  outline: 2px solid var(--focus-ring, #14b8a6);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .op-choice {
+    transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+  }
+
+  .op-choice:active:not(:disabled) {
+    transform: scale(0.985);
+  }
 }
 
 .op-scan-pad button {
@@ -977,7 +1000,12 @@
   border-radius: var(--ss-radius-control);
   font-weight: 700;
   box-shadow: var(--ss-shadow);
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
 }
 
 .operator .op-pad .btn:hover:not(:disabled) {
@@ -987,14 +1015,24 @@
 }
 
 .operator .op-pad .btn:active:not(:disabled) {
-  transform: translateY(1px);
   box-shadow: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .operator .op-pad .btn:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+}
+
+.operator .op-pad .btn:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: var(--ss-shadow);
+}
+
 .operator .op-pad .btn:focus-visible {
-  outline: 3px solid var(--ss-focus, #0d9488);
+  outline: 2px solid var(--focus-ring, #14b8a6);
   outline-offset: 2px;
-  box-shadow: 0 0 0 0.2rem color-mix(in srgb, var(--ss-focus, #0d9488) 30%, transparent);
+  box-shadow: none;
 }
 
 :root[data-theme='dark'] .operator .op-pad .btn {
@@ -1028,8 +1066,7 @@
 }
 
 :root[data-theme='dark'] .operator .op-pad .btn:focus-visible {
-  outline-color: #2dd4bf;
-  box-shadow: 0 0 0 0.25rem color-mix(in srgb, #2dd4bf 35%, transparent);
+  outline-color: var(--focus-ring, #2dd4bf);
 }
 
 .op-qty {
