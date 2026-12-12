@@ -11,6 +11,8 @@ urlpatterns = [
     path("dashboards/charts/", views.ChartsView.as_view(), name="dashboard-charts"),
     path("dashboards/live/", views.LiveView.as_view(), name="dashboard-live"),
     path("dashboards/overview/", views.OverviewView.as_view(), name="dashboard-overview"),
+    path("dashboards/filter-options/", views.FilterOptionsView.as_view(),
+         name="dashboard-filter-options"),
     path("andon-views/", andon_api.AndonViewListView.as_view(), name="andon-view-list"),
     path("andon-views/live/", andon_api.AndonLiveQuickView.as_view(), name="andon-live-quick"),
     path("andon-views/slug/<slug:slug>/", andon_api.AndonViewSlugView.as_view(),

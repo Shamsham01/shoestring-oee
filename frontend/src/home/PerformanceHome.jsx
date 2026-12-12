@@ -5,6 +5,7 @@ import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { saveStation } from '../operator/queue'
+import FilterBar from '../dashboard/FilterBar'
 import { LossChart, TrendChart } from './Charts'
 import Figure from './Figure'
 import { countWithUnit } from '../lib/uom'
@@ -15,34 +16,63 @@ const PERIODS = [
   ['today', 'Today'],
   ['current_shift', 'Current shift'],
   ['last_7_days', 'Last 7 days'],
+  ['last_30_days', 'Last 30 days'],
+  ['custom', 'Custom range'],
 ]
+const DEFAULT_PERIOD = 'today'
 const MEASURES = [
   ['units', 'Units'],
   ['percent', '%'],
   ['cost', 'Cost'],
 ]
 
+function readWindow(params) {
+  const start = params.get('start') || ''
+  const end = params.get('end') || ''
+  const asked = params.get('period')
+  const custom = asked === 'custom' || Boolean(start || end)
+  const period = custom
+    ? 'custom'
+    : (PERIODS.some(([key]) => key === asked) ? asked : DEFAULT_PERIOD)
+  return { period, start, end }
+}
+
 export default function PerformanceHome() {
   const [params, setParams] = useSearchParams()
-  const period = PERIODS.some(([key]) => key === params.get('period')) ? params.get('period') : 'today'
+  const { period, start, end } = readWindow(params)
   const measure = MEASURES.some(([key]) => key === params.get('measure')) ? params.get('measure') : 'units'
   const department = params.get('department') || ''
   const area = params.get('area') || ''
   const focus = params.get('workstation') || ''
+  const familyId = params.get('product_family_id') || ''
+  const productId = params.get('product_id') || ''
+  const operationId = params.get('operation_id') || ''
+  const customReady = period !== 'custom' || (Boolean(start) && Boolean(end))
+  const catalogue = { product_id: productId, product_family_id: familyId, operation_id: operationId }
+  const windowQuery = {
+    period,
+    start: period === 'custom' ? start : '',
+    end: period === 'custom' ? end : '',
+    ...catalogue,
+  }
 
   const home = useQuery({
-    queryKey: ['dashboard-home', period, department, area],
-    queryFn: ({ signal }) => api.dashboardHome({ period, department, area }, signal),
+    queryKey: ['dashboard-home', period, start, end, department, area, familyId, productId, operationId],
+    queryFn: ({ signal }) => api.dashboardHome({
+      ...windowQuery, department, area,
+    }, signal),
+    enabled: customReady,
   })
   const chart = useQuery({
-    queryKey: ['dashboard-charts', period, department, area, focus],
+    queryKey: ['dashboard-charts', period, start, end, department, area, focus, familyId, productId, operationId],
     queryFn: ({ signal }) => api.dashboardCharts({
-      period, department, area, workstation: focus,
+      ...windowQuery, department, area, workstation: focus,
     }, signal),
+    enabled: customReady,
   })
   const live = useQuery({
-    queryKey: ['dashboard-live'],
-    queryFn: ({ signal }) => api.dashboardLive(signal),
+    queryKey: ['dashboard-live', familyId, productId, operationId],
+    queryFn: ({ signal }) => api.dashboardLive(catalogue, signal),
     refetchInterval: 30_000,
   })
 
@@ -52,6 +82,58 @@ export default function PerformanceHome() {
     else next.delete(name)
     if (name !== 'workstation') next.delete('workstation')
     setParams(next)
+  }
+
+  function setPeriod(next) {
+    const search = new URLSearchParams(params)
+    if (next === DEFAULT_PERIOD) search.delete('period')
+    else search.set('period', next)
+    if (next !== 'custom') {
+      search.delete('start')
+      search.delete('end')
+    }
+    setParams(search)
+  }
+
+  function setDate(name, value) {
+    const search = new URLSearchParams(params)
+    search.set('period', 'custom')
+    if (value) search.set(name, value)
+    else search.delete(name)
+    setParams(search)
+  }
+
+  function applyFilters(updates) {
+    const search = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(updates)) {
+      if (value) search.set(key, value)
+      else search.delete(key)
+    }
+    setParams(search)
+  }
+
+  function clearFilter(key) {
+    const search = new URLSearchParams(params)
+    if (key === 'period') {
+      search.delete('period')
+      search.delete('start')
+      search.delete('end')
+    } else {
+      search.delete(key)
+      if ((key === 'start' || key === 'end') && !search.get('start') && !search.get('end')) {
+        search.delete('period')
+      }
+    }
+    setParams(search)
+  }
+
+  function resetFilters() {
+    const search = new URLSearchParams()
+    if (measure !== 'units') search.set('measure', measure)
+    if (department) search.set('department', department)
+    if (area) search.set('area', area)
+    if (focus) search.set('workstation', focus)
+    setParams(search)
   }
 
   function drill(row) {
@@ -77,23 +159,23 @@ export default function PerformanceHome() {
         </p>
       </header>
       <div className="home-controls">
-        <fieldset>
-          <legend>Period</legend>
-          <div className="home-switch">
-            {PERIODS.map(([key, label]) => (
-              <label key={key}>
-                <input
-                  type="radio"
-                  name="period"
-                  value={key}
-                  checked={period === key}
-                  onChange={() => setParam('period', key === 'today' ? '' : key)}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <FilterBar
+          idPrefix="home"
+          periodName="period"
+          periods={PERIODS}
+          period={period}
+          defaultPeriod={DEFAULT_PERIOD}
+          start={start}
+          end={end}
+          familyId={familyId}
+          productId={productId}
+          operationId={operationId}
+          onPeriod={setPeriod}
+          onDate={setDate}
+          onChange={applyFilters}
+          onReset={resetFilters}
+          onClear={clearFilter}
+        />
         <fieldset>
           <legend>Show</legend>
           <div className="home-switch" aria-label="Units, percent, or cost">
@@ -112,7 +194,9 @@ export default function PerformanceHome() {
           </div>
         </fieldset>
         <div className="home-export">
-          <a className="home-download" href={api.exportPath('home', { period, department, area })} download>
+          <a className="home-download" href={api.exportPath('home', {
+            ...windowQuery, department, area,
+          })} download>
             Download CSV
           </a>
           <p className="home-note">Same filter and the same OEE definition as the table.</p>
@@ -122,7 +206,12 @@ export default function PerformanceHome() {
       <nav className="home-crumb" aria-label="Drill down">
         <button type="button" onClick={() => {
           const next = new URLSearchParams()
-          if (period !== 'today') next.set('period', period)
+          if (period !== DEFAULT_PERIOD) next.set('period', period)
+          if (start) next.set('start', start)
+          if (end) next.set('end', end)
+          if (familyId) next.set('product_family_id', familyId)
+          if (productId) next.set('product_id', productId)
+          if (operationId) next.set('operation_id', operationId)
           if (measure !== 'units') next.set('measure', measure)
           setParams(next)
         }}>
@@ -148,7 +237,8 @@ export default function PerformanceHome() {
           </>
         )}
       </nav>
-      {home.isPending && <Loading label="Loading site performance" />}
+      {period === 'custom' && !customReady && <p>Choose a start and end date.</p>}
+      {home.isPending && customReady && <Loading label="Loading site performance" />}
       {home.error && <ErrorAlert error={home.error} onRetry={() => home.refetch()} />}
       {body?.empty_reason && (
         <p className="home-missing" role="status">
@@ -161,7 +251,7 @@ export default function PerformanceHome() {
       )}
       <section className="home-card" aria-labelledby="home-charts">
         <h2 id="home-charts">Trend and losses</h2>
-        {chart.isPending && <Loading label="Loading charts" />}
+        {chart.isPending && customReady && <Loading label="Loading charts" />}
         {chart.error && <ErrorAlert error={chart.error} onRetry={() => chart.refetch()} />}
         {chart.data && (
           <>

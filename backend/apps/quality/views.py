@@ -194,7 +194,9 @@ class QualityPolicyView(_Supervisor):
 class QualitySummaryView(_Supervisor):
     @extend_schema(summary="Quality totals for a supervisor", parameters=[
         OpenApiParameter(name=name, required=False, type=str)
-        for name in ("workstation", "job", "product", "operation", "reason", "from", "to")])
+        for name in (
+            "workstation", "job", "product", "operation", "reason", "from", "to",
+            "product_id", "product_family_id", "operation_id", "date_from", "date_to")])
     def get(self, request):
         return Response(reads.summary(request.query_params))
 

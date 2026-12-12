@@ -16,7 +16,6 @@ from apps.core.errors import ApiError
 from apps.jobs.models import JobState, PauseInterval, SessionState, WorkstationState
 from apps.masterdata.models import AssemblyCell, Department
 from apps.masterdata.unit_of_measure import DEFAULT_UNIT_OF_MEASURE
-from apps.oee.assemble import workstation_parts
 from apps.oee.dashboard import (
     _FACTORS,
     PERIODS,
@@ -24,7 +23,6 @@ from apps.oee.dashboard import (
     _counts,
     _drill,
     _evaluate,
-    _Fact,
     _in_scope,
     _label,
     _losses,
@@ -36,8 +34,10 @@ from apps.oee.dashboard import (
     _site,
     _stations,
     _trend,
+    _window_fact,
     _with_label,
 )
+from apps.oee.filters import blank_filters
 from apps.participation.models import ParticipationInterval
 from engines.oee import NO_PLANNED_PRODUCTION_TIME, Output
 from engines.quality import GOOD_BY_DEFAULT_VERSION, account, account_good_by_default
@@ -59,21 +59,32 @@ _EMPTY_GOOD = {
 
 
 def overview(*, period: str, department: str | None, area: str | None,
-             start=None, end=None, now=None) -> dict:
+             start=None, end=None, now=None, scope=None, applied=None,
+             catalogue_reason=None) -> dict:
     now = now or timezone.now()
     site = _site()
     if site is None:
         raise ApiError("No site is configured.", code="not_found", status_code=404)
     stations = _stations(site)
-    if period == "custom":
-        facts = [_evaluate_bounds(station, start, end) for station in stations]
+    if catalogue_reason:
+        facts = []
+        shared = (start, end) if period == "custom" else (
+            None if period == "current_shift" else _shared_window(site, period, now))
+        live = {
+            station.id: {"state": "idle", "session": None, "pause": None, "operators": []}
+            for station in stations
+        }
+    elif period == "custom":
+        facts = [_window_fact(station, start, end, scope) for station in stations]
         shared = (start, end)
+        live = _live_index(stations, scope)
     else:
-        facts = [_evaluate(station, period, now) for station in stations]
+        facts = [_evaluate(station, period, now, scope) for station in stations]
         shared = None if period == "current_shift" else _shared_window(site, period, now)
+        live = _live_index(stations, scope)
     by_station = {fact.station.id: fact for fact in facts}
-    live = _live_index(stations)
     dept, area_row, empty_reason = _drill(department, area)
+    empty_reason = empty_reason or catalogue_reason
     if empty_reason:
         scoped = []
     else:
@@ -82,33 +93,33 @@ def overview(*, period: str, department: str | None, area: str | None,
             if _in_scope(fact, dept, area_row, department, area)
         ]
     zone = ZoneInfo(site.time_zone)
-    scope = _chart_scope(None, area_row, dept, area, department)
-    if scope["kind"] == "site":
-        scope = {"kind": "site", "id": str(site.id), "name": site.name}
+    chart_scope = _chart_scope(None, area_row, dept, area, department)
+    if chart_scope["kind"] == "site":
+        chart_scope = {"kind": "site", "id": str(site.id), "name": site.name}
+    missing = catalogue_reason
     return {
         "definition": "OEE_V1",
         "as_of": now.isoformat(),
         "period": _overview_period(site, period, now, facts, shared, start, end),
-        "site": _site_block(site, facts, live),
-        "departments": _department_blocks(site, stations, by_station, live),
-        "areas": _area_blocks(site, stations, by_station, live),
+        "filters": applied or blank_filters(),
+        "empty_reason": empty_reason,
+        "empty_reason_label": _label(empty_reason),
+        "site": _site_block(site, facts, live, missing=missing),
+        "departments": _department_blocks(site, stations, by_station, live, missing=missing),
+        "areas": _area_blocks(site, stations, by_station, live, missing=missing),
         "workstations": [
-            _workstation_block(station, by_station.get(station.id), live.get(station.id))
+            _workstation_block(
+                station, by_station.get(station.id), live.get(station.id), missing=missing)
             for station in stations
         ],
         "charts": {
-            "scope": scope,
+            "scope": chart_scope,
             "empty_reason": empty_reason,
             "empty_reason_label": _label(empty_reason),
             "trend": [] if empty_reason else _scoped_trend(scoped, period, zone, shared),
             "losses": _losses(scoped),
         },
     }
-
-
-def _evaluate_bounds(station, start, end) -> _Fact:
-    parts = workstation_parts(station.id, start, end)
-    return _Fact(station, (start, end), parts, False, parts["result"].calendar_status)
 
 
 def _overview_period(site, period, now, facts, shared, start, end):
@@ -136,17 +147,19 @@ def _scoped_trend(facts, period, zone, shared):
     return _trend(facts, "today", zone, shared, with_output=True)
 
 
-def _site_block(site, facts, live) -> dict:
-    states = [live[fact.station.id]["state"] for fact in facts]
+def _site_block(site, facts, live, missing=None) -> dict:
+    states = [live[station_id]["state"] for station_id in live]
+    if facts and not missing:
+        states = [live[fact.station.id]["state"] for fact in facts if fact.station.id in live]
     return {
         "id": str(site.id),
         "code": site.code,
         "name": site.name,
-        **_actuals(facts, states),
+        **_actuals(facts, states, missing=missing),
     }
 
 
-def _department_blocks(site, stations, by_station, live) -> list:
+def _department_blocks(site, stations, by_station, live, missing=None) -> list:
     rows = {
         department.id: department
         for department in Department.objects.filter(site=site, is_active=True)
@@ -166,17 +179,17 @@ def _department_blocks(site, stations, by_station, live) -> list:
     blocks = [
         _group_block(
             department.id, department.code, department.name, False,
-            grouped.get(department.id, []), by_station, live,
+            grouped.get(department.id, []), by_station, live, missing=missing,
         )
         for department in rows.values()
     ]
     if unassigned:
         blocks.append(_group_block(
-            None, "", "Unassigned", True, unassigned, by_station, live))
+            None, "", "Unassigned", True, unassigned, by_station, live, missing=missing))
     return _ordered(blocks)
 
 
-def _area_blocks(site, stations, by_station, live) -> list:
+def _area_blocks(site, stations, by_station, live, missing=None) -> list:
     rows = {
         area.id: area
         for area in AssemblyCell.objects.filter(
@@ -198,14 +211,17 @@ def _area_blocks(site, stations, by_station, live) -> list:
         blocks.append(_group_block(
             area.id, area.code, area.name, False,
             grouped.get(area.id, []), by_station, live, department_id=department_id,
+            missing=missing,
         ))
     if unassigned:
         blocks.append(_group_block(
-            None, "", "Unassigned", True, unassigned, by_station, live, department_id=None))
+            None, "", "Unassigned", True, unassigned, by_station, live,
+            department_id=None, missing=missing))
     return _ordered(blocks)
 
 
-def _group_block(ident, code, name, unassigned, stations, by_station, live, *, department_id=...):
+def _group_block(ident, code, name, unassigned, stations, by_station, live, *,
+                  department_id=..., missing=None):
     facts = [by_station[station.id] for station in stations if station.id in by_station]
     states = [live[station.id]["state"] for station in stations if station.id in live]
     body = {
@@ -213,20 +229,23 @@ def _group_block(ident, code, name, unassigned, stations, by_station, live, *, d
         "code": code,
         "name": name,
         "unassigned": unassigned,
-        **_actuals(facts, states),
+        **_actuals(facts, states, missing=missing),
     }
     if department_id is not ...:
         body["department_id"] = department_id
     return body
 
 
-def _workstation_block(station, fact, snapshot) -> dict:
+def _workstation_block(station, fact, snapshot, missing=None) -> dict:
     snapshot = snapshot or {"state": "idle", "session": None, "pause": None, "operators": []}
     state = snapshot["state"]
     session = snapshot["session"]
     department = _department(station)
     area = station.cell
-    factors = _factors([fact] if fact is not None else [])
+    if missing:
+        factors = {name: _ratio_na(missing) for name in _FACTORS}
+    else:
+        factors = _factors([fact] if fact is not None else [])
     return {
         "id": str(station.id),
         "code": station.code,
@@ -243,11 +262,36 @@ def _workstation_block(station, fact, snapshot) -> dict:
     }
 
 
-def _actuals(facts, states) -> dict:
+def _actuals(facts, states, missing=None) -> dict:
+    if missing:
+        return {
+            **{name: _ratio_na(missing) for name in _FACTORS},
+            "counts": _missing_counts(missing),
+            "status": _status(states),
+        }
     return {
         **_factors(facts),
         "counts": _overview_counts(facts),
         "status": _status(states),
+    }
+
+
+def _missing_counts(reason) -> dict:
+    return {
+        "processed": None,
+        "good": None,
+        "scrap": None,
+        "unit_of_measure": None,
+        "processed_mixed_units": False,
+        "good_mixed_units": False,
+        "scrap_mixed_units": False,
+        "processed_by_unit": [],
+        "good_by_unit": [],
+        "scrap_by_unit": [],
+        "good_unit_of_measure": None,
+        "scrap_unit_of_measure": None,
+        "reason": reason,
+        "reason_label": _label(reason),
     }
 
 
@@ -348,7 +392,7 @@ def _status(states) -> dict:
     return body
 
 
-def _live_index(stations) -> dict:
+def _live_index(stations, scope=None) -> dict:
     ids = [station.id for station in stations]
     states = {
         row.station_id: row
@@ -381,6 +425,9 @@ def _live_index(stations) -> dict:
         state_row = states.get(station.id)
         session = None if state_row is None else state_row.current_session
         if session is not None and session.state not in {SessionState.ACTIVE, SessionState.PAUSED}:
+            session = None
+        if (scope is not None and scope.active and session is not None
+                and not scope.matches_job(session.job)):
             session = None
         pause = None if session is None else pauses.get(session.id)
         index[station.id] = {
