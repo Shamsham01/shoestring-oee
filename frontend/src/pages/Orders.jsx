@@ -4,11 +4,14 @@ import {
 } from 'react-bootstrap'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, pageRows } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import { ROLES, hasAnyRole } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
 import ScheduleImport from './ScheduleImport'
+import TransferJobModal from './TransferJobModal'
 import '../styles/admin.css'
 
 function statusTone(status) {
@@ -307,6 +310,12 @@ function RevisePlanForm({ order, onRevised }) {
 }
 
 function OrderDetail({ orderId, onClose, onUpdated }) {
+  const client = useQueryClient()
+  const { user } = useAuth()
+  const canTransfer = hasAnyRole(user, [
+    ROLES.OPERATOR, ROLES.SUPERVISOR, ROLES.ADMINISTRATOR,
+  ])
+  const [transferJob, setTransferJob] = useState(null)
   const detail = useQuery({
     queryKey: ['order', orderId],
     queryFn: ({ signal }) => api.order(orderId, signal),
@@ -391,6 +400,9 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
                             <th scope="col">Workstation</th>
                             <th scope="col">Planned</th>
                             <th scope="col">Processed</th>
+                            {canTransfer && (
+                              <th scope="col"><span className="visually-hidden">Transfer</span></th>
+                            )}
                           </tr>
                         </thead>
                         <tbody>
@@ -398,13 +410,27 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
                             <tr key={job.id}>
                               <th scope="row" className="ss-mono">{job.job_number}</th>
                               <td><StatusBadge tone="info">{job.status}</StatusBadge></td>
-                              <td>{job.station_code ?? '—'}</td>
+                              <td>{job.workstation_code || job.station_code || '—'}</td>
                               <td className="ss-mono">
                                 {quantityWithUnit(job.current_planned_quantity, unitLabel(job))}
                               </td>
                               <td className="ss-mono">
                                 {quantityWithUnit(job.processed_total, unitLabel(job))}
                               </td>
+                              {canTransfer && (
+                                <td>
+                                  {job.status === 'SUSPENDED' && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline-primary"
+                                      onClick={() => setTransferJob(job)}
+                                    >
+                                      Transfer / Resume at workstation
+                                    </Button>
+                                  )}
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>
@@ -416,6 +442,15 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
             <RevisePlanForm order={order} onRevised={(next) => onUpdated(next)} />
           </div>
         )}
+        <TransferJobModal
+          job={transferJob}
+          show={Boolean(transferJob)}
+          onHide={() => setTransferJob(null)}
+          onTransferred={() => {
+            client.invalidateQueries({ queryKey: ['order-jobs', orderId] })
+            client.invalidateQueries({ queryKey: ['order', orderId] })
+          }}
+        />
       </Offcanvas.Body>
     </Offcanvas>
   )

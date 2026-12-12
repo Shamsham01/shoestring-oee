@@ -64,14 +64,38 @@ class RevisePlanSerializer(serializers.Serializer):
 
 
 class StartSerializer(serializers.Serializer):
-    station = serializers.UUIDField()
+    station = serializers.UUIDField(required=False)
+    workstation_id = serializers.UUIDField(required=False)
     job = serializers.UUIDField()
     trigger = serializers.ChoiceField(choices=["MANUAL", "SCAN"], default="MANUAL")
     occurred_at = serializers.DateTimeField(required=False, allow_null=True)
 
+    def validate(self, attrs):
+        station = attrs.get("station")
+        workstation = attrs.get("workstation_id")
+        if station is None and workstation is None:
+            raise serializers.ValidationError("A workstation is required.")
+        if station is not None and workstation is not None and station != workstation:
+            raise serializers.ValidationError(
+                "station and workstation_id must name the same workstation.")
+        attrs["station"] = station or workstation
+        return attrs
+
 
 class SessionSerializer(serializers.Serializer):
     session = serializers.UUIDField()
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class ResumeSerializer(serializers.Serializer):
+    """Resume a paused session. A different workstation is refused.
+
+    Transfer of a suspended job is ``POST /production/start/`` with
+    ``workstation_id``. Resume does not move the session.
+    """
+
+    session = serializers.UUIDField()
+    workstation_id = serializers.UUIDField(required=False, allow_null=True)
     occurred_at = serializers.DateTimeField(required=False, allow_null=True)
 
 

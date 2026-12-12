@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from datetime import time as wall_time
 
 import pytest
 from django.contrib.auth.models import Group
@@ -16,6 +17,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import OperationalError, close_old_connections, connection, transaction
 
+from apps.calendar.models import CalendarAssignment, Shift
 from apps.core.errors import ApiError
 from apps.events.models import ProductionEvent
 from apps.events.services import IdempotencyConflict, rebuild_projections, record_event
@@ -244,6 +246,15 @@ def test_commands_record_events_projections_and_order(
     assert finished.job.planned_quantity == 10
     assert finished.job.state.current_planned_quantity == 10
 
+    # Resuming the suspended job at the other workstation is a transfer. The
+    # operator is placed on the shift scheduled there.
+    day = Shift.objects.create(
+        site=job.site, name="Restart day", local_start=wall_time(0, 0),
+        local_end=wall_time(0, 0), effective_from=NOW.date(),
+        working_days=[1, 2, 3, 4, 5, 6, 7])
+    CalendarAssignment.objects.create(
+        site=job.site, name="Restart day", shift=day, effective_from=NOW.date(),
+        workstation=station_b)
     restarted = start_job(actor=operator, idempotency_key=key(), job_id=job.pk,
                           station_id=station_b.pk, now=NOW)
     with pytest.raises(ApiError) as unconfirmed:
@@ -472,7 +483,9 @@ def test_one_job_cannot_be_current_at_two_workstations(site, make_user):
     )
     codes = [result.get_codes() if isinstance(result, ApiError) else "ok" for result in results]
     assert codes.count("ok") == 1
-    assert "job_active_elsewhere" in codes
+    # The loser sees the job already in progress at the other workstation, so
+    # start refuses it as a transfer of a job that is not suspended.
+    assert "transfer_not_suspended" in codes
     assert ProductionSession.objects.filter(job=created.job, state__in=["ACTIVE", "PAUSED"]
                                             ).count() == 1
 

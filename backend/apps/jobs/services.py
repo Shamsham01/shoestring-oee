@@ -34,6 +34,7 @@ from apps.jobs.actor import SESSION_LOGIN, Actor
 from apps.jobs.limits import production_limits
 from apps.jobs.models import (
     JobState,
+    JobStatus,
     PauseInterval,
     ProductionJob,
     ProductionSession,
@@ -290,6 +291,15 @@ def revise_job_plan(*, actor: Actor, idempotency_key: str, job_id, quantity, rea
 
 def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
               trigger: str = "MANUAL", occurred_at=None, now=None) -> CommandResult:
+    """Start a job, or resume a suspended job at this workstation.
+
+    When the job is suspended and ``station_id`` is a different workstation, this
+    is a transfer: the same job continues, the new session is at the destination,
+    and ``JOB_STARTED`` names the workstation it left. Quantity is not copied.
+    The destination must be active and at the job's site. The operator is put on
+    that workstation's shift when they are not already on it. Closed participation
+    at the earlier workstation is not rewritten.
+    """
     _require_actor(actor)
     _require_production(actor)
     key = _check_key(idempotency_key)
@@ -305,16 +315,50 @@ def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
     source = "SCANNER" if trigger == "SCAN" else "OPERATOR_UI"
 
     def body(station_ids, job_ids):
-        station_rows, job_rows = _prepare(station_ids, job_ids, active={station_id},
+        # Inactive destinations are distinguished from unknown ones after the
+        # lock, so a transfer can say the workstation is inactive.
+        station_rows, job_rows = _prepare(station_ids, job_ids, active=set(),
                                           key=key, fingerprint=fingerprint)
-        _same_site(_job(job_id), _named_station(station_id))
+        job = _job(job_id)
+        station = Station.objects.filter(pk=station_id).first()
+        if station is None:
+            raise ApiError("Unknown workstation.", code="not_found", status_code=404,
+                           details={"field": "station"})
+        state_row = next(row for row in job_rows if row.job_id == job_id)
+        source_id = _latest_session_station(job_id)
+        transferring = source_id is not None and source_id != station.pk
+        if transferring and state_row.status != JobStatus.SUSPENDED:
+            raise ApiError(
+                "Only a suspended job can be transferred to another workstation.",
+                code="transfer_not_suspended", status_code=409,
+                details={"field": "workstation", "status": state_row.status})
+        if not station.is_active:
+            if transferring:
+                raise ApiError(
+                    "That workstation is not active.",
+                    code="workstation_inactive", status_code=400,
+                    details={"field": "workstation"})
+            raise ApiError("Unknown workstation.", code="not_found", status_code=404,
+                           details={"field": "station"})
+        if station.site_id != job.site_id:
+            if transferring:
+                raise ApiError(
+                    "That workstation is not at this job's site.",
+                    code="workstation_not_authorised", status_code=403,
+                    details={"field": "workstation"})
+            raise ApiError("The job and the workstation are not at the same site.",
+                           code="site_mismatch", status_code=409)
         state = engine_state(job_rows, station_rows)
         session_id = uuid.uuid4()
+        transferred_from = str(source_id) if transferring else None
         events = engine.decide(state, engine.Start(
-            str(job_id), str(station_id), str(session_id), at, trigger), production_limits())
+            str(job_id), str(station_id), str(session_id), at, trigger,
+            transferred_from), production_limits())
         stored = _persist(events, key=key, fingerprint=fingerprint, late=late, actor=actor,
                           source=source, job_rows=job_rows, station_rows=station_rows,
                           client_occurred_at=_client_time(occurred_at))
+        if transferring:
+            _ensure_target_shift(actor, station, job, at)
         return _result(stored, created=True)
 
     return _run(body, {station_id}, {job_id})
@@ -327,11 +371,44 @@ def pause_job(*, actor: Actor, idempotency_key: str, session_id, occurred_at=Non
         lambda session, at: engine.Pause(str(session.pk), str(uuid.uuid4()), at))
 
 
-def resume_job(*, actor: Actor, idempotency_key: str, session_id, occurred_at=None,
-               now=None) -> CommandResult:
-    return _session_command(
-        "resume", actor, idempotency_key, session_id, occurred_at, now,
-        lambda session, at: engine.Resume(str(session.pk), at))
+def resume_job(*, actor: Actor, idempotency_key: str, session_id, workstation_id=None,
+               occurred_at=None, now=None) -> CommandResult:
+    """Resume a paused session. A different workstation is not a transfer.
+
+    A suspended job moves by ``start`` at the destination. Resume keeps the
+    session at the workstation that opened it. Omitting ``workstation_id`` keeps
+    the fingerprint used by existing retries.
+    """
+    if workstation_id in (None, ""):
+        return _session_command(
+            "resume", actor, idempotency_key, session_id, occurred_at, now,
+            lambda session, at: engine.Resume(str(session.pk), at))
+    _require_actor(actor)
+    _require_production(actor)
+    key = _check_key(idempotency_key)
+    session_id = _uuid(session_id, "session")
+    station_id = _uuid(workstation_id, "workstation")
+    fingerprint = _request_fingerprint("resume", actor, {
+        "session_id": str(session_id), "workstation_id": str(station_id),
+        "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    at, late = _resolve_time(occurred_at, now)
+
+    def build(session, moment):
+        if session.station_id != station_id:
+            status = session.job.state.status
+            raise ApiError(
+                "Only a suspended job can be transferred to another workstation. "
+                "Resume continues this session where it is.",
+                code="transfer_not_suspended", status_code=409,
+                details={"field": "workstation", "status": status})
+        return engine.Resume(str(session.pk), moment)
+
+    return _run_session(key, fingerprint, session_id, at, late, actor, build,
+                        client_occurred_at=_client_time(occurred_at))
 
 
 def suspend_job(*, actor: Actor, idempotency_key: str, session_id, reason_id=None,
@@ -937,6 +1014,59 @@ def _named_station(station_id):
         raise ApiError("Unknown workstation.", code="not_found", status_code=404,
                        details={"field": "station"})
     return station
+
+
+def _latest_session_station(job_id):
+    """Workstation of the job's latest session, if it has been started."""
+    return (ProductionSession.objects.filter(job_id=job_id)
+            .order_by("-started_at", "-id")
+            .values_list("station_id", flat=True)
+            .first())
+
+
+def _ensure_target_shift(actor, station, job, at):
+    """Put the operator on the destination shift and on this job.
+
+    An open interval already at this workstation is joined to the job. An
+    operator with no open shift is started on the shift the calendar names,
+    then joined. An open shift at another workstation is refused: one open
+    shift per operator. Closed intervals are not loaded for update and are
+    not rewritten.
+    """
+    from apps.participation.models import ParticipationInterval
+    from apps.participation.services import (
+        ParticipationError,
+        join_job,
+        start_shift,
+        suggest_shift,
+    )
+
+    open_rows = list(
+        ParticipationInterval.objects.select_for_update().filter(
+            operator=actor.user, ended_at__isnull=True))
+    on_target = [row for row in open_rows if row.workstation_id == station.pk]
+    try:
+        if on_target:
+            join_job(operator=actor.user, job=job, workstation=station, at=at)
+            return
+        if open_rows:
+            raise ApiError(
+                "End the shift at the other workstation before transferring this job.",
+                code="already_on_shift", status_code=409,
+                details={"field": "workstation"})
+        suggestion = suggest_shift(workstation=station, at=at)
+        shift = suggestion.get("shift")
+        if suggestion.get("status") != "ok" or not shift:
+            raise ApiError(
+                "No shift is scheduled at that workstation, so the job cannot be "
+                "transferred there.",
+                code="shift_not_open", status_code=409,
+                details={"field": "workstation", "status": suggestion.get("status")})
+        start_shift(operator=actor.user, workstation=station, shift_id=shift["id"], at=at)
+        join_job(operator=actor.user, job=job, workstation=station, at=at)
+    except ParticipationError as exc:
+        raise ApiError(exc.message, code=exc.code, status_code=exc.status_code,
+                       details=exc.details) from exc
 
 
 def _same_site(job, station):
