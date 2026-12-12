@@ -4,8 +4,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow-x: hidden;
-  overflow-y: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   gap: 0;
 }
 
@@ -453,19 +453,67 @@
   font-weight: 700;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1099px), (max-height: 699px) {
+  html:has(.operator.operator-anchored),
+  body:has(.operator.operator-anchored) {
+    height: auto;
+    max-height: none;
+    overflow-x: clip;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #root:has(.operator.operator-anchored) {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
   .operator.operator-anchored,
   .op-anchored-body,
   .op-home.op-jobs-fit,
-  .ws-analytics {
+  .ws-analytics,
+  .op-ws-stage,
+  .slide-panel > .op-slide-fill,
+  .slide-panel .op-work,
+  .slide-panel .op-screen,
+  .slide-panel .op-cockpit {
     height: auto;
+    max-height: none;
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .operator.operator-anchored .op-cockpit-body {
     overflow: visible;
+    height: auto;
+    flex: none;
+  }
+
+  .op-jobs-main .op-schedule,
+  .op-jobs-main .op-board,
+  .op-jobs-main .op-column {
+    overflow: visible;
+    min-height: auto;
+  }
+
+  .op-jobs-main {
+    grid-template-rows: auto;
+  }
+
+  .ws-analytics {
+    overflow: visible;
+    min-height: auto;
+  }
+
+  .ws-analytics-grid {
+    grid-template-rows: auto;
+    min-height: auto;
   }
 
   .op-ws-stage {
     display: flex;
     flex-direction: column;
-    height: auto;
   }
 
   .op-ws-rail {
@@ -484,6 +532,14 @@
     height: auto;
     min-height: var(--ss-op-bar);
     flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .op-ws-header .op-ws-change,
+  .op-ws-header .op-rail-toggle,
+  .op-ws-header .slide-tabs [role="tab"],
+  .op-ws-header .slide-chevron {
+    min-block-size: 44px;
   }
 
   .op-ws-stage {
@@ -494,10 +550,42 @@
     position: fixed;
     top: calc(var(--ss-nav-height) + var(--ss-op-bar));
     right: 0;
+    bottom: 0;
     z-index: 30;
-    width: min(280px, 92vw);
-    height: calc(100dvh - var(--ss-nav-height) - var(--ss-op-bar));
+    width: min(320px, 92vw);
+    max-height: none;
+    height: auto;
     box-shadow: var(--ss-shadow);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .op-ws-rail .op-cockpit-location-chat {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .op-ws-rail .op-location-chat-feed {
+    flex: 1;
+    min-height: 8rem;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .op-ws-rail .op-location-chat-compose {
+    flex: none;
+    padding-bottom: max(9px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .op-ws-rail .op-location-chat-camera,
+  .op-ws-rail .op-location-chat-send {
+    min-block-size: 44px;
+    min-height: 44px;
   }
 
   .ws-jobs {
@@ -505,7 +593,7 @@
   }
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 1100px) and (min-height: 700px) {
   body:has(.operator.operator-anchored) {
     overflow: hidden;
     height: 100dvh;
@@ -521,6 +609,8 @@
     min-height: 0;
     max-height: 100%;
     height: 100%;
+    overflow-x: hidden;
+    overflow-y: hidden;
   }
 
   .op-anchored-body {

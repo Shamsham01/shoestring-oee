@@ -373,7 +373,11 @@
   overflow-y: auto;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 1100px) and (min-height: 700px) {
+  .op-cockpit {
+    overflow: hidden;
+  }
+
   .op-cockpit-body {
     grid-template-columns: minmax(0, 1fr) minmax(300px, 0.34fr);
     flex: 1;
@@ -1434,7 +1438,13 @@
   color: var(--op-text-secondary);
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1099px), (max-height: 699px) {
+  .op-cockpit {
+    overflow: visible;
+    height: auto;
+    flex: none;
+  }
+
   .op-cockpit-row-a,
   .op-cockpit-row-c {
     grid-template-columns: 1fr;
@@ -1442,11 +1452,43 @@
 
   .op-cockpit-command {
     max-height: none;
+    flex: none;
     align-items: flex-start;
+    flex-wrap: wrap;
+    padding-block: 6px;
+    min-height: var(--op-cockpit-command-height);
   }
 
   .op-cockpit-body {
-    overflow: auto;
+    overflow: visible;
     height: auto;
+    flex: none;
+    grid-template-columns: 1fr;
+  }
+
+  .op-cockpit-left,
+  .op-cockpit-right {
+    overflow: visible;
+    min-height: auto;
+  }
+
+  .op-cockpit-action-grid,
+  .op-cockpit-quality-row {
+    grid-template-columns: 1fr;
+  }
+
+  .op-cockpit-btn-primary,
+  .op-cockpit-btn-downtime,
+  .op-cockpit-btn-downtime-live,
+  .op-cockpit-btn-scrap,
+  .op-cockpit-btn-rework,
+  .op-cockpit-btn-rework-time,
+  .op-cockpit-btn-secondary,
+  .op-cockpit-footer-actions .btn {
+    min-block-size: 44px;
+  }
+
+  .op-cockpit-btn-primary {
+    min-block-size: 48px;
   }
 }
