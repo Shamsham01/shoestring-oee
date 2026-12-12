@@ -98,7 +98,7 @@ def test_operator_cannot_overwrite_pause_reason(
         "pause_event": pause_event,
         "reason": str(other.pk),
     }, idempotency_key=key())
-    assert_error(blocked, "reason_already_set", 403)
+    assert_error(blocked, 403, "reason_already_set")
 
 
 @pytest.mark.django_db
