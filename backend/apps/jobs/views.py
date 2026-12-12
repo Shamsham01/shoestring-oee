@@ -29,6 +29,7 @@ from apps.jobs.serializers import (
     PauseReasonSerializer,
     QuantityCommandSerializer,
     ReasonCodeSerializer,
+    ResumeSerializer,
     RevisePlanSerializer,
     ScanCreateSerializer,
     SessionSerializer,
@@ -707,8 +708,13 @@ class _CommandView(_Production):
 
 
 class StartView(_CommandView):
-    @extend_schema(summary="Start a job, suspending the workstation's current job first",
-                   request=StartSerializer, **_COMMAND)
+    @extend_schema(
+        summary="Start a job, or resume a suspended job at another workstation",
+        description="Send station or workstation_id. A suspended job started at a "
+                    "different active workstation on the same site keeps its id, "
+                    "quantity, and earlier session. JOB_STARTED then names the "
+                    "workstation it left. A job that is not suspended cannot move.",
+        request=StartSerializer, **_COMMAND)
     def post(self, request):
         data = _object(request, StartSerializer().fields)
         fields = _validated(StartSerializer, data)
@@ -742,11 +748,18 @@ class PauseReasonView(_CommandView):
 
 
 class ResumeView(_CommandView):
-    @extend_schema(summary="Resume a paused session", request=SessionSerializer, **_COMMAND)
+    @extend_schema(
+        summary="Resume a paused session at its own workstation",
+        description="workstation_id is accepted so a caller can name the workstation. "
+                    "A different workstation is refused. Transfer a suspended job with "
+                    "POST /production/start/ instead.",
+        request=ResumeSerializer, **_COMMAND)
     def post(self, request):
-        fields = _validated(SessionSerializer, _object(request, SessionSerializer().fields))
+        fields = _validated(ResumeSerializer, _object(request, ResumeSerializer().fields))
         result = resume_job(actor=_actor(request), idempotency_key=_key(request),
-                            session_id=fields["session"], occurred_at=fields.get("occurred_at"))
+                            session_id=fields["session"],
+                            workstation_id=fields.get("workstation_id"),
+                            occurred_at=fields.get("occurred_at"))
         return _command_response(result)
 
 

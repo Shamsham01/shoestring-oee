@@ -264,6 +264,9 @@ class Start:
     session_id: Hashable
     at: datetime
     trigger: StartTrigger = StartTrigger.MANUAL
+    # Set when a suspended job resumes at a different workstation. The new
+    # session is recorded there; earlier sessions keep the workstation they had.
+    transferred_from: Hashable | None = None
 
 
 @dataclass(frozen=True)
@@ -372,6 +375,19 @@ def _start(state: ProductionState, c: Start, limits: QuantityLimits):
     job = _job(state, c.job_id)
     workstation = _workstation(state, c.station_id)
     trigger = _enum(StartTrigger, c.trigger, "trigger")
+    transferred_from = None
+    if c.transferred_from not in (None, ""):
+        _check_id(c.transferred_from, "workstation")
+        if str(c.transferred_from) == str(c.station_id):
+            raise Rejected("validation_error",
+                           "A transfer names a different workstation.",
+                           field="workstation")
+        if job.status is not JobStatus.SUSPENDED:
+            raise Rejected(
+                "transfer_not_suspended",
+                "Only a suspended job can be transferred to another workstation.",
+                status=str(job.status))
+        transferred_from = str(c.transferred_from)
     for other in state.sessions.values():
         if other.job_id == job.id and other.is_current and other.id != job.current_session_id:
             raise InvalidEngineState("A session is current for the job but the job does not "
@@ -396,8 +412,10 @@ def _start(state: ProductionState, c: Start, limits: QuantityLimits):
         switched_from = current.id
         yield Event(EventType.SESSION_SUSPENDED, c.at, current.job_id, current.station_id,
                     current.id, {"reason": str(SuspendReason.SWITCH)})
-    yield Event(EventType.JOB_STARTED, c.at, job.id, c.station_id, c.session_id,
-                {"trigger": str(trigger), "switched_from_session": switched_from})
+    payload = {"trigger": str(trigger), "switched_from_session": switched_from}
+    if transferred_from is not None:
+        payload["transferred_from_workstation_id"] = transferred_from
+    yield Event(EventType.JOB_STARTED, c.at, job.id, c.station_id, c.session_id, payload)
 
 
 def _pause(state: ProductionState, c: Pause, limits: QuantityLimits):

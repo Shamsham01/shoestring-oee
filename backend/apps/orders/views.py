@@ -162,7 +162,8 @@ class OrderJobListView(_Page):
     def get(self, request, order_id):
         order = _load(order_id)
         rows = (ProductionJob.objects.filter(order=order).select_related(
-            "state", "product", "operation", "station").order_by("job_number"))
+            "state", "state__current_session", "state__current_session__station",
+            "product", "operation", "station").order_by("job_number"))
         return Response({"order": order.id, "jobs": [_job_row(job) for job in rows]})
 
 
@@ -192,8 +193,26 @@ class OrderRevisionView(_Page):
         return response
 
 
+def _shown_station(job):
+    """Where the job is running, or where its latest session ran.
+
+    ``job.station`` stays the assigned workstation. A transfer does not rewrite
+    it. The screen shows the session workstation so a suspended job can be
+    resumed somewhere else without hiding where it last ran.
+    """
+    current = job.state.current_session
+    if current is not None:
+        return current.station
+    latest = (job.sessions.select_related("station")
+              .order_by("-started_at", "-id").first())
+    if latest is not None:
+        return latest.station
+    return job.station
+
+
 def _job_row(job):
     station = job.station
+    shown = _shown_station(job)
     state = job.state
     return {
         "id": job.id,
@@ -205,6 +224,9 @@ def _job_row(job):
         "operation_code": job.operation.code,
         "station": None if station is None else station.id,
         "station_code": None if station is None else station.code,
+        "workstation": None if shown is None else shown.id,
+        "workstation_code": None if shown is None else shown.code,
+        "workstation_name": None if shown is None else shown.name,
         "planned_quantity": job.planned_quantity,
         "current_planned_quantity": state.current_planned_quantity,
         "processed_total": state.processed_total,
