@@ -58,8 +58,8 @@ test('suspend keeps quantity, downtime and quality, then the same job resumes', 
   await openJobHistory(page)
   await expect(page.getByText(/Suspended: Shift handover/)).toBeVisible()
   await expect(page.getByText(/Downtime reason set to Waiting for material/)).toBeVisible()
-  await openWorkTab(page)
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await   openWorkTab(page)
+  await startJob(page)
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
   await expectProgress(page, 3, 12)
 
@@ -73,6 +73,7 @@ test('suspend keeps quantity, downtime and quality, then the same job resumes', 
 test('a failed suspend is sent again with the same reason and time', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-SUSP')
+  await startJob(page)
   const seen = []
   await page.route('**/api/v1/production/suspend/', async (route) => {
     if (route.request().method() !== 'POST') {

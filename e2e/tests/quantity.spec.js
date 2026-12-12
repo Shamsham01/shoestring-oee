@@ -110,7 +110,9 @@ test('over-production needs confirmation and does not change the plan', async ({
 test('a second tap does not record a second start', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-DUP')
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  const start = page.getByRole('button', { name: 'Start', exact: true })
+  await expect(start).toBeEnabled()
+  await start.click()
   const confirm = page.locator('dialog').getByRole('button', { name: /^Start / })
   if (await confirm.isVisible().catch(() => false)) {
     await confirm.evaluate((button) => {

@@ -46,6 +46,7 @@ test('a pause is the recorded interruption and a supervisor can review it', asyn
 test('suspend job keeps the recorded output and asks for a reason', async ({ page }) => {
   await asOperator(page)
   await findJob(page, 'E2E-DOWN')
+  await startJob(page)
   await page.getByRole('button', { name: 'Suspend job' }).click()
   const dialog = page.locator('dialog')
   await expect(dialog.getByRole('heading', { name: 'Suspend job' })).toBeVisible()

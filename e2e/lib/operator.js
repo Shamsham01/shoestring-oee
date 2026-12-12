@@ -66,6 +66,7 @@ export async function asOperator(page, label = ST01) {
   await signIn(page, 'e2e-op')
   await expect(page.getByRole('button', { name: 'Change workstation' })).toHaveCount(0)
   await expect(page.getByText(label)).toBeVisible()
+  await ensureShiftStarted(page)
 }
 
 /** The job row, not the Add button that also names the job. */
@@ -132,22 +133,30 @@ export async function expectRunOeeNotReady(page) {
 }
 
 export async function ensureShiftStarted(page) {
+  if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return
+
   const gate = page.getByRole('button', { name: /^Start shift \(/ })
-  const legacy = page.getByRole('button', { name: 'Start my shift' })
+  const legacy = page.getByRole('button', { name: 'Start my shift', exact: true })
+  const pill = page.getByTestId('shift-command-pill').getByRole('button', { name: /^Start shift$/ })
+
   if (await gate.isVisible().catch(() => false)) {
     await gate.click()
-    await expect(page.getByText(/On shift:/)).toBeVisible()
-    return
-  }
-  if (await legacy.isVisible().catch(() => false)) {
+  } else if (await legacy.isVisible().catch(() => false)) {
     await legacy.click()
-    await expect(page.getByText(/On shift:/)).toBeVisible()
+  } else if (await pill.isVisible().catch(() => false)) {
+    await pill.click()
+  } else {
+    throw new Error('No shift start control is visible; the calendar may not suggest a shift at this time.')
   }
+
+  await expect(page.getByText(/On shift:/)).toBeVisible({ timeout: 15_000 })
 }
 
 export async function startJob(page) {
   await ensureShiftStarted(page)
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  const start = page.getByRole('button', { name: 'Start', exact: true })
+  await expect(start).toBeEnabled({ timeout: 15_000 })
+  await start.click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })
   const pause = page.getByRole('button', { name: 'Report downtime' })
   await expect(dialog.or(pause)).toBeVisible()
