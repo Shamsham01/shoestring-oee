@@ -170,9 +170,15 @@ def test_commands_record_events_projections_and_order(
         set_pause_reason(actor=operator, idempotency_key=key(), session_id=started.session.pk,
                          pause_event_id=pause.pk, reason_id=hidden_reason.pk, now=NOW)
     assert hidden.value.get_codes() == "reason_not_permitted"
+    reason_key = key()
     reasoned = set_pause_reason(
-        actor=operator, idempotency_key=key(), session_id=started.session.pk,
+        actor=operator, idempotency_key=reason_key, session_id=started.session.pk,
         pause_event_id=pause.pk, reason_id=pause_reason.pk, now=NOW)
+    replay_reason = set_pause_reason(
+        actor=operator, idempotency_key=reason_key, session_id=started.session.pk,
+        pause_event_id=pause.pk, reason_id=pause_reason.pk, now=NOW)
+    assert replay_reason.created is False
+    assert replay_reason.events[0].pk == reasoned.events[0].pk
     pause.refresh_from_db()
     assert pause.classification == "UNPLANNED_DOWNTIME"
     assert pause.classification_status == "OPERATOR_RECORDED"

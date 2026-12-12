@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.utils.dateparse import parse_datetime
 
 from apps.events.models import ProductionEvent, QuantityCategory
-from apps.jobs.interruptions import interruption_end, summarise
+from apps.jobs.interruptions import clip_seconds, interruption_end, summarise
 from apps.jobs.models import PauseInterval
 
 _UNCODED_LABEL = "Uncoded"
@@ -48,6 +48,7 @@ def job_loss_pareto(parts: dict) -> dict:
     scrap_total = sum(row["quantity"] for row in scrap_rows)
     processed = quality.processed or 0
 
+    window_from = bounds.start
     return {
         "downtime_by_reason": downtime_rows,
         "downtime_totals": {
@@ -56,7 +57,10 @@ def job_loss_pareto(parts: dict) -> dict:
             "stops": total_stops,
         },
         "active_stop": _active_stop(pauses, as_of),
+        "uncoded_pauses": _pause_stops(pauses, as_of, window_from, window_end, uncoded_only=True),
+        "downtime_stops": _pause_stops(pauses, as_of, window_from, window_end, uncoded_only=False),
         "scrap_by_reason": scrap_rows,
+        "scrap_events": _scrap_events(job, processed),
         "scrap_totals": {
             "quantity": scrap_total,
             "percent_of_processed": _percent(scrap_total, processed),
@@ -87,6 +91,63 @@ def _active_stop(pauses, as_of):
             "name": reason.name,
         },
     }
+
+
+def _pause_stops(pauses, as_of, window_from, window_to, *, uncoded_only: bool) -> list[dict]:
+    rows = []
+    for pause in pauses:
+        if uncoded_only and pause.reason_id is not None:
+            continue
+        end = interruption_end(pause, as_of)
+        seconds = clip_seconds(pause.started_at, end, window_from, window_to)
+        if seconds <= 0 and pause.ended_at is not None:
+            continue
+        reason = pause.reason
+        rows.append({
+            "pause_event_id": str(pause.pause_event_id),
+            "session_id": str(pause.session_id),
+            "started_at": pause.started_at.isoformat(),
+            "ended_at": None if pause.ended_at is None else pause.ended_at.isoformat(),
+            "seconds": seconds,
+            "minutes": _whole_minutes(seconds),
+            "open": pause.ended_at is None,
+            "uncoded": pause.reason_id is None,
+            "reason": None if reason is None else {
+                "id": str(reason.id),
+                "code": reason.code,
+                "name": reason.name,
+            },
+        })
+    rows.sort(key=lambda row: row["started_at"], reverse=True)
+    return rows
+
+
+def _scrap_events(job, processed: int) -> list[dict]:
+    events = ProductionEvent.objects.filter(
+        job=job,
+        quantity_category__in=_SCRAP,
+    ).select_related("reason").order_by("-occurred_at")
+    rows = []
+    for event in events:
+        qty = event.quantity or 0
+        if qty <= 0:
+            continue
+        reason = event.reason
+        uncoded = event.reason_id is None
+        rows.append({
+            "event_id": str(event.id),
+            "occurred_at": event.occurred_at.isoformat(),
+            "quantity": qty,
+            "quantity_category": event.quantity_category,
+            "uncoded": uncoded,
+            "percent_of_processed": _percent(qty, processed),
+            "reason": None if uncoded or reason is None else {
+                "id": str(reason.id),
+                "code": reason.code,
+                "name": reason.name,
+            },
+        })
+    return rows
 
 
 def _scrap_by_reason(job, processed: int) -> list[dict]:

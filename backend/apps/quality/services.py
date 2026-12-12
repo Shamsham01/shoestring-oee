@@ -16,8 +16,12 @@ from __future__ import annotations
 
 import uuid
 
+from django.utils import timezone
+
 from apps.core.errors import ApiError
-from apps.events.services import record_event
+from apps.events.maintenance import event_maintenance
+from apps.events.models import EventType, ProductionEvent, QuantityCategory
+from apps.events.services import IdempotencyConflict, record_event
 from apps.jobs.actor import SESSION_LOGIN
 from apps.jobs.limits import production_limits
 from apps.jobs.models import JobState, JobStatus
@@ -212,3 +216,95 @@ def _store(*, key, fingerprint, command, event_type, category, job, station_id, 
     if not result.created:
         raise _Replay(result.event, fingerprint)
     return result.event
+
+
+def correct_scrap_reason(*, actor, idempotency_key: str, job_id, event_id, reason_id,
+                         now=None) -> dict:
+    """Supervisor or administrator: change the reason on one scrap disposition event."""
+
+    _require_actor(actor)
+    if not actor.has_role("supervisor", "administrator"):
+        raise ApiError("You are not allowed to correct a scrap reason.",
+                       code="permission_denied", status_code=403)
+    key = _check_key(idempotency_key)
+    job_id = _uuid(job_id, "job")
+    event_id = _uuid(event_id, "event")
+    reason = ReasonCode.objects.filter(pk=_uuid(reason_id, "reason"), is_active=True).first()
+    if reason is None:
+        raise ApiError("Unknown reason.", code="not_found", status_code=404,
+                       details={"field": "reason"})
+    target = (
+        ProductionEvent.objects.filter(pk=event_id, job_id=job_id).select_related("job").first()
+    )
+    if target is None:
+        raise ApiError("Unknown scrap event.", code="not_found", status_code=404,
+                       details={"field": "event"})
+    if target.quantity_category not in (QuantityCategory.FIRST_PASS_SCRAP,
+                                        QuantityCategory.REWORK_SCRAP):
+        raise ApiError("That event is not a scrap disposition.",
+                       code="validation_error", status_code=400, details={"field": "event"})
+    if reason.kind != ReasonCode.Kind.SCRAP or target.quantity_category not in (reason.applies_to
+                                                                                or []):
+        raise ApiError("That reason does not apply to this disposition.",
+                       code="reason_not_permitted", status_code=403, details={"field": "reason"})
+    if target.reason_id == reason.pk:
+        return {
+            "event_id": str(target.id),
+            "reason": str(reason.pk),
+            "corrected": False,
+        }
+    fingerprint = _request_fingerprint("correct_scrap_reason", actor, {
+        "job_id": str(job_id),
+        "event_id": str(event_id),
+        "reason_id": str(reason.pk),
+    })
+    existing = ProductionEvent.objects.filter(idempotency_key=key).first()
+    if existing is not None:
+        stored = (existing.payload or {}).get("command_fingerprint")
+        if stored != fingerprint:
+            raise IdempotencyConflict(details={"event_id": str(existing.id)})
+        target.refresh_from_db()
+        return {
+            "event_id": str(target.id),
+            "reason": str(target.reason_id) if target.reason_id else None,
+            "corrected": True,
+            "audit_event": str(existing.pk),
+            "previous_reason_id": (existing.payload or {}).get("previous_reason_id"),
+        }
+    at = now if now is not None else timezone.now()
+    previous = str(target.reason_id) if target.reason_id else None
+    audit_payload = {
+        "correction_kind": "scrap_reason",
+        "target_event_id": str(target.id),
+        "previous_reason_id": previous,
+        "new_reason_id": str(reason.pk),
+        "quantity_category": target.quantity_category,
+        "command_fingerprint": fingerprint,
+    }
+    audit = record_event(
+        idempotency_key=key,
+        id=uuid.uuid4(),
+        event_type=EventType.EVENT_CORRECTED,
+        occurred_at=at,
+        source="OPERATOR_UI",
+        site_id=target.job.site_id,
+        station_id=target.station_id,
+        recorded_by=actor.user,
+        job=target.job,
+        product_id=target.product_id,
+        operation_id=target.operation_id,
+        cell_id=target.cell_id,
+        supersedes=target,
+        payload=audit_payload,
+        command_id=uuid.uuid4(),
+        command_index=1,
+    )
+    with event_maintenance():
+        ProductionEvent.objects.filter(pk=target.pk).update(reason_id=reason.pk)
+    return {
+        "event_id": str(target.id),
+        "reason": str(reason.pk),
+        "corrected": True,
+        "audit_event": str(audit.event.pk),
+        "previous_reason_id": previous,
+    }
