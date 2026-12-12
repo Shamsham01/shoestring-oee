@@ -1,0 +1,97 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
+once tagged releases begin. Until then, **`main`** is the community release line
+described below.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-12
+
+Community release snapshot of everything currently on `main`: Phase 3 production
+tracking, OEE engines, supervisor reporting, and the follow-on slices through
+R2 packaging. Synthetic Example Site data only; no customer catalogue in the
+repository.
+
+### Added
+
+- **Phase 2 foundation** — Django/DRF backend, PostgreSQL, React SPA, Docker
+  Compose, append-only production events, and manufacturing requirements
+  baseline ([07](docs/07-manufacturing-requirements.md)).
+- **M1 operator experience** — Record output, report downtime, scrap/rework on
+  the work screen; mandatory suspend reasons; Good by Default quality policy;
+  suspended and completed job presentation (PRs through #51, #58).
+- **M2a product catalogue import** — CSV preview/commit, optional families,
+  import audit, optional `unit_cost` and `selling_price` (PR #60).
+- **M3a production orders** — `ProductionOrder`, nullable job link, audited
+  plan revisions (PR #28); React **Production orders** at `/admin/orders`
+  (PR #61).
+- **M3d operator create-from-scan** — Item/order scans create and start jobs;
+  `JOB_CREATION_ROLES` includes operator (PR #35).
+- **M4A shift calendars** — Shifts, assignments, breaks, holidays, overtime,
+  exceptions; `GET /api/v1/calendar/planned/` (PR #33).
+- **K1 React shift calendar admin** — **Administration → Shift calendar**
+  (`/admin/calendar`) for the same calendar API (PR #64).
+- **M4B operator participation** — Suggested shift, START MY SHIFT, join/leave,
+  END MY SHIFT / HANDOVER, unattended production and reconciliation labels
+  (PR #36); shift required before starting jobs (PR #77).
+- **M5 Target Learning** — Observations, flags, proposals, manual approval;
+  v1 **auto-activation at 10** valid observations with backdated `effective_from`
+  (PRs #50, #55).
+- **M6 OEE engines** — Availability, Performance, Quality (`FPY_V1`), OEE, two
+  ETAs in `engines/oee.py`; read APIs and operator display (PR #41); operator-coded
+  downtime counts immediately in Availability (PR #57).
+- **M7 React dashboards** — Home, live site overview with department/zone routes,
+  trends and losses, Target Learning review, optional cost view (PRs #45, #69);
+  **F1 filters** for product, family, operation, presets, and free date range on
+  Home, charts, live overview, record summaries, and matching exports (PR #83).
+- **M8 reporting export** — Versioned `GET /api/v1/export/*`, CSV, watermark,
+  `manage.py export`, [Power BI guide](docs/16-power-bi.md) (PR #47).
+- **M2b schedule CSV import** — Preview/commit onto production orders at
+  `/admin/orders` (PR #80).
+- **M3b transfer suspended job** — Start a suspended job at another workstation
+  on the same site from Production orders (PR #82).
+- **M3c split remaining plan** — Move remaining planned quantity to a new job
+  with audited plan revision on the source (PR #84).
+- **Site organisation UI** — `/admin/setup` hierarchy (PR #62).
+- **L1 labour productivity and unit cost** — `GET /api/v1/reporting/labour/` and
+  `/reporting/labour` (PR #81).
+- **Operator active-job cockpit** — Single-screen layout with horizontal panel
+  switcher (`SlideViewport`), loss Pareto, pace KPIs, Standard vs Actual race
+  track (PRs #71, #72, #68, #75).
+- **Location Chat** — Workstation messages with lightweight fault photos on the
+  operator screen (PR #76).
+- **Andon TV** — Saved kiosk views at `/tv` and `/tv/:slug` (PR #74).
+- **Single-screen Home and Dashboard layouts** — Shared filter bar and responsive
+  shells (PR #79).
+- **Community release packaging (R2)** — This changelog, Contributor Covenant
+  code of conduct, and GitHub issue/PR templates.
+
+### Changed
+
+- Navigation and supervisor tooling: modern nav tabs, uncoded downtime coding,
+  reason corrections (PR #78).
+- Catalogue import accepts longer product family names (PR #70) and ERP-style
+  item numbers (PR #53).
+
+### Security
+
+- Phase 2.1 hardening, least-privilege database roles, secret scanning in CI,
+  backup/restore scripts ([docs/10](docs/10-phase-2-1-security.md)).
+
+### Deployment
+
+- Docker Compose for amd64/arm64; Raspberry Pi pilot profile in
+  [docs/12-raspberry-pi-pilot.md](docs/12-raspberry-pi-pilot.md) (unchanged).
+
+### Known gaps (not on `main`)
+
+- R15 standard **fallback** resolution awaits owner approval of the amendment in
+  [docs/15 §9](docs/15-remaining-development-roadmap.md#9-decisions).
+- Excel schedule import (M2b-2), MQTT sensor downtime, materialised OEE period
+  cache, and broader Playwright coverage (E1) remain future work.
+- Physical USB barcode scanning has not been verified on hardware
+  ([docs/13](docs/13-operator-guide.md), [docs/14](docs/14-phase-3c-pilot.md)).
