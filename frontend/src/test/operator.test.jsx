@@ -868,9 +868,9 @@ describe('operator screen', () => {
 
   it('lays the home screen out for a scan and active job groups', async () => {
     renderScreen()
-    expect(await screen.findByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Job, item, or order')).toHaveFocus()
-    expect(screen.getByPlaceholderText('Scan or type job, item, or order')).toBe(screen.getByLabelText('Job, item, or order'))
+    expect(await screen.findByRole('heading', { name: 'Job Scanner' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Scan barcode or enter job')).toHaveFocus()
+    expect(screen.getByPlaceholderText('Scan barcode or enter job')).toBe(screen.getByLabelText('Scan barcode or enter job'))
     expect(screen.getByText(/Scanning a job selects it. Start begins it/)).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Current workstation' })).toHaveTextContent('Bench 1 (ST-01)')
     expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
@@ -1020,7 +1020,7 @@ describe('operator screen', () => {
     expect(await screen.findByRole('button', { name: jobCardName('J-200') })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Back to jobs' }))
 
-    await user.type(screen.getByLabelText('Job, item, or order'), 'J-100')
+    await user.type(screen.getByLabelText('Scan barcode or enter job'), 'J-100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
     expect(posts).toHaveLength(0)
@@ -1032,7 +1032,7 @@ describe('operator screen', () => {
     world.lookupFinished = []
     renderScreen()
     const user = userEvent.setup()
-    const box = await screen.findByLabelText('Job, item, or order')
+    const box = await screen.findByLabelText('Scan barcode or enter job')
     await user.type(box, 'J-100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     await waitFor(() => expect(world.holdLookup['J-100']).toHaveLength(1))
@@ -1232,7 +1232,7 @@ describe('operator screen', () => {
     world.station.current_session = null
     renderScreen()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'J-100')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'J-100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByText('This job is finished. It cannot be changed here.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Record output' })).not.toBeInTheDocument()
@@ -1605,7 +1605,7 @@ describe('operator screen', () => {
     expect(posts).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'All jobs' }))
     await user.click(screen.getByRole('button', { name: 'Back to jobs' }))
-    await user.type(screen.getByLabelText('Job, item, or order'), 'J-DONE')
+    await user.type(screen.getByLabelText('Scan barcode or enter job'), 'J-DONE')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByRole('heading', { name: 'J-DONE' })).toBeInTheDocument()
     expect(posts).toHaveLength(0)
@@ -1638,7 +1638,7 @@ describe('operator screen', () => {
     }
     renderOnShift()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'B100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByRole('heading', { name: 'WIDGET-B100' })).toBeInTheDocument()
     expect(screen.getByText('Widget B100')).toBeInTheDocument()
@@ -1668,7 +1668,7 @@ describe('operator screen', () => {
     }
     renderOnShift()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'A100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     const create = await screen.findByRole('button', { name: 'Create and start' })
     expect(create).toBeEnabled()
@@ -1696,7 +1696,7 @@ describe('operator screen', () => {
     }
     renderScreen()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'A100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByRole('heading', { name: 'J-100' })).toBeInTheDocument()
     expect(await screen.findByText('This scan already has an open job at this workstation.')).toBeInTheDocument()
@@ -1719,7 +1719,7 @@ describe('operator screen', () => {
     }
     renderOnShift()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'A100')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'A100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     const quantity = await screen.findByTestId('planned-quantity')
     await user.clear(quantity)
@@ -1736,7 +1736,7 @@ describe('operator screen', () => {
     ]
     renderOnShift()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'NO-SUCH')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'NO-SUCH')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByText(/Nothing matches NO-SUCH/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('Product'), 'widget')
@@ -1984,11 +1984,11 @@ describe('operator screen', () => {
   it('adds a scanned job without opening it', async () => {
     renderScreen()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'J-100')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'J-100')
     await user.click(screen.getByRole('button', { name: 'Add to schedule' }))
     expect(screen.queryByRole('heading', { name: 'J-100' })).not.toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Open J-100' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Job Scanner' })).toBeInTheDocument()
     expect(posts.at(-1).body).toEqual({ workstation: 'st-1', job: 'job-1' })
   })
 
@@ -2007,16 +2007,16 @@ describe('operator screen', () => {
     }
     renderScreen()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'B100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByTestId('scan-draft-modal')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Close' }))
-    await user.clear(screen.getByLabelText('Job, item, or order'))
-    await user.type(screen.getByLabelText('Job, item, or order'), 'B100')
+    await user.clear(screen.getByLabelText('Scan barcode or enter job'))
+    await user.type(screen.getByLabelText('Scan barcode or enter job'), 'B100')
     await user.click(screen.getByRole('button', { name: 'Add to schedule' }))
     expect(await screen.findByTestId('scan-draft-modal')).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Create and add' }))
-    expect(screen.getByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Job Scanner' })).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByTestId('scan-draft-modal')).not.toBeInTheDocument()
     })
@@ -2190,7 +2190,7 @@ describe('operator screen', () => {
     }
     renderScreen()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Job, item, or order'), 'B100')
+    await user.type(await screen.findByLabelText('Scan barcode or enter job'), 'B100')
     await user.click(screen.getByRole('button', { name: 'Find job' }))
     expect(await screen.findByTestId('scan-draft-modal')).toBeInTheDocument()
     expect(screen.getByTestId('planned-quantity')).toBeInTheDocument()
