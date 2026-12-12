@@ -12,6 +12,7 @@ import TargetLearningCard from './TargetLearningCard'
 import ShiftCommandPill from './ShiftCommandPill'
 import CockpitShiftToast from './CockpitShiftToast'
 import RaceCarIcon from './RaceCarIcon'
+import LocationChat from './LocationChat'
 import { QualityHistory, QualitySummary } from './QualityPanel'
 import {
   QUALITY_ACTIONS,
@@ -274,13 +275,6 @@ function OeeCell({ title, factor, caption, emphasized, testId }) {
   )
 }
 
-function eventDot(type) {
-  if (type === 'JOB_PAUSED' || type === 'PAUSE_REASON_SET') return 'warn'
-  if (type.includes('SCRAP')) return 'bad'
-  if (type === 'QUANTITY_RECORDED') return 'good'
-  return 'neutral'
-}
-
 export default function OperatorCockpit({
   job, mode, blocked, canConfigure, stationName, stationCode, onChangeStation, tab, onTab, now,
   account, accountFetchedAt, interruptions, interruptionsFetchedAt, onBack, notice,
@@ -288,7 +282,7 @@ export default function OperatorCockpit({
   onReworkAccepted, onReworkScrap, onFirstPassAccepted, onSwitch, onReason, onRefresh,
   history, historyError, historyLoading, quality, qualityReady, qualityEvents, qualityEventsError,
   qualityEventsLoading, learning, onReworkTime, performancePanel, performanceFailed,
-  performanceLiveRefreshing, shiftProps, historyCount,
+  performanceLiveRefreshing, shiftProps, historyCount, workstationId,
 }) {
   const uom = unitLabel(job)
   const sessionOpen = mode === 'active' || mode === 'paused'
@@ -328,7 +322,6 @@ export default function OperatorCockpit({
     ? '0 scrap — 100% first-pass'
     : '0 scrap recorded'
 
-  const recentEvents = (history || []).slice(0, 5)
   const [shiftToastDismissed, setShiftToastDismissed] = useState(false)
   const clearShiftNotice = useCallback(() => {
     setShiftToastDismissed(true)
@@ -660,21 +653,13 @@ export default function OperatorCockpit({
               <Button type="button" variant="outline-primary" className="op-cockpit-btn-secondary" onClick={onPlus} disabled={blocked}>+1</Button>
             )}
           </div>
-          <section className="op-cockpit-events" aria-labelledby="latest-events-heading">
-            <h3 id="latest-events-heading">Latest events</h3>
-            <ul className="op-cockpit-event-list">
-              {recentEvents.length === 0 && <li className="op-cockpit-event-empty">No events yet</li>}
-              {recentEvents.map((event) => (
-                <li key={event.id} className="op-cockpit-event">
-                  <span className={`op-cockpit-event-dot op-cockpit-event-dot-${eventDot(event.event_type)}`} aria-hidden="true" />
-                  <span className="op-cockpit-event-copy">{describeEvent(event)}</span>
-                  {event.event_type === 'JOB_PAUSED' && !job.open_pause?.reason && mode === 'paused' && (
-                    <Button type="button" size="sm" variant="link" onClick={onReason}>Choose a reason</Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
+          <LocationChat
+            workstationId={workstationId}
+            jobId={job.id}
+            events={history || []}
+            eventsLoading={historyLoading}
+            onRefresh={onRefresh}
+          />
           <footer className="op-cockpit-footer">
             <div className="op-cockpit-footer-actions" role="group" aria-label="Job actions">
               <Button type="button" variant="outline-warning" aria-label="Suspend job" onClick={onSuspend} disabled={blocked}>Suspend</Button>
