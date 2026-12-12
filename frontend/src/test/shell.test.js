@@ -5,7 +5,7 @@ import { initials, primaryRole, roleLabels } from '../shell/user'
 describe('administration navigation', () => {
   it('keeps every section when the search is empty', () => {
     expect(filterAdminNav('').map((group) => group.label)).toEqual([
-      'Master data', 'Product catalogue', 'Production', 'Access',
+      'Master data', 'Product catalogue', 'Production', 'Reporting', 'Access',
     ])
   })
 
@@ -18,7 +18,20 @@ describe('administration navigation', () => {
       .toEqual(['Production jobs'])
     expect(filterAdminNav('ACCESS').flatMap((group) => group.items.map((item) => item.label)))
       .toEqual(['Users', 'Groups'])
+    expect(filterAdminNav('labour').flatMap((group) => group.items.map((item) => item.label)))
+      .toEqual(['Labour productivity'])
     expect(filterAdminNav('no-such-screen')).toEqual([])
+  })
+
+  it('shows labour productivity to reporting readers and keeps master data for administrators', () => {
+    const labels = (roles) => filterAdminNav('', { roles }).flatMap(
+      (group) => group.items.map((item) => item.label),
+    )
+    expect(labels(['reporting'])).toEqual(['Labour productivity'])
+    expect(labels(['operator'])).toEqual(['Labour productivity'])
+    expect(labels(['supervisor'])).toEqual(['Production orders', 'Labour productivity'])
+    expect(labels(['administrator'])).toContain('Labour productivity')
+    expect(labels(['administrator'])).toContain('Sites')
   })
 })
 

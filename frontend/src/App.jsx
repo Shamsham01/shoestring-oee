@@ -9,6 +9,7 @@ import SiteSetup from './pages/SiteSetup'
 import Dashboard from './pages/Dashboard'
 import DashboardRecords from './pages/DashboardRecords'
 import Home from './pages/Home'
+import LabourReport from './pages/LabourReport'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 import Operator from './pages/Operator'
@@ -29,6 +30,7 @@ export default function App() {
         <Route path="dashboard/departments/:departmentId" element={<RequireAuth roles={AREA_ROLES.dashboard}><Dashboard /></RequireAuth>} />
         <Route path="dashboard/zones/:zoneId" element={<RequireAuth roles={AREA_ROLES.dashboard}><Dashboard /></RequireAuth>} />
         <Route path="dashboard/records" element={<RequireAuth roles={AREA_ROLES.production}><DashboardRecords /></RequireAuth>} />
+        <Route path="reporting/labour" element={<RequireAuth roles={AREA_ROLES.dashboard}><LabourReport /></RequireAuth>} />
         <Route path="admin/orders" element={<RequireAuth roles={AREA_ROLES.production}><Orders /></RequireAuth>} />
         <Route path="admin/calendar" element={<RequireAuth roles={AREA_ROLES.admin}><CalendarAdmin /></RequireAuth>} />
         <Route path="admin" element={<RequireAuth roles={AREA_ROLES.admin}><Admin /></RequireAuth>} />

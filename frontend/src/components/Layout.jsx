@@ -16,8 +16,10 @@ export default function Layout() {
   const [sectionsOpen, setSectionsOpen] = useState(true)
   const [navQuery, setNavQuery] = useState('')
   const onAdminPath = pathname === '/admin' || pathname.startsWith('/admin/')
-  const adminArea = onAdminPath && (
-    hasAnyRole(user, AREA_ROLES.admin) || hasAnyRole(user, AREA_ROLES.production)
+  const onReportingPath = pathname === '/reporting' || pathname.startsWith('/reporting/')
+  const adminArea = (
+    (onAdminPath && (hasAnyRole(user, AREA_ROLES.admin) || hasAnyRole(user, AREA_ROLES.production)))
+    || (onReportingPath && hasAnyRole(user, AREA_ROLES.dashboard))
   )
 
   useEffect(() => {
