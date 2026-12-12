@@ -123,18 +123,6 @@
   white-space: nowrap;
 }
 
-.op-cockpit-job-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.75rem;
-  color: var(--op-text-secondary);
-}
-
-.op-cockpit-job-id {
-  font-size: 0.75rem;
-  flex: none;
-}
 
 .op-cockpit-pill.btn {
   padding: 4px 10px;
@@ -162,16 +150,19 @@
 }
 
 .op-cockpit-job-id {
+  font-size: 0.75rem;
   font-weight: 700;
+  flex: none;
 }
 
 .op-cockpit-job-meta {
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   color: var(--op-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 18ch;
+  max-width: 16ch;
+  min-width: 0;
 }
 
 .op-cockpit-link {
