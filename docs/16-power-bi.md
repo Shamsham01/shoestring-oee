@@ -17,6 +17,10 @@ Examples below use Example Site. They are synthetic. They are not a factory's re
 | Home | `GET /api/v1/export/home/` | One row per group, then `row_role=total` | Copied from Home. The total row is the total on the screen for the same `period`, `department`, and `area` |
 | Trends | `GET /api/v1/export/charts/` | One row per time slice | Copied from the trend. Recorded downtime and scrap stay on the screen and are not added into these rows |
 | Events | `GET /api/v1/export/events/` | One recorded event | None. Upsert by `id`. This file is not an OEE total |
+| Stations | `GET /api/v1/export/stations/` | One workstation | Lookup for `station_id` on events |
+| Products | `GET /api/v1/export/products/` | One catalogue item | Lookup for `product_id` on events |
+| Reasons | `GET /api/v1/export/reasons/` | One reason code | Lookup for `reason_id` on events |
+| Jobs | `GET /api/v1/export/jobs/` | One production job | Lookup for `job_id` on events |
 
 `format=json` is the default. `format=csv` is the same read as a spreadsheet. JSON and CSV for one filter carry the same `definition` value, `OEE_V1`.
 
@@ -73,7 +77,55 @@ Power BI Service scheduled refresh needs a copy of the file that the gateway PC 
 
 ## A script that already has a session
 
-The HTTP reads require the Home login. Anonymous calls return 401. A script that has already signed in as a supervisor can request:
+## Direct scheduled refresh with a read-only API token
+
+Power BI Service can refresh on a schedule when the on-premises data gateway calls the same versioned export URLs over HTTPS. Set a long random token in the environment, restart the backend, and pass it on every request. The token grants read-only access to `GET /api/v1/export/*` only. It does not sign you into Django admin or the rest of the API.
+
+```sh
+# In .env on the server (generate once: openssl rand -hex 32)
+EXPORT_API_TOKEN=<your-hex-token>
+
+docker compose up -d --force-recreate backend
+```
+
+Use `Web.Contents` with a header. Replace the base URL with the HTTPS address your gateway reaches (the same origin operators use).
+
+```powerquery
+let
+    Base = "https://oee.example.internal:8443/api/v1/export/",
+    Token = "<your-hex-token>",
+    Events = Json.Document(
+        Web.Contents(
+            Base & "events/?format=json",
+            [Headers = [#"Authorization" = "Bearer " & Token]]
+        )
+    ),
+    Stations = Json.Document(
+        Web.Contents(
+            Base & "stations/?format=json",
+            [Headers = [#"X-Export-Token" = Token]]
+        )
+    )
+in
+    Events
+```
+
+Dimension lookups for a star schema:
+
+| Fact | Dimension | Relationship |
+|---|---|---|
+| `events[station_id]` | `stations[id]` | many-to-one |
+| `events[product_id]` | `products[id]` | many-to-one |
+| `events[reason_id]` | `reasons[id]` | many-to-one |
+| `events[job_id]` | `jobs[id]` | many-to-one |
+
+Load `stations`, `products`, `reasons`, and `jobs` the same way (JSON or CSV). Relate them in Power BI **Model** view on those id columns. OEE totals still come from `home` or `charts`, not from events.
+
+Incremental events work as before: read `watermark` from JSON (or `X-Export-Watermark`) and call `events/?since=<watermark>&format=json`.
+
+## A script that already has a session
+
+The HTTP reads require the Home login unless a valid export token is set. Anonymous calls without that token return 401. A script that has already signed in as a supervisor can request:
 
 `GET /api/v1/export/home/?format=json&period=today`
 

@@ -1,7 +1,8 @@
-"""Versioned reporting extract. Same login as the supervisor dashboard.
+"""Versioned reporting extract. Supervisor session or read-only export token.
 
 OEE rows are the Home and chart payloads. Event rows are the watermark extract.
-Anonymous calls stay 401.
+Dimension endpoints support star-schema lookups for Power BI. Anonymous calls
+without a valid ``EXPORT_API_TOKEN`` stay 401.
 """
 
 from django.http import HttpResponse
@@ -11,7 +12,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import IsDashboardViewer, IsSupervisor
+from apps.accounts.authentication import SessionAuthentication
+from apps.accounts.permissions import IsDashboardViewer
 from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.masterdata.models import Site
@@ -22,13 +24,22 @@ from apps.reporting.datasets import (
     CHART_COLUMNS,
     EVENT_COLUMNS,
     HOME_COLUMNS,
+    JOB_COLUMNS,
+    PRODUCT_COLUMNS,
+    REASON_COLUMNS,
+    STATION_COLUMNS,
     chart_rows,
     charts_dataset,
     events_dataset,
     home_dataset,
     home_rows,
+    jobs_dataset,
+    products_dataset,
+    reasons_dataset,
+    stations_dataset,
     to_csv,
 )
+from apps.reporting.export_auth import CanReadExport, apply_export_cache_headers
 from apps.reporting.labour import (
     CSV_COLUMNS,
     csv_rows,
@@ -56,7 +67,8 @@ _DATE_TO = OpenApiParameter(name="date_to", type=str, required=False)
 
 
 class _Export(APIView):
-    permission_classes = [IsAuthenticated, IsSupervisor]
+    permission_classes = [CanReadExport]
+    authentication_classes = [SessionAuthentication]
     http_method_names = ["get", "head", "options"]
 
     def initial(self, request, *args, **kwargs):
@@ -93,7 +105,7 @@ class _Export(APIView):
         if watermark:
             response["X-Export-Watermark"] = watermark
             response["X-Export-Upsert-Key"] = "id"
-        return response
+        return apply_export_cache_headers(response)
 
 
 def _unknown(request, allowed):
@@ -186,6 +198,56 @@ class EventsExportView(_Export):
         return self._respond(
             body, filename="shoestring-oee-events.csv", columns=EVENT_COLUMNS,
             rows=body["events"], watermark=body["watermark"])
+
+
+class StationsExportView(_Export):
+    @extend_schema(summary="Workstation and hierarchy lookup for event extracts")
+    def get(self, request):
+        _unknown(request, set())
+        body = stations_dataset()
+        return self._respond(
+            body, filename="shoestring-oee-stations.csv", columns=STATION_COLUMNS,
+            rows=body["stations"])
+
+
+class ProductsExportView(_Export):
+    @extend_schema(summary="Product catalogue lookup for event extracts")
+    def get(self, request):
+        _unknown(request, set())
+        body = products_dataset()
+        return self._respond(
+            body, filename="shoestring-oee-products.csv", columns=PRODUCT_COLUMNS,
+            rows=body["products"])
+
+
+class ReasonsExportView(_Export):
+    @extend_schema(summary="Reason code lookup for event extracts")
+    def get(self, request):
+        _unknown(request, set())
+        body = reasons_dataset()
+        return self._respond(
+            body, filename="shoestring-oee-reasons.csv", columns=REASON_COLUMNS,
+            rows=body["reasons"])
+
+
+class JobsExportView(_Export):
+    @extend_schema(
+        summary="Production job lookup for event extracts",
+        parameters=[
+            OpenApiParameter(
+                name="updated_since", type=str, required=False,
+                description="Include jobs with updated_at at or after this time (ISO 8601)."),
+            OpenApiParameter(
+                name="since", type=str, required=False,
+                description="Alias for updated_since."),
+        ],
+    )
+    def get(self, request):
+        _unknown(request, {"updated_since", "since"})
+        updated_since = _optional(request, "updated_since") or _optional(request, "since")
+        body = jobs_dataset(updated_since=updated_since)
+        return self._respond(
+            body, filename="shoestring-oee-jobs.csv", columns=JOB_COLUMNS, rows=body["jobs"])
 
 
 _LABOUR_FILTERS = {
