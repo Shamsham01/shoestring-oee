@@ -54,7 +54,8 @@ def test_operator_codes_closed_uncoded_pause_after_resume(
         "station": str(station.pk), "job": str(job.pk),
     }, idempotency_key=key())
     session = start.json()["session"]["id"]
-    paused = post(api_client, "/api/v1/production/pause/", {"session": session}, idempotency_key=key())
+    paused = post(
+        api_client, "/api/v1/production/pause/", {"session": session}, idempotency_key=key())
     pause_event = next(
         event["id"] for event in paused.json()["events"] if event["event_type"] == "JOB_PAUSED")
     post(api_client, "/api/v1/production/resume/", {"session": session}, idempotency_key=key())
@@ -82,7 +83,8 @@ def test_operator_cannot_overwrite_pause_reason(
         "station": str(station.pk), "job": str(job.pk),
     }, idempotency_key=key())
     session = start.json()["session"]["id"]
-    paused = post(api_client, "/api/v1/production/pause/", {"session": session}, idempotency_key=key())
+    paused = post(
+        api_client, "/api/v1/production/pause/", {"session": session}, idempotency_key=key())
     pause_event = next(
         event["id"] for event in paused.json()["events"] if event["event_type"] == "JOB_PAUSED")
     post(api_client, "/api/v1/production/pause-reason/", {
@@ -110,7 +112,8 @@ def test_supervisor_corrects_pause_reason_and_audits_payload(
         "station": str(station.pk), "job": str(job.pk),
     }, idempotency_key=key())
     session = start.json()["session"]["id"]
-    paused = post(api_client, "/api/v1/production/pause/", {"session": session}, idempotency_key=key())
+    paused = post(
+        api_client, "/api/v1/production/pause/", {"session": session}, idempotency_key=key())
     pause_event = next(
         event["id"] for event in paused.json()["events"] if event["event_type"] == "JOB_PAUSED")
     post(api_client, "/api/v1/production/pause-reason/", {
