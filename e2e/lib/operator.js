@@ -120,16 +120,28 @@ export function commandBar(page) {
   return page.getByTestId('cockpit-command-bar')
 }
 
-/** Cockpit shows learning card or em-dash OEE cells while no standard / OEE is unavailable. */
+/** Cockpit shows the learning card or em-dash OEE cells while no standard / OEE is unavailable.
+ *  Quality may already be a live percentage (for example 70% · 7 of 10 pcs) while the
+ *  target is still learning; that must not be treated as OEE being ready.
+ */
 export async function expectRunOeeNotReady(page) {
   const reason = /Not available|No shift calendar|Learning|No approved standard|—/
   const learningCard = page.getByTestId('target-learning-card')
   if (await learningCard.isVisible().catch(() => false)) {
     await expect(learningCard).toContainText(/Target Learning in Progress/)
-    await expect(page.getByTestId('run-oee')).toHaveCount(0)
+    const oee = page.getByTestId('run-oee')
+    if (await oee.count()) {
+      await expect(oee).toContainText(reason)
+      await expect(oee).not.toContainText('%')
+    } else {
+      await expect(oee).toHaveCount(0)
+    }
     const quality = page.getByTestId('run-quality')
-    await expect(quality).toContainText(reason)
-    await expect(quality).not.toContainText('%')
+    const qualityText = await quality.innerText()
+    if (!qualityText.includes('%')) {
+      await expect(quality).toContainText(reason)
+      await expect(quality).not.toContainText('%')
+    }
     return
   }
   for (const id of ['run-oee', 'run-availability', 'run-performance']) {

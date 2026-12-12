@@ -22,6 +22,11 @@ RUN DJANGO_SECRET_KEY=build-only POSTGRES_PASSWORD=build-only \
     python manage.py collectstatic --noinput \
     && chmod +x docker-entrypoint.sh
 
+# The media volume is mounted on a read-only root filesystem. Create and chown
+# it before dropping privileges, or Docker initialises the mount as root and
+# location-chat photo saves fail with PermissionError.
+RUN mkdir -p /app/media && chown app:app /app/media
+
 USER app
 EXPOSE 8000
 

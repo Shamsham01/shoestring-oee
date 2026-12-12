@@ -874,6 +874,45 @@ describe('operator screen', () => {
     expect(listed).toHaveTextContent('Not started')
   })
 
+  it('hides the events rail on Jobs & Schedule and opens the running job on Live Cockpit', async () => {
+    running()
+    renderScreen()
+    expect(await screen.findByRole('tab', { name: 'Jobs & Schedule' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('heading', { name: 'My schedule' })).toBeInTheDocument()
+    expect(document.getElementById('operator-rail')).toHaveAttribute('hidden')
+    expect(screen.queryByTestId('operator-cockpit')).not.toBeInTheDocument()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Live Cockpit' }))
+    expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'J-100' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Live Cockpit' })).toHaveAttribute('aria-selected', 'true')
+    expect(document.getElementById('operator-rail')).not.toHaveAttribute('hidden')
+
+    await user.click(screen.getByRole('button', { name: 'Switch job' }))
+    expect(screen.getByRole('tab', { name: 'Jobs & Schedule' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('heading', { name: 'My schedule' })).toBeInTheDocument()
+    expect(screen.queryByTestId('operator-cockpit')).not.toBeInTheDocument()
+    expect(document.getElementById('operator-rail')).toHaveAttribute('hidden')
+  })
+
+  it('opens a paused job when Live Cockpit is selected', async () => {
+    running({ current_session_status: 'PAUSED' })
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'Live Cockpit' }))
+    expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Downtime in progress' })).toBeInTheDocument()
+  })
+
+  it('leaves Live Cockpit empty when the workstation has no running job', async () => {
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'Live Cockpit' }))
+    expect(await screen.findByRole('heading', { name: 'No job open' })).toBeInTheDocument()
+    expect(screen.queryByTestId('operator-cockpit')).not.toBeInTheDocument()
+  })
+
   it('slides to the live cockpit when a job opens and renders workstation analytics', async () => {
     running()
     renderScreen()

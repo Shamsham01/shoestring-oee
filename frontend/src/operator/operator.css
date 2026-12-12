@@ -65,6 +65,11 @@
   gap: 0.55rem;
 }
 
+.op-home-top {
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+}
+
 .op-panel {
   display: flex;
   flex-direction: column;
@@ -1059,6 +1064,15 @@
     align-items: stretch;
   }
 
+  .op-scan-row {
+    flex-wrap: nowrap;
+  }
+
+  .op-scan-field {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
   .op-actions.op-actions-row {
     grid-template-columns: 1fr 1fr;
   }
@@ -1076,10 +1090,6 @@
   .op-board {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: stretch;
-  }
-
-  .op-home-top {
-    grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr);
   }
 }
 

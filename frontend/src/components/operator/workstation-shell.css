@@ -1,9 +1,11 @@
 .operator.operator-anchored {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: hidden;
   gap: 0;
 }
 
@@ -28,9 +30,11 @@
 
 .op-anchored-body {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow-x: hidden;
 }
 
 .op-ws-header {
@@ -154,14 +158,20 @@
 
 .op-ws-stage {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  overflow-x: hidden;
 }
 
 @media (min-width: 1280px) {
   .op-ws-stage {
     grid-template-columns: minmax(0, 1fr) 270px;
+  }
+
+  .op-ws-stage.op-ws-stage-jobs {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -193,7 +203,8 @@
   min-height: 0;
 }
 
-.op-jobs-fit {
+/* Two classes so this wins over `.op-home { display: grid }` in operator.css. */
+.op-home.op-jobs-fit {
   height: 100%;
   min-height: 0;
   display: flex;
@@ -218,6 +229,7 @@
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--ss-gap);
 }
 
@@ -227,22 +239,28 @@
   overflow: hidden;
 }
 
-.op-jobs-main .op-schedule {
+.op-jobs-main .op-schedule,
+.op-jobs-main .op-column {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .op-jobs-main .op-schedule-list,
-.op-jobs-main .op-column {
+.op-jobs-main .op-job-list {
+  flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
 }
 
 .op-jobs-main .op-board {
   display: contents;
 }
 
-.op-jobs-main .op-column {
+.slide-panel > .op-slide-fill {
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -437,7 +455,7 @@
 @media (max-width: 1023px) {
   .operator.operator-anchored,
   .op-anchored-body,
-  .op-jobs-fit,
+  .op-home.op-jobs-fit,
   .ws-analytics {
     height: auto;
     overflow: visible;

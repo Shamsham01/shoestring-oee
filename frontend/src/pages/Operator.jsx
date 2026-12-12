@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Form } from 'react-bootstrap'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
@@ -292,6 +292,15 @@ export default function Operator() {
   const detail = stationQuery.data
   const job = jobQuery.data
   const mode = job ? panelMode(job, detail) : 'start'
+
+  useLayoutEffect(() => {
+    if (panelIndex !== 1 || selectedId != null) return
+    const session = detail?.current_session
+    if (!session || (session.state !== 'ACTIVE' && session.state !== 'PAUSED')) return
+    if (!session.job) return
+    setSelectedId(session.job)
+    setTab('work')
+  }, [panelIndex, selectedId, detail])
 
   useEffect(() => {
     const ticking = mode === 'active' || mode === 'paused'
@@ -813,7 +822,7 @@ export default function Operator() {
               labels={WORKSTATION_LABELS}
               onIndexChange={setPanelIndex}
             />
-            {!railWide && (
+            {!railWide && panelIndex !== 0 && (
               <button
                 type="button"
                 className="btn btn-outline-secondary op-rail-toggle"
@@ -825,7 +834,7 @@ export default function Operator() {
               </button>
             )}
           </header>
-          <div className="op-ws-stage">
+          <div className={`op-ws-stage${panelIndex === 0 ? ' op-ws-stage-jobs' : ''}`}>
             <SlideTrack
               index={panelIndex}
               onIndexChange={setPanelIndex}
@@ -1070,9 +1079,9 @@ export default function Operator() {
             </SlideTrack>
             <aside
               id="operator-rail"
-              className={`op-ws-rail${railWide || railOpen ? '' : ' is-collapsed'}`}
+              className={`op-ws-rail${panelIndex === 0 || (!railWide && !railOpen) ? ' is-collapsed' : ''}`}
               aria-label="Location chat and shift events"
-              hidden={!railWide && !railOpen}
+              hidden={panelIndex === 0 || (!railWide && !railOpen)}
             >
               <h2 className="visually-hidden">Shift and latest events</h2>
               <LocationChat
