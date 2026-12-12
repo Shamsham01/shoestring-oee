@@ -967,6 +967,8 @@ export default function Operator() {
                 onReconcile: reconcileParticipation,
                 onRetrySuggestion: () => suggestionQuery.refetch(),
                 onRetryCoverage: () => coverageQuery.refetch(),
+                onJoinJob: job ? () => ensureParticipationForJob(job) : undefined,
+                onClearNotice: () => setShiftNotice(''),
               }}
             />
           )}

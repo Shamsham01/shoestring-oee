@@ -148,13 +148,40 @@ describe('OperatorCockpit', () => {
     expect(screen.getByRole('heading', { name: 'Job progress' })).toBeInTheDocument()
   })
 
-  it('places pace inline note in the std lane and finish flag on the rail', () => {
+  it('shows the target learning card instead of the OEE grid while learning', () => {
     renderCockpit()
+    expect(screen.getByTestId('target-learning-card')).toHaveTextContent('Target Learning in Progress')
+    expect(screen.getByTestId('target-learning-card')).toHaveTextContent('2 / 10')
+    expect(screen.queryByTestId('run-oee')).not.toBeInTheDocument()
+    expect(screen.getByTestId('run-quality')).toBeInTheDocument()
+    expect(screen.queryByTestId('target-learning-pill')).not.toBeInTheDocument()
+  })
+
+  it('puts pace rates and inline ETA on the race track', () => {
+    const panel = performancePanel()
+    panel.performance.performance.operating_minutes = 50
+    panel.performance.eta_at_standard = {
+      available: true,
+      reason: null,
+      finish_at: '2026-12-12T07:43:00.000Z',
+      remaining_productive_seconds: 1800,
+    }
+    renderCockpit({
+      learning: { learning_mode: false, valid_observations: 12, min_observations: 10 },
+      performancePanel: panel,
+    })
     const track = screen.getByTestId('eta-race-track')
-    expect(track).toHaveTextContent('Standard pace available once a standard is set')
-    expect(track.querySelector('.op-cockpit-eta-finish')).toBeTruthy()
-    expect(track.querySelector('[data-car="actual"]')).toBeTruthy()
+    expect(track.querySelector('.op-cockpit-eta-inline-eta')).toBeTruthy()
+    expect(screen.getByTestId('pace-rate-act')).toHaveTextContent('pcs/hr')
     expect(screen.queryByTestId('cockpit-command-bar')).not.toHaveTextContent('Shoestring')
+  })
+
+  it('renders each latest event once', () => {
+    renderCockpit()
+    const section = screen.getByRole('heading', { name: 'Latest events' }).closest('section')
+    const text = section.textContent || ''
+    const matches = text.match(/Quantity recorded/g) || []
+    expect(matches).toHaveLength(1)
   })
 })
 
