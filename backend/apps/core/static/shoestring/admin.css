@@ -245,6 +245,40 @@ body {
   color: var(--ss-link);
 }
 
+#user-tools a.ss-back-to-app {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.35rem 1rem;
+  border: 1.5px solid var(--ss-primary);
+  border-radius: 999px;
+  background: var(--ss-accent-soft);
+  color: var(--ss-primary);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+#user-tools a.ss-back-to-app:hover,
+#user-tools a.ss-back-to-app:focus {
+  background: var(--ss-primary);
+  border-color: var(--ss-primary);
+  color: var(--ss-on-primary);
+}
+
+html[data-theme="dark"] #user-tools a.ss-back-to-app {
+  background: rgb(19 78 74 / 0.35);
+  color: var(--ss-link);
+  border-color: var(--ss-link);
+}
+
+html[data-theme="dark"] #user-tools a.ss-back-to-app:hover,
+html[data-theme="dark"] #user-tools a.ss-back-to-app:focus {
+  background: var(--ss-primary);
+  border-color: var(--ss-primary);
+  color: var(--ss-on-primary);
+}
+
 #logout-form {
   display: inline-flex;
   margin: 0;

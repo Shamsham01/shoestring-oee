@@ -63,6 +63,7 @@
 {% block responsive %}
 {{ block.super }}
 <link rel="stylesheet" href="{% static 'shoestring/admin.css' %}">
+<link rel="stylesheet" href="{% static 'shoestring/admin-index.css' %}">
 {% endblock %}
 
 {% block branding %}
@@ -85,7 +86,7 @@
 
 {% block userlinks %}
 {% if site_url %}
-  <a href="{{ site_url }}">{% translate "Back to app" %}</a>
+  <a href="{{ site_url }}" class="ss-back-to-app"><span class="ss-back-to-app-arrow" aria-hidden="true">←</span> {% translate "Back to app" %}</a>
 {% endif %}
 {% if user.has_usable_password %}
   <a href="{% url 'admin:password_change' %}">{% translate "Change password" %}</a>
