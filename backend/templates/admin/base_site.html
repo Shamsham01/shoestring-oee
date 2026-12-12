@@ -1,63 +1,28 @@
 {% extends "admin/base.html" %}
-{% load i18n static %}
+{% load i18n static shoestring_shell %}
 
 {% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
 
+{% block dark-mode-vars %}{% endblock %}
+
 {% block extrahead %}
-{{ block.super }}
+<meta name="color-scheme" content="light" />
 <script>
 (function () {
   var key = "shoestring-theme";
   try {
     var chosen = localStorage.getItem(key);
-    if (chosen === "dark" || chosen === "light") {
-      document.documentElement.dataset.theme = chosen;
-      localStorage.setItem("theme", chosen);
+    if (chosen === "dark") {
+      document.documentElement.dataset.theme = "dark";
+      var meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) meta.content = "dark";
+    } else if (chosen === "light") {
+      delete document.documentElement.dataset.theme;
     }
   } catch (error) {}
-  var NAV_SCROLL_KEY = "shoestring-admin-nav-scroll";
-  function saveNavScroll(sidebar) {
-    try { sessionStorage.setItem(NAV_SCROLL_KEY, String(sidebar.scrollTop)); } catch (error) {}
-  }
-  function restoreNavScroll(sidebar) {
-    try {
-      var saved = sessionStorage.getItem(NAV_SCROLL_KEY);
-      if (saved !== null) sidebar.scrollTop = Number(saved) || 0;
-    } catch (error) {}
-    var active = sidebar.querySelector(".current-model, [aria-current='page']");
-    if (!active) return;
-    var top = active.getBoundingClientRect().top;
-    var bottom = active.getBoundingClientRect().bottom;
-    var viewTop = sidebar.getBoundingClientRect().top;
-    var viewBottom = sidebar.getBoundingClientRect().bottom;
-    if (top < viewTop || bottom > viewBottom) {
-      active.scrollIntoView({ block: "center", behavior: "instant" });
-    }
-  }
-  window.addEventListener("load", function () {
-    var sidebar = document.getElementById("nav-sidebar");
-    if (sidebar) {
-      restoreNavScroll(sidebar);
-      sidebar.addEventListener("scroll", function () { saveNavScroll(sidebar); }, { passive: true });
-      sidebar.addEventListener("click", function (event) {
-        if (event.target.closest("a")) saveNavScroll(sidebar);
-      });
-    }
-    document.querySelectorAll(".theme-toggle").forEach(function (button) {
-      button.addEventListener("click", function () {
-        var mode = document.documentElement.dataset.theme;
-        var stored = mode;
-        if (mode === "auto") {
-          stored = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-        }
-        if (stored === "dark" || stored === "light") {
-          try { localStorage.setItem(key, stored); } catch (error) {}
-        }
-      });
-    });
-  });
 })();
 </script>
+<script src="{% static 'shoestring/admin-shell.js' %}" defer></script>
 {% endblock %}
 
 {% block responsive %}
@@ -66,36 +31,59 @@
 <link rel="stylesheet" href="{% static 'shoestring/admin-index.css' %}">
 {% endblock %}
 
-{% block branding %}
-<div id="site-name">
-  <a href="{% url 'admin:index' %}">
-    <svg class="ss-logo" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="8" fill="#0F766E" />
-      <path d="M8 19.5c2.2-6 5.2-8 8-5.2 1.6 1.6 1.2 4.2-.2 5.7-1.8 1.8-4.2 1.2-5.2-.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
-      <path d="M16.2 14.8c2.4-1.2 4.6-.4 5.6 1.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
-      <circle cx="23" cy="17.2" r="1.35" fill="#fff" />
-    </svg>
-    {{ site_title }}
-  </a>
-</div>
-{% endblock %}
-
-{% block welcome-msg %}
-<span class="ss-user-name">{% firstof user.get_short_name user.get_username %}</span>
-{% endblock %}
-
-{% block userlinks %}
-{% if site_url %}
-  <a href="{{ site_url }}" class="ss-back-to-app"><span class="ss-back-to-app-arrow" aria-hidden="true">←</span> {% translate "Back to app" %}</a>
-{% endif %}
-{% if user.has_usable_password %}
-  <a href="{% url 'admin:password_change' %}">{% translate "Change password" %}</a>
-{% endif %}
-<form id="logout-form" method="post" action="{% url 'admin:logout' %}">
-  {% csrf_token %}
-  <button type="submit">{% translate "Log out" %}</button>
-</form>
-{% include "admin/color_theme_toggle.html" %}
+{% block header %}
+<header class="ss-header" id="header">
+  <div class="ss-header-lead">
+    <button type="button" class="ss-icon-btn toggle-nav-sidebar" id="toggle-nav-sidebar" aria-expanded="true" aria-controls="nav-sidebar">
+      {% shoestring_icon "menu" %}
+      <span class="visually-hidden">{% translate "Toggle sections" %}</span>
+    </button>
+    <a class="ss-wordmark" href="{% url 'admin:index' %}">
+      <svg class="ss-logo" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#0F766E" />
+        <path d="M8 19.5c2.2-6 5.2-8 8-5.2 1.6 1.6 1.2 4.2-.2 5.7-1.8 1.8-4.2 1.2-5.2-.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
+        <path d="M16.2 14.8c2.4-1.2 4.6-.4 5.6 1.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
+        <circle cx="23" cy="17.2" r="1.35" fill="#fff" />
+      </svg>
+      <span>{{ site_title|default:"Shoestring OEE" }}</span>
+    </a>
+  </div>
+  {% if has_permission %}
+  <nav class="ss-nav" aria-label="{% translate 'Primary' %}">
+    {% shoestring_primary_areas user as areas %}
+    {% for area in areas %}
+      <a class="ss-nav-link{% if area.active %} is-active{% endif %}" href="{{ area.href }}">
+        {% shoestring_icon area.icon %}
+        {{ area.label }}
+      </a>
+    {% endfor %}
+  </nav>
+  <form class="ss-search" role="search" onsubmit="return false;">
+    {% shoestring_icon "search" %}
+    <label class="visually-hidden" for="admin-nav-search">{% translate "Search admin" %}</label>
+    <input id="admin-nav-search" type="search" placeholder="{% translate 'Search admin' %}" autocomplete="off" aria-keyshortcuts="Control+K">
+    <kbd class="ss-kbd">Ctrl K</kbd>
+  </form>
+  <div class="ss-header-user" id="user-tools">
+    <span class="ss-user">
+      <span class="ss-user-text">
+        <span class="ss-user-name">{% shoestring_display_name user %}</span>
+        <span class="ss-user-role">{% shoestring_primary_role user %}</span>
+      </span>
+      <span class="ss-avatar" aria-hidden="true">{% shoestring_initials user %}</span>
+    </span>
+    <button type="button" class="ss-theme" id="ss-theme-toggle" aria-pressed="false">{% translate "Dark theme" %}</button>
+    <form id="logout-form" method="post" action="{% url 'admin:logout' %}">
+      {% csrf_token %}
+      <button type="submit" class="ss-logout">{% translate "Log out" %}</button>
+    </form>
+  </div>
+  {% endif %}
+</header>
 {% endblock %}
 
 {% block nav-global %}{% endblock %}
+{% block usertools %}{% endblock %}
+{% block branding %}{% endblock %}
+{% block welcome-msg %}{% endblock %}
+{% block userlinks %}{% endblock %}

@@ -22,6 +22,7 @@ def test_admin_index_renders_for_superuser(client, make_user):
     response = client.get("/django-admin/")
     assert response.status_code == 200
     body = response.content.decode()
-    assert "ss-back-to-app" in body
-    assert "dashboard" in body
+    assert "ss-header" in body
+    assert "ss-nav-link" in body
+    assert "Dashboard" in body
     assert "Recent actions" in body
