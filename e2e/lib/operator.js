@@ -145,8 +145,32 @@ async function refreshShiftSuggestion(page) {
   return result
 }
 
+async function operatorHasOpenShift(page, username = 'e2e-op') {
+  const stations = await page.request.get('/api/v1/stations/?page_size=100')
+  if (!stations.ok()) return false
+  const list = (await stations.json()).results || []
+  const station = list.find((row) => row.code === 'ST-01') || list[0]
+  if (!station) return false
+  const coverage = await page.request.get(
+    `/api/v1/participation/coverage/?workstation=${station.id}`,
+  )
+  if (!coverage.ok()) return false
+  const body = await coverage.json()
+  return (body.intervals || []).some(
+    (row) => !row.ended_at && row.operator?.username === username,
+  )
+}
+
+async function alreadyOnShift(page) {
+  if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return true
+  if (await page.getByRole('button', { name: 'End shift / Handover' }).isVisible().catch(() => false)) {
+    return true
+  }
+  return operatorHasOpenShift(page)
+}
+
 export async function ensureShiftStarted(page) {
-  if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return
+  if (await alreadyOnShift(page)) return
 
   const gate = page.getByRole('button', { name: /^Start shift \(/ })
   const legacy = page.getByRole('button', { name: 'Start my shift', exact: true })
@@ -167,7 +191,7 @@ export async function ensureShiftStarted(page) {
   }
 
   await expect.poll(anyStartVisible, { timeout: 30_000 }).toBe(true)
-  if (await onShift.isVisible().catch(() => false)) return
+  if (await alreadyOnShift(page)) return
 
   if (await gate.isVisible().catch(() => false)) {
     await gate.first().click()
@@ -179,10 +203,13 @@ export async function ensureShiftStarted(page) {
     await pill.first().click()
   }
 
-  await expect(page.getByText(/On shift:/)).toBeVisible({ timeout: 15_000 })
+  await expect.poll(async () => alreadyOnShift(page), { timeout: 15_000 }).toBe(true)
 }
 
 export async function startJob(page) {
+  const pause = page.getByRole('button', { name: 'Report downtime' })
+  if (await pause.isVisible().catch(() => false)) return
+
   await ensureShiftStarted(page)
   const start = page.getByRole('button', { name: 'Start', exact: true })
   await expect(start).toBeEnabled({ timeout: 15_000 })
