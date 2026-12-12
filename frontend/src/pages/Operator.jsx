@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Form } from 'react-bootstrap'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { api, pageRows } from '../api/client'
+import { api, pageRows, request } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { hasAnyRole, ROLES } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
@@ -18,6 +18,7 @@ import OperatorCockpit from '../operator/OperatorCockpit'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
 import { QualityDialog, QualityHistory, QualitySummary } from '../operator/QualityPanel'
 import Modal from '../operator/Modal'
+import LossReasonDialog from '../operator/LossReasonDialog'
 import ShiftPanel from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
@@ -263,7 +264,7 @@ export default function Operator() {
   const reasonsQuery = useQuery({
     queryKey: ['reasons', 'PAUSE'],
     queryFn: ({ signal }) => api.reasons(signal),
-    enabled: dialog?.type === 'reason',
+    enabled: dialog?.type === 'reason' || dialog?.type === 'loss-downtime',
   })
   const suspendReasonsQuery = useQuery({
     queryKey: ['reasons', 'SUSPEND'],
@@ -904,6 +905,26 @@ export default function Operator() {
                 session: sessionIdFor(job, detail),
                 pauseEvent: job.open_pause?.pause_event,
               })}
+              canCorrectLossReasons={canConfigure}
+              onCodeDowntime={(stops) => setDialog({
+                type: 'loss-downtime',
+                kind: 'downtime',
+                mode: 'code',
+                stops,
+              })}
+              onCorrectDowntime={(stops) => setDialog({
+                type: 'loss-downtime',
+                kind: 'downtime',
+                mode: 'correct',
+                stops,
+              })}
+              onCorrectScrap={(events) => setDialog({
+                type: 'loss-scrap',
+                kind: 'scrap',
+                mode: 'correct',
+                events,
+                disposition: events[0]?.quantity_category,
+              })}
               learning={learningQuery.data}
               performancePanel={performanceQuery.data}
               performanceFailed={performanceQuery.isError}
@@ -1070,6 +1091,49 @@ export default function Operator() {
             reason: reasonId,
           })
           if (outcome.ok) setDialog(null)
+        }}
+      />
+      <LossReasonDialog
+        dialog={dialog?.type === 'loss-downtime' || dialog?.type === 'loss-scrap' ? dialog : null}
+        reasons={
+          dialog?.type === 'loss-scrap'
+            ? (reasonsByDisposition(pageRows(qualityReasonsQuery.data)))[dialog.disposition] || []
+            : pageRows(reasonsQuery.data).filter(
+              (reason) => !operatorOnly || reason.operator_selectable,
+            )
+        }
+        reasonsLoading={
+          dialog?.type === 'loss-scrap'
+            ? qualityReasonsQuery.isPending
+            : reasonsQuery.isPending
+        }
+        reasonsError={
+          dialog?.type === 'loss-scrap' ? qualityReasonsQuery.error : reasonsQuery.error
+        }
+        busy={blocked}
+        uom={unitLabel(job)}
+        onDismiss={() => setDialog(null)}
+        onSavePause={async (fields) => {
+          const outcome = await commands.perform('/production/pause-reason/', fields)
+          if (outcome.ok && job) applyResult(queryClient, station, outcome.result)
+          return outcome
+        }}
+        onSaveScrap={async ({ eventId, reason }) => {
+          if (!job) return { ok: false, message: 'No active job.' }
+          try {
+            await request(`/jobs/${job.id}/scrap/${eventId}/reason/`, {
+              method: 'PATCH',
+              body: { reason },
+              headers: { 'Idempotency-Key': clock.key() },
+            })
+            queryClient.invalidateQueries({ queryKey: ['operator-panel', job.id] })
+            queryClient.invalidateQueries({ queryKey: ['quality', job.id] })
+            queryClient.invalidateQueries({ queryKey: ['quality-events', job.id] })
+            queryClient.invalidateQueries({ queryKey: ['events', job.id] })
+            return { ok: true }
+          } catch (error) {
+            return { ok: false, message: error.message || 'Could not save the reason.' }
+          }
         }}
       />
       <SwitchDialog
@@ -1442,7 +1506,8 @@ function JobPanel({
   account, accountFetchedAt, interruptions, interruptionsFetchedAt,
   onBack, notice, onStart, onAddSchedule, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend,
   onScrap, onRework, onReworkAccepted, onReworkScrap, onFirstPassAccepted,
-  onSwitch, onReason, onRefresh,
+  onSwitch, onReason, onRefresh, canCorrectLossReasons,
+  onCodeDowntime, onCorrectDowntime, onCorrectScrap,
   onRecordQuality, history, historyError, historyLoading, historyCount,
   quality, qualityReady, qualityError, qualityLoading, qualityEvents, qualityEventsError,
   qualityEventsLoading,
@@ -1499,6 +1564,10 @@ function JobPanel({
         onSwitch={onSwitch}
         onReason={onReason}
         onRefresh={onRefresh}
+        canCorrectLossReasons={canCorrectLossReasons}
+        onCodeDowntime={onCodeDowntime}
+        onCorrectDowntime={onCorrectDowntime}
+        onCorrectScrap={onCorrectScrap}
         history={history}
         historyError={historyError}
         historyLoading={historyLoading}
@@ -2056,7 +2125,7 @@ function ReasonDialog({ open, reasons, loading, error, busy, onSkip, onChoose })
   return (
     <Modal open={open} labelledBy={titleId} onDismiss={onSkip}>
       <h1 id={titleId} className="h4">Report downtime</h1>
-      <p>Choose why production stopped. You can skip this and choose once later. The reason cannot be changed after it is saved. The stored record is still a pause.</p>
+      <p>Choose why production stopped. You can skip and assign a reason later from the Downtime by reason card. Supervisors can correct a saved reason if it was wrong.</p>
       {loading && <Loading label="Loading reasons" />}
       {error && <ErrorAlert error={error} />}
       {!loading && !reasons.length && <p>No reasons are available yet. A supervisor can allow them.</p>}

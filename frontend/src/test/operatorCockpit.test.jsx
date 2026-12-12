@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import OperatorCockpit from '../operator/OperatorCockpit'
 import { qualityUnitCaption } from '../operator/words'
@@ -109,6 +109,10 @@ function renderCockpit(overrides = {}) {
     onSwitch: noop,
     onReason: noop,
     onRefresh: noop,
+    canCorrectLossReasons: false,
+    onCodeDowntime: noop,
+    onCorrectDowntime: noop,
+    onCorrectScrap: noop,
     history: [{
       id: 'ev-1',
       event_type: 'QUANTITY_RECORDED',
@@ -167,6 +171,28 @@ describe('OperatorCockpit', () => {
     expect(screen.getByTestId('run-quality')).toHaveTextContent('100 of 100 pcs')
     expect(screen.getByRole('heading', { name: 'Location Chat' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Job progress' })).toBeInTheDocument()
+  })
+
+  it('codes uncoded downtime from the pareto card', () => {
+    const onCodeDowntime = vi.fn()
+    const panel = performancePanel()
+    panel.bars.pareto.downtime_by_reason = [{
+      id: null, code: '', name: 'Uncoded', minutes: 5, count: 1, uncoded: true,
+    }]
+    panel.bars.pareto.uncoded_pauses = [{
+      pause_event_id: 'pause-1',
+      session_id: 'session-1',
+      started_at: '2026-12-11T10:00:00.000Z',
+      ended_at: '2026-12-11T10:05:00.000Z',
+      seconds: 300,
+      minutes: 5,
+      uncoded: true,
+      open: false,
+    }]
+    panel.bars.pareto.downtime_stops = panel.bars.pareto.uncoded_pauses
+    renderCockpit({ performancePanel: panel, onCodeDowntime })
+    fireEvent.click(screen.getByText('Code'))
+    expect(onCodeDowntime).toHaveBeenCalledWith(panel.bars.pareto.uncoded_pauses)
   })
 
   it('shows the target learning card instead of the OEE grid while learning', () => {

@@ -32,7 +32,13 @@ from apps.events.models import ProductionEvent
 from apps.events.services import IdempotencyConflict, record_event
 from apps.jobs.actor import SESSION_LOGIN, Actor
 from apps.jobs.limits import production_limits
-from apps.jobs.models import JobState, ProductionJob, ProductionSession, WorkstationState
+from apps.jobs.models import (
+    JobState,
+    PauseInterval,
+    ProductionJob,
+    ProductionSession,
+    WorkstationState,
+)
 from apps.jobs.projector import (
     ProjectionInconsistent,
     bare_production_events,
@@ -69,6 +75,7 @@ _STATUS = {
     "not_found": 404,
     "permission_denied": 403,
     "reason_not_permitted": 403,
+    "reason_already_set": 403,
     "engine_state_invalid": 500,
     "projection_inconsistent": 500,
 }
@@ -424,6 +431,12 @@ def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_ev
     if operator_only and not reason.operator_selectable:
         raise ApiError("That pause reason is not available to operators.",
                        code="reason_not_permitted", status_code=403, details={"field": "reason"})
+    pause_row = PauseInterval.objects.filter(
+        pause_event_id=pause_event_id, session_id=session_id,
+    ).only("reason_id").first()
+    if pause_row is None:
+        raise ApiError("No such pause in this session.", code="not_found", status_code=404,
+                       details={"field": "pause_event"})
     fingerprint = _request_fingerprint("set_pause_reason", actor, {
         "session_id": str(session_id), "pause_event_id": str(pause_event_id),
         "reason_id": str(reason.pk), "occurred_at": _client_time(occurred_at),
@@ -431,6 +444,13 @@ def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_ev
     replay = _committed_replay(key, fingerprint)
     if replay is not None:
         return replay
+    replace_existing = False
+    if pause_row.reason_id is not None:
+        if operator_only:
+            raise ApiError("A reason has already been set for this pause.",
+                           code="reason_already_set", status_code=403,
+                           details={"field": "reason"})
+        replace_existing = True
     at, late = _resolve_time(occurred_at, now)
     classification = engine.PauseClassification(reason.classification)
 
@@ -438,8 +458,13 @@ def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_ev
         if reason.site_id != session.job.site_id:
             raise ApiError("The reason is not at this job's site.", code="site_mismatch",
                            status_code=409, details={"field": "reason"})
-        return engine.SetPauseReason(str(session.pk), str(pause_event_id), str(reason.pk),
-                                     classification, moment)
+        allow_ended = replace_existing and session.state == "ENDED"
+        return engine.SetPauseReason(
+            str(session.pk), str(pause_event_id), str(reason.pk),
+            classification, moment,
+            replace_existing=replace_existing,
+            allow_ended_session=allow_ended,
+        )
 
     return _run_session(key, fingerprint, session_id, at, late, actor, build,
                         client_occurred_at=_client_time(occurred_at))
