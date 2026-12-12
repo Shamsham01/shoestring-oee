@@ -198,7 +198,7 @@ export function QualityDialog({ action, available, reasons, onClose, onSave }) {
       <p className="op-qty op-qty-compact" data-testid="quality-quantity">{digits || '0'}</p>
       <div className="op-pad op-pad-compact" aria-label="Quantity">
         {KEYS.map((key) => (
-          <Button key={key} type="button" variant="outline-dark" onClick={() => press(key)}>
+          <Button key={key} type="button" variant="outline-secondary" className="op-pad-key" onClick={() => press(key)}>
             {key === 'clear' ? 'Clear' : key === 'back' ? 'Delete' : key}
           </Button>
         ))}

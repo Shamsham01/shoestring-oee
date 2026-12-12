@@ -917,6 +917,81 @@
   gap: 0.5rem;
 }
 
+/* Numeric keypad — explicit surfaces so outline-dark/secondary stay readable in dark theme */
+.operator .op-pad .btn {
+  --bs-btn-color: var(--ss-text);
+  --bs-btn-bg: var(--ss-card);
+  --bs-btn-border-color: var(--ss-border-strong);
+  --bs-btn-hover-color: var(--ss-text);
+  --bs-btn-hover-bg: var(--ss-accent-soft);
+  --bs-btn-hover-border-color: var(--ss-primary);
+  --bs-btn-active-color: var(--ss-text);
+  --bs-btn-active-bg: color-mix(in srgb, var(--ss-primary) 16%, var(--ss-card));
+  --bs-btn-active-border-color: var(--ss-primary);
+  --bs-btn-disabled-color: var(--ss-text-secondary);
+  --bs-btn-disabled-bg: var(--ss-idle-bg);
+  --bs-btn-disabled-border-color: var(--ss-border);
+  color: var(--ss-text);
+  background-color: var(--ss-card);
+  border: 2px solid var(--ss-border-strong);
+  border-radius: var(--ss-radius-control);
+  font-weight: 700;
+  box-shadow: var(--ss-shadow);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.operator .op-pad .btn:hover:not(:disabled) {
+  color: var(--ss-text);
+  background-color: var(--ss-accent-soft);
+  border-color: var(--ss-primary);
+}
+
+.operator .op-pad .btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.operator .op-pad .btn:focus-visible {
+  outline: 3px solid var(--ss-focus, #0d9488);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 0.2rem color-mix(in srgb, var(--ss-focus, #0d9488) 30%, transparent);
+}
+
+:root[data-theme='dark'] .operator .op-pad .btn {
+  --bs-btn-color: #f8fafc;
+  --bs-btn-bg: #1e293b;
+  --bs-btn-border-color: #94a3b8;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #334155;
+  --bs-btn-hover-border-color: #cbd5e1;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-active-bg: #475569;
+  --bs-btn-active-border-color: #2dd4bf;
+  color: #f8fafc;
+  background-color: #1e293b;
+  border-color: #94a3b8;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.07),
+    0 2px 6px rgb(0 0 0 / 0.55);
+}
+
+:root[data-theme='dark'] .operator .op-pad .btn:hover:not(:disabled) {
+  color: #ffffff;
+  background-color: #334155;
+  border-color: #cbd5e1;
+}
+
+:root[data-theme='dark'] .operator .op-pad .btn:active:not(:disabled) {
+  color: #ffffff;
+  background-color: #475569;
+  border-color: #2dd4bf;
+}
+
+:root[data-theme='dark'] .operator .op-pad .btn:focus-visible {
+  outline-color: #2dd4bf;
+  box-shadow: 0 0 0 0.25rem color-mix(in srgb, #2dd4bf 35%, transparent);
+}
+
 .op-qty {
   font-size: 2.5rem;
   text-align: center;
