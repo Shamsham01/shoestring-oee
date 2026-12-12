@@ -634,6 +634,32 @@ describe('operator screen', () => {
         world.schedule.entries = world.schedule.entries.filter((entry) => entry.id !== id)
         return json(200, { schedule: schedulePayload() })
       }
+      if (pathname === '/api/v1/dashboards/overview/') {
+        const factor = (numerator, denominator) => ({
+          available: true, numerator, denominator,
+        })
+        return json(200, {
+          workstations: [{
+            id: 'st-1',
+            name: 'Bench 1',
+            code: 'ST-01',
+            oee: factor(80, 100),
+            availability: factor(90, 100),
+            performance: factor(4, 5),
+            quality: factor(95, 100),
+          }],
+        })
+      }
+      if (pathname === '/api/v1/interruptions/summary/') {
+        return json(200, {
+          by_reason: [{
+            id: 'reason-wait', code: 'WAIT', name: 'Waiting for material', seconds: 180, count: 2,
+          }],
+        })
+      }
+      if (pathname === '/api/v1/quality/summary/') {
+        return json(200, { by_reason: [] })
+      }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
   })
@@ -846,6 +872,24 @@ describe('operator screen', () => {
     expect(listed).toHaveTextContent('Bench 1')
     expect(listed).toHaveTextContent('Planned 40')
     expect(listed).toHaveTextContent('Not started')
+  })
+
+  it('slides to the live cockpit when a job opens and renders workstation analytics', async () => {
+    running()
+    renderScreen()
+    expect(await screen.findByRole('tab', { name: 'Jobs & Schedule' })).toHaveAttribute('aria-selected', 'true')
+    const user = await openJob()
+    expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Live Cockpit' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('heading', { name: 'My schedule' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Workstation Analytics' }))
+    const analytics = await screen.findByTestId('workstation-analytics')
+    expect(analytics).toBeInTheDocument()
+    expect(screen.getByTestId('ws-oee')).toHaveTextContent('80%')
+    expect(screen.getByRole('heading', { name: 'Downtime by reason' })).toBeInTheDocument()
+    expect(screen.getByTestId('ws-downtime')).toHaveTextContent('Waiting for material')
+    expect(screen.getByRole('link', { name: 'Full history' })).toHaveAttribute('href', '/operator/history')
   })
 
   it('groups running actions above suspend and complete', async () => {
@@ -2054,6 +2098,7 @@ describe('operator screen', () => {
     expect(historyLink).toHaveAttribute('href', '/operator/history')
     await user.click(historyLink)
     expect(await screen.findByRole('heading', { name: 'History' })).toBeInTheDocument()
+    expect(screen.getByTestId('screen-fit')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'View J-DONE' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open J-DONE' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Done' })).not.toBeInTheDocument()

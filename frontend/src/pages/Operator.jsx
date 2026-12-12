@@ -7,6 +7,10 @@ import { useAuth } from '../auth/AuthContext'
 import { hasAnyRole, ROLES } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import {
+  SlideSwitcher, SlideTrack, WORKSTATION_LABELS, WORKSTATION_VIEWS, useSlideKeyboard,
+} from '../components/operator/SlideViewport'
+import WorkstationAnalytics from '../components/operator/WorkstationAnalytics'
+import {
   IconActivity, IconBarcode, IconBox, IconCheck, IconChevron, IconInfo, IconList,
   IconPause, IconPin, IconPlay, IconSearch, IconStation, IconSwap,
 } from '../components/icons'
@@ -14,6 +18,7 @@ import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
 import LearningStatus from '../operator/LearningStatus'
+import LocationChat from '../operator/LocationChat'
 import OperatorCockpit from '../operator/OperatorCockpit'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
 import { QualityDialog, QualityHistory, QualitySummary } from '../operator/QualityPanel'
@@ -44,6 +49,7 @@ import {
 } from '../operator/words'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
 import '../operator/operator.css'
+import '../components/operator/workstation-shell.css'
 
 const SUPERVISOR = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
 const OPERATOR_LIVE_MS = 12_000
@@ -108,6 +114,13 @@ export default function Operator() {
   const [selectedId, setSelectedId] = useState(null)
   const [performanceScope, setPerformanceScope] = useState('run')
   const [tab, setTab] = useState('work')
+  const [panelIndex, setPanelIndex] = useState(0)
+  useSlideKeyboard(
+    Boolean(station?.id) && !showPicker,
+    panelIndex,
+    WORKSTATION_VIEWS.length,
+    setPanelIndex,
+  )
   const [scan, setScan] = useState('')
   const [scanError, setScanError] = useState('')
   const [draft, setDraft] = useState(null)
@@ -190,6 +203,7 @@ export default function Operator() {
     if (selectedId === jobFromUrl) return
     setSelectedId(jobFromUrl)
     setTab('work')
+    setPanelIndex(1)
     setScanNotice('')
     setWorkQuality(null)
   }, [jobFromUrl, station?.id, showPicker, selectedId, requestedId])
@@ -402,6 +416,7 @@ export default function Operator() {
     setStation({ id: next.id, code: next.code, name: next.name, cell: next.cell ?? null })
     setPicking(false)
     setSelectedId(null)
+    setPanelIndex(0)
     setSearchOpen(false)
     setSearch('')
     setSearchParams((current) => {
@@ -420,6 +435,7 @@ export default function Operator() {
     queryClient.setQueryData(['job', next.id], next)
     setSelectedId(next.id)
     setTab('work')
+    setPanelIndex(1)
     setScanError('')
     setDraft(null)
     setScanNotice(notice)
@@ -429,6 +445,7 @@ export default function Operator() {
   function clearSelectedJob() {
     ignoreJobUrl.current = true
     setSelectedId(null)
+    setPanelIndex(0)
     setWorkQuality(null)
     setScanNotice('')
     ignoreJobUrl.current = true
@@ -691,9 +708,20 @@ export default function Operator() {
   const cockpitActive = Boolean(
     selectedId && job && (mode === 'active' || mode === 'paused'),
   )
+  const recentJobs = []
+  const seenJobs = new Set()
+  const rememberJob = (row) => {
+    if (!row?.id || seenJobs.has(row.id)) return
+    seenJobs.add(row.id)
+    recentJobs.push(row)
+  }
+  for (const entry of scheduleQuery.data?.entries || []) rememberJob(entry.job)
+  for (const entry of scheduleQuery.data?.completed_entries || []) rememberJob(entry.job)
+  for (const row of detail?.unfinished_jobs || []) rememberJob(row)
+  for (const row of pageRows(completedQuery.data)) rememberJob(row)
 
   return (
-    <div className={`operator${cockpitActive ? ' operator-cockpit-mode' : ''}`}>
+    <div className={`operator${station && !showPicker ? ' operator-anchored' : ''}${cockpitActive ? ' operator-cockpit-mode' : ''}`}>
       <div className="op-intro">
         <h1>Operator</h1>
         <p>Signed in as {user.display_name}.</p>
@@ -734,8 +762,8 @@ export default function Operator() {
         </Alert>
       )}
 
-      {station && !showPicker && (
-        <>
+      {station && !showPicker && (!requestedId || station.id === requestedId) && (
+        <div className="op-anchored-body">
           {!cockpitActive && !checkingShift && !onShiftHere && detail && (
             <ShiftGatePrompt
               shiftReady={shiftClaimable}
@@ -744,7 +772,20 @@ export default function Operator() {
               onStart={confirmShift}
             />
           )}
-          {!cockpitActive && (
+          <header className="op-ws-header">
+            <section className="op-ws-identity" aria-labelledby="current-workstation">
+              <p id="current-workstation" className="op-kicker">Current workstation</p>
+              <p className="op-ws-name">
+                {stationName}{' '}
+                <span className="op-ws-code ss-mono">({stationCode})</span>
+              </p>
+            </section>
+            {canConfigure && (
+              <button type="button" className="btn btn-outline-secondary op-ws-change" onClick={() => setPicking(true)}>
+                <IconSwap />
+                Change workstation
+              </button>
+            )}
             <ShiftPanel
               displayName={user.display_name}
               username={user.username}
@@ -756,20 +797,34 @@ export default function Operator() {
               coverageLoading={coverageQuery.isPending}
               coverageError={coverageQuery.error}
               busy={shiftBusy}
-              notice={shiftNotice}
+              notice={cockpitActive ? '' : shiftNotice}
               error={shiftError}
               onStart={confirmShift}
               onHandover={handover}
               onReconcile={reconcileParticipation}
               onRetrySuggestion={() => suggestionQuery.refetch()}
               onRetryCoverage={() => coverageQuery.refetch()}
+              suppressUnattended={cockpitActive}
             />
-          )}
-          {stationQuery.isPending && !detail && <Loading label="Loading workstation" />}
-          {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
-
-          {!selectedId && detail && (
-            searchOpen ? (
+            <SlideSwitcher
+              index={panelIndex}
+              count={WORKSTATION_VIEWS.length}
+              labels={WORKSTATION_LABELS}
+              onIndexChange={setPanelIndex}
+            />
+          </header>
+          <div className="op-ws-stage">
+            <SlideTrack
+              index={panelIndex}
+              onIndexChange={setPanelIndex}
+              label="Workstation views"
+              labels={WORKSTATION_LABELS}
+            >
+              <div className="op-slide-fill">
+                {stationQuery.isPending && !detail && <Loading label="Loading workstation" />}
+                {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
+                {detail && (
+                  searchOpen && !selectedId ? (
               <JobSearch
                 search={search}
                 onSearch={setSearch}
@@ -784,10 +839,6 @@ export default function Operator() {
               />
             ) : (
               <OperatorHome
-                stationName={stationName}
-                stationCode={stationCode}
-                canConfigure={canConfigure}
-                onChangeStation={() => setPicking(true)}
                 scan={scan}
                 onScanChange={setScan}
                 onScan={onScan}
@@ -811,9 +862,10 @@ export default function Operator() {
                 onAddJob={addListed}
                 onOpenSearch={() => setSearchOpen(true)}
               />
-            )
-          )}
-
+                  )
+                )}
+              </div>
+              <div className="op-slide-fill">
           {selectedId && job && (
             <JobPanel
               job={job}
@@ -980,6 +1032,44 @@ export default function Operator() {
           )}
           {selectedId && jobQuery.isPending && !job && <Loading label="Loading job" />}
           {selectedId && jobQuery.error && <ErrorAlert error={jobQuery.error} onRetry={() => jobQuery.refetch()} />}
+          {!selectedId && (
+            <div className="op-cockpit-empty">
+              <section className="op-panel op-cockpit-empty-card">
+                <h2>No job open</h2>
+                <p>Open a job from the schedule or the jobs board to run it here.</p>
+                <button type="button" className="btn btn-primary" onClick={() => setPanelIndex(0)}>
+                  Browse Jobs &amp; Schedule
+                </button>
+              </section>
+            </div>
+          )}
+              </div>
+              <div className="op-slide-fill">
+                {panelIndex === 2 && (
+                  <WorkstationAnalytics
+                    workstationId={station.id}
+                    stationName={stationName}
+                    stationCode={stationCode}
+                    jobs={recentJobs}
+                    canReview={canConfigure}
+                  />
+                )}
+              </div>
+            </SlideTrack>
+            <aside className="op-ws-rail" aria-label="Location chat and shift events">
+              <h2 className="op-rail-title">Shift &amp; Latest Events</h2>
+              <LocationChat
+                workstationId={station.id}
+                jobId={job?.id}
+                events={tab === 'history' ? [] : pageRows(historyQuery.data)}
+                eventsLoading={historyQuery.isPending}
+                onRefresh={() => {
+                  queryClient.invalidateQueries({ queryKey: ['location-chat', station.id] })
+                  if (selectedId) historyQuery.refetch()
+                }}
+              />
+            </aside>
+          </div>
 
           {draft && !selectedId && (
             <Modal
@@ -1004,7 +1094,7 @@ export default function Operator() {
               />
             </Modal>
           )}
-        </>
+        </div>
       )}
 
           <QuantityDialog
@@ -1226,30 +1316,13 @@ function ShiftGatePrompt({ shiftReady, shiftName, busy, onStart }) {
 }
 
 function OperatorHome({
-  stationName, stationCode, canConfigure, onChangeStation,
   scan, onScanChange, onScan, onAddScan, scanError, lists, onPage, onSelect, onAddJob, onOpenSearch,
   scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule,
   scheduleBusy, startNextBlocked, detail, onOpenScheduled, onStartNext, onMoveSchedule, onRemoveScheduled,
 }) {
   return (
-    <div className="op-home">
+    <div className="op-home op-jobs-fit">
       <div className="op-home-top">
-        <section className="op-panel op-workstation" aria-labelledby="current-workstation">
-          <p id="current-workstation" className="op-kicker">Current workstation</p>
-          <div className="op-ws-body">
-            <span className="op-ws-icon" aria-hidden="true"><IconStation /></span>
-            <p className="op-ws-name">
-              {stationName}{' '}
-              <span className="op-ws-code ss-mono">({stationCode})</span>
-            </p>
-          </div>
-          {canConfigure && (
-            <button type="button" className="btn btn-outline-secondary op-change" onClick={onChangeStation}>
-              <IconSwap />
-              Change workstation
-            </button>
-          )}
-        </section>
         <section className="op-panel op-scan" aria-labelledby="scan-heading">
           <h2 id="scan-heading">Scan item or job</h2>
           <p className="op-scan-lead">Scan a job, an item, or an order. A job is selected. Start begins it.</p>
@@ -1293,6 +1366,7 @@ function OperatorHome({
         </section>
       </div>
       {scheduleError && <Alert variant="danger" className="mb-0">{scheduleError}</Alert>}
+      <div className="op-jobs-main">
       <SchedulePanel
         schedule={schedule}
         loading={scheduleLoading}
@@ -1313,6 +1387,7 @@ function OperatorHome({
         onSelect={onSelect}
         onAdd={onAddJob}
       />
+      </div>
     </div>
   )
 }
@@ -1595,6 +1670,8 @@ function JobPanel({
         performanceLiveRefreshing={performanceLiveRefreshing}
         shiftProps={shiftProps}
         workstationId={workstationId}
+        hideChat
+        showShiftPill={false}
       />
     )
   }
@@ -1603,12 +1680,6 @@ function JobPanel({
       <div className="op-work-toolbar">
         <button type="button" className="btn btn-link op-back px-0" onClick={onBack}>All jobs</button>
         {stationLabel && <p className="op-work-station">{stationLabel}</p>}
-        {canConfigure && (
-          <button type="button" className="btn btn-outline-secondary op-change-inline" onClick={onChangeStation}>
-            <IconSwap />
-            Change workstation
-          </button>
-        )}
       </div>
       <div className="op-panel op-work-card">
         <div className="op-work-head">

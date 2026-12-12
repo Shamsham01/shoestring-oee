@@ -118,6 +118,7 @@ export default function PerformanceHome() {
           <p className="home-note">Same filter and the same OEE definition as the table.</p>
         </div>
       </div>
+      <div className="home-fit-body">
       <nav className="home-crumb" aria-label="Drill down">
         <button type="button" onClick={() => {
           const next = new URLSearchParams()
@@ -184,6 +185,7 @@ export default function PerformanceHome() {
         )}
       </section>
       <LivePanel live={live} />
+      </div>
     </div>
   )
 }

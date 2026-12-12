@@ -198,6 +198,8 @@ describe('live overview drill-down', () => {
     expect(screen.getByTestId('zones-strip')).toHaveTextContent('Blue Zone')
     expect(screen.getByTestId('workstations-strip')).toHaveTextContent('Bench 1')
     expect(screen.getByTestId('workstations-strip')).toHaveTextContent('Bench 2')
+    expect(screen.getByTestId('screen-fit')).toBeInTheDocument()
+    expect(screen.getByTestId('overview-board')).toContainElement(screen.getByTestId('workstations-strip'))
     expect(screen.getByText('Sam Lee')).toBeInTheDocument()
     expect(screen.getAllByText('Equipment fault').length).toBeGreaterThan(0)
     expect(screen.queryByRole('link', { name: 'Review records' })).not.toBeInTheDocument()

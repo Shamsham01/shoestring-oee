@@ -160,6 +160,7 @@ describe('supervisor home', () => {
   it('switches units, percent, and cost without turning a gap into zero', async () => {
     renderHome()
     expect(await screen.findByRole('heading', { name: 'Site performance' })).toBeInTheDocument()
+    expect(screen.getByTestId('screen-fit')).toBeInTheDocument()
     expect(await screen.findAllByText('1 min 30 s')).not.toHaveLength(0)
     expect(screen.getAllByText('10 pcs').length).toBeGreaterThan(0)
     expect(screen.queryByText('0%')).not.toBeInTheDocument()
