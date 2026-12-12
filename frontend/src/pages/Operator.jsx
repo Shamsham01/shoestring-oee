@@ -1667,6 +1667,10 @@ function JobPanel({
   const currentSeconds = mode === 'paused'
     ? interruptionSeconds(openRow, { now, fetchedAt: interruptionsFetchedAt })
     : null
+  const workRef = useRef(null)
+  useEffect(() => {
+    workRef.current?.scrollTo?.({ top: 0 })
+  }, [tab])
   if (sessionOpen || suspendedView) {
     return (
       <OperatorCockpit
@@ -1728,7 +1732,7 @@ function JobPanel({
     )
   }
   return (
-    <section className="op-work">
+    <section className="op-work" ref={workRef}>
       <div className="op-work-toolbar">
         <button type="button" className="btn btn-link op-back px-0" onClick={onBack}>All jobs</button>
         {stationLabel && <p className="op-work-station">{stationLabel}</p>}
@@ -1788,6 +1792,26 @@ function JobPanel({
           Last recorded interruption: {durationLabel(latest.duration_seconds)}
           {latest.reason?.name ? `, ${latest.reason.name}` : ', no reason recorded'}
         </p>
+      )}
+      {mode === 'done' && (
+        <>
+          <p role="status" data-testid="job-finished-banner">
+            This job is finished. It cannot be changed here.
+          </p>
+          {job.processed_total < 1 && (
+            <p className="op-note-block">Quality is recorded after units are processed.</p>
+          )}
+          {job.processed_total > 0 && (
+            <>
+              {qualityLoading && <Loading label="Loading quality" />}
+              {qualityError && <ErrorAlert error={qualityError} onRetry={onRefresh} />}
+              {qualityReasonsError && <ErrorAlert error={qualityReasonsError} onRetry={onRefresh} />}
+              {!qualityLoading && quality && (
+                <QualitySummary account={quality} compact />
+              )}
+            </>
+          )}
+        </>
       )}
       <div className="op-tabs">
         <div className="op-tablist" role="group" aria-label="Job sections">
@@ -1889,13 +1913,10 @@ function JobPanel({
               </div>
             </>
           )}
-          {mode === 'done' && (
-            <p>This job is finished. It cannot be changed here.</p>
-          )}
-          {job.processed_total < 1 && (
+          {mode !== 'done' && job.processed_total < 1 && (
             <p className="op-note-block">Quality is recorded after units are processed.</p>
           )}
-          {job.processed_total > 0 && (
+          {mode !== 'done' && job.processed_total > 0 && (
             <>
               {qualityLoading && <Loading label="Loading quality" />}
               {qualityError && <ErrorAlert error={qualityError} onRetry={onRefresh} />}
