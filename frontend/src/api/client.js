@@ -74,6 +74,38 @@ export async function request(path, { method = 'GET', body, signal, headers: ext
 }
 
 /** Multipart upload. The browser sets the form boundary; do not set Content-Type. */
+export async function postMultipart(path, fields, { signal } = {}) {
+  const headers = { Accept: 'application/json', 'X-CSRFToken': await ensureCsrfCookie() }
+  const body = new FormData()
+  Object.entries(fields).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') body.append(key, value)
+  })
+  let response
+  try {
+    response = await fetch(`${API_ROOT}${path}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body,
+      signal,
+    })
+  } catch (error) {
+    if (error.name === 'AbortError') throw error
+    throw new ApiError(0, 'network_error', 'Cannot reach the server. Check the connection and try again.')
+  }
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    const error = data?.error
+    throw new ApiError(
+      response.status,
+      error?.code ?? 'http_error',
+      error?.message ?? `Request failed with status ${response.status}.`,
+      error?.details ?? null,
+    )
+  }
+  return data
+}
+
 export async function uploadFile(path, file, { idempotencyKey, signal } = {}) {
   const headers = { Accept: 'application/json', 'X-CSRFToken': await ensureCsrfCookie() }
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
@@ -119,6 +151,21 @@ export const api = {
   systemStatus: (signal) => request('/system/status/', { signal }),
   stations: (params, signal) => request(query('/stations/', params), { signal }),
   station: (id, signal) => request(`/stations/${id}/`, { signal }),
+  workstationChat: (id, signal) => request(`/workstations/${id}/chat/`, { signal }),
+  postWorkstationChat: (id, { body, jobId, image }, signal) => {
+    if (image) {
+      return postMultipart(`/workstations/${id}/chat/`, {
+        body: body || '',
+        job_id: jobId,
+        image,
+      }, { signal })
+    }
+    return request(`/workstations/${id}/chat/`, {
+      method: 'POST',
+      body: { body, job_id: jobId },
+      signal,
+    })
+  },
   departments: (params, signal) => request(query('/departments/', params), { signal }),
   areas: (params, signal) => request(query('/areas/', params), { signal }),
   organisationTree: (params, signal) => request(query('/organisation/tree/', params), { signal }),

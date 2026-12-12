@@ -334,6 +334,9 @@ describe('operator screen', () => {
         })
       }
       if (pathname === '/api/v1/quality/reasons/') return json(200, page(world.qualityReasons || []))
+      if (pathname.match(/^\/api\/v1\/workstations\/[^/]+\/chat\/$/) && options.method !== 'POST') {
+        return json(200, { messages: world.chatMessages || [] })
+      }
       if (pathname.endsWith('/events/')) return json(200, page(world.events))
       if (pathname.endsWith('/time/')) {
         const paused = Boolean(world.jobs['job-1'].open_pause)
@@ -882,7 +885,7 @@ describe('operator screen', () => {
     expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('Planned')
     expect(screen.getByTestId('cockpit-progress')).toHaveTextContent('Remaining')
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Latest events' }).closest('section'))
+      expect(screen.getByRole('heading', { name: 'Location Chat' }).closest('section'))
         .toHaveTextContent('Quantity recorded')
     })
   })

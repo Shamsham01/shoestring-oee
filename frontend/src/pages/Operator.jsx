@@ -911,6 +911,7 @@ export default function Operator() {
                 qualityQuery.refetch()
                 qualityEventsQuery.refetch()
                 historyQuery.refetch()
+                queryClient.invalidateQueries({ queryKey: ['location-chat', station.id] })
               }}
               onRecordQuality={(path, fields, occurredAt) => commands.perform(path, {
                 workstation: station.id,
@@ -932,6 +933,7 @@ export default function Operator() {
               stationName={stationName}
               stationCode={stationCode}
               historyCount={historyQuery.data?.count ?? pageRows(historyQuery.data).length}
+              workstationId={station.id}
               shiftProps={{
                 displayName: user.display_name,
                 username: user.username,
@@ -1444,7 +1446,8 @@ function reasonsByDisposition(rows) {
 }
 
 function JobPanel({
-  job, mode, blocked, startBlocked, canConfigure, stationLabel, stationName, stationCode, onChangeStation, tab, onTab, now,
+  job, mode, blocked, startBlocked, canConfigure, stationLabel, stationName, stationCode, workstationId,
+  onChangeStation, tab, onTab, now,
   account, accountFetchedAt, interruptions, interruptionsFetchedAt,
   onBack, notice, onStart, onAddSchedule, onPause, onResume, onQuantity, onPlus, onComplete, onSuspend,
   onScrap, onRework, onReworkAccepted, onReworkScrap, onFirstPassAccepted,
@@ -1520,6 +1523,7 @@ function JobPanel({
         performanceFailed={performanceFailed}
         performanceLiveRefreshing={performanceLiveRefreshing}
         shiftProps={shiftProps}
+        workstationId={workstationId}
       />
     )
   }
