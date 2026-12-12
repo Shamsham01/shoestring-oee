@@ -1,6 +1,6 @@
 # 15 – Remaining development roadmap
 
-Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3b (transfer a suspended job to another workstation at the same site), M3c (split remaining planned quantity onto a new job), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), Site organisation setup UI, F1 (Home and dashboard filters), and L1 (labour productivity and unit cost reporting)** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
+Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3b (transfer a suspended job to another workstation at the same site), M3c (split remaining planned quantity onto a new job), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), Site organisation setup UI, F1 (Home and dashboard filters), L1 (labour productivity and unit cost reporting), K1 (React shift calendar admin), and R2 (community release packaging)** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
 
 The approved manufacturing rules in [07](07-manufacturing-requirements.md) stay the requirements. This plan says how the remaining work should be sequenced on top of the code that already exists. A proposed amendment to rule R15 is written in §9. It is not a change to that rule. The approved text in [07](07-manufacturing-requirements.md) stays in force until Shamsham01 approves the amendment.
 
@@ -48,6 +48,11 @@ Reviewed from the models, command services, operator screen, and the Phase 3 des
 | Production orders UI | `/admin/orders` for supervisors: orders, jobs, plan revisions |
 | Reporting export | `GET /api/v1/export/*`, CSV, [16](16-power-bi.md); `manage.py export` |
 | Labour productivity and unit cost | `GET /api/v1/reporting/labour/` and `/reporting/labour`. Labour minutes, final good units, and unit cost. A missing labour rate or catalogue cost stays blank. This is not an OEE figure |
+| Shift calendar React admin (K1) | **Administration → Shift calendar** (`/admin/calendar`): shifts, assignments, breaks, holidays, overtime, exceptions (PR #64) |
+| Andon TV displays | Saved views and kiosk mode at `/tv` and `/tv/:slug` (PR #74) |
+| Location Chat | Operator workstation messages with lightweight fault photos (PR #76) |
+| Operator active-job cockpit | Single-screen layout with horizontal panel switcher, loss Pareto, pace KPIs (PRs #71–#72, #75) |
+| Community release files (R2) | `CHANGELOG.md`, `CODE_OF_CONDUCT.md`, `.github` issue and PR templates |
 
 Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework, React, Docker Compose, transactional commands, one current session per workstation and per job, personal login, site time zone (`Site.time_zone`, IANA), departments, assembly cells, workstations, products, families, operations, and reason codes. ARM64 images are already built in CI.
 
@@ -55,9 +60,7 @@ Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework
 
 | Id | Topic | Notes |
 |---|---|---|
-| K1 | Shift calendar **React** admin UI | Calendars work through API and Django admin; no styled Administration screen yet |
 | R15 | Standard **fallback** resolution | R15 amendment not approved; family equivalence §5.2 still planned |
-| R2 | Community release packaging | Docs and examples; see §8 |
 | E1 | End-to-end test coverage | Extend Playwright beyond current specs |
 | Optional | Sensor MQTT downtime, parallel jobs, corrections, materialised `oee_period` cache | Reserved event names; not scheduled in the minimum install |
 
@@ -296,7 +299,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 ### M4A – Shift calendars
 
-**Status.** Implemented in one pull request, stacked on M3a. One migration in the `calendar` app stores shifts, assignments, breaks, holidays, overtime, temporary exceptions, and planned non-production. Start and end are local wall-clock times; `Site.time_zone` is the IANA zone, and UTC instants are computed by the read model. A shift may cross midnight. `GET /api/v1/calendar/planned/?workstation=&start=&end=` returns planned segments and `ok`, `missing`, or `conflict`. Missing and conflict have no planned-minute total. Job duration is not an input. Workstation wins over assembly area, then department, then site, and the response names the winning assignment. Two assignments at the same level that disagree are `conflict`. Availability and OEE are not calculated. Operators cannot edit the calendar. The React administrator screen is a follow-up; this pull request does not restyle admin pages. The operator screen is unchanged and shows no OEE number. M4A-1, M4A-2, and M4A-3 below are that one pull request, because the milestone is one migration.
+**Status.** Implemented in one pull request, stacked on M3a. One migration in the `calendar` app stores shifts, assignments, breaks, holidays, overtime, temporary exceptions, and planned non-production. Start and end are local wall-clock times; `Site.time_zone` is the IANA zone, and UTC instants are computed by the read model. A shift may cross midnight. `GET /api/v1/calendar/planned/?workstation=&start=&end=` returns planned segments and `ok`, `missing`, or `conflict`. Missing and conflict have no planned-minute total. Job duration is not an input. Workstation wins over assembly area, then department, then site, and the response names the winning assignment. Two assignments at the same level that disagree are `conflict`. Availability and OEE are not calculated. Operators cannot edit the calendar. The styled React administrator screen landed as **K1** (`/admin/calendar`, PR #64). The operator screen is unchanged and shows no OEE number. M4A-1, M4A-2, and M4A-3 below are that one pull request, because the milestone is one migration.
 
 **Business objective.** The site can say when it meant to be producing, so later Availability has a denominator that is not "whenever a job happened to be open".
 
@@ -626,7 +629,7 @@ M8 collects the operator-facing and administrator-facing set. Pieces that alread
 | Raspberry Pi | [12](12-raspberry-pi-pilot.md). Procedure unchanged by this plan |
 | Administrator | [08](08-admin-configuration-guide.md), including every new setting in the form in §7 |
 | Operator | [13](13-operator-guide.md), updated when M1 changes the words on the screen |
-| Shifts | [08 §7](08-admin-configuration-guide.md#7-shift-calendar-configuration), written with M4A and labelled with the calendar rules in §6.1. **React calendar admin (K1) is still a follow-up** |
+| Shifts | [08 §7](08-admin-configuration-guide.md#7-shift-calendar-configuration) and **Administration → Shift calendar** (`/admin/calendar`, K1). Calendar rules in §6.1 |
 | Site organisation | [08 §4.1](08-admin-configuration-guide.md#41-site-organisation-departments-assembly-areas-and-workstations--implemented), `/admin/setup` |
 | Target Learning | New section, written with M5, including manual approval and Learning Mode |
 | OEE | New section, written with M6, with the four formulas and the not-available cases |
@@ -636,6 +639,8 @@ M8 collects the operator-facing and administrator-facing set. Pieces that alread
 | Backup and restore | [10](10-phase-2-1-security.md) and the existing scripts |
 | Security | [10](10-phase-2-1-security.md) and `SECURITY.md` |
 | Open-source attribution | `LICENSE`, `NOTICE.md`, and [05](05-open-source-strategy.md). No company branding |
+| Changelog and conduct | [CHANGELOG.md](../CHANGELOG.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) (Contributor Covenant v2.1) |
+| GitHub templates | `.github/ISSUE_TEMPLATE/` and `.github/PULL_REQUEST_TEMPLATE.md` — **R2 implemented** |
 
 The release does not require Power BI, a cloud account, MQTT, or Grafana. The minimum Compose file stays the three long-running services plus the existing one-shot setup containers.
 
@@ -710,14 +715,10 @@ Good by Default is an optional policy, version `GOOD_BY_DEFAULT_V1`, chosen for 
 
 ## 10. Next implementation tasks
 
-The M1–M8 core on this roadmap is **done on `main`**. Pick up remaining items in an order that matches site risk:
+The M1–M8 core on this roadmap is **done on `main`**, along with **K1**, **F1**, **L1**, **M3b**, **M3c**, and **R2** community release packaging. Pick up remaining items in an order that matches site risk:
 
-1. **K1** – React shift calendar administration (API already complete).
-2. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
-3. **E1** – Broader end-to-end coverage.
-4. **R2** – Community release checklist (§8).
-5. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented.
-
-F1 (Home and dashboard filters), L1 (labour productivity and unit cost reporting), M3b (transfer of a suspended job), and M3c (split of remaining plan) are implemented.
+1. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
+2. **E1** – Broader end-to-end coverage.
+3. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented.
 
 The Raspberry Pi Compose profile stays unchanged unless a remaining item explicitly requires it.

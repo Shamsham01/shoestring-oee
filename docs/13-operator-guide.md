@@ -48,7 +48,9 @@ The running job screen does not show the list. Before a job is started here, **A
 
 ## The work screen
 
-While a job is running, the large buttons are **Record output**, **Report downtime**, **Record scrap** and **Record rework**. **Suspend job** and **Complete job** sit below a line. They are smaller, because they end the work rather than record it. **Switch job** is with them.
+While a job is running, the screen uses a **single-screen cockpit**: swipe horizontally (or use the dots along the bottom) to move between the work actions, performance and OEE, quality figures, event history, and **Location Chat**. Location Chat is for short messages and a lightweight fault photo at this workstation. It does not replace production events.
+
+The large buttons on the work panel are **Record output**, **Report downtime**, **Record scrap** and **Record rework**. **Suspend job** and **Complete job** sit below a line. They are smaller, because they end the work rather than record it. **Switch job** is with them.
 
 **Start** begins the job. The screen says Running and shows recorded time for the job: session elapsed, recorded interruption, and net productive time. Suspended time and time when the job is not running are not included. When you pick an operator-selectable **unplanned** downtime reason, the pause counts immediately against Availability and True OEE. Pauses with no reason or that are still unverified are excluded from operating time and are shown separately. They are not treated as 0% Availability.
 
@@ -148,7 +150,7 @@ A supervisor or administrator opens **Dashboard**, then **Quality**, for the tot
 
 ## Your shift
 
-Signing in does not start a shift. The screen shows the shift the workstation calendar suggests. **Start my shift** confirms that shift. If the calendar is missing, in conflict, or has a gap, the screen says so and does not invent a shift.
+Signing in does not start a shift. The screen shows the shift the workstation calendar suggests. **Start my shift** confirms that shift. You cannot **Start** or resume a job until the shift is open on this workstation. If the calendar is missing, in conflict, or has a gap, the screen says so and does not invent a shift.
 
 ![Suggested shift and Start my shift](images/operator/shift-start.png)
 

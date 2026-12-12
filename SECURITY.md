@@ -2,6 +2,8 @@
 
 Shoestring OEE is a community project for small manufacturers. Please report
 security problems privately so they can be fixed before details are public.
+Community conduct is covered in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Reporting a vulnerability
 

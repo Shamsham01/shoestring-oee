@@ -4,6 +4,11 @@ Thank you for helping. Shoestring OEE is GPL-3.0-only (provisional); by
 contributing you agree that your contribution is licensed the same way. Please
 sign off your commits (`git commit -s`, Developer Certificate of Origin).
 
+Participation is governed by the [Contributor Covenant](CODE_OF_CONDUCT.md).
+Report security issues privately via [SECURITY.md](SECURITY.md), not public issues.
+Manufacturing behaviour should stay aligned with
+[docs/07 – Manufacturing requirements](docs/07-manufacturing-requirements.md).
+
 ## Ground rules
 
 - No company names, real product data, internal URLs or credentials in code,

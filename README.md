@@ -8,17 +8,17 @@ and for the [Digital Shoestring](https://www.digitalshoestring.net/) ecosystem.
 
 | Area | Delivered on `main` |
 |---|---|
-| Shop floor | Operator screen at `/operator`: scans to create/start jobs, output, operator-coded downtime, scrap/rework (Good by Default by default), My schedule (active/history), shift start and handover, True OEE with run/shift toggle, hourly OEE strip, loss bars |
+| Shop floor | Operator screen at `/operator`: single-screen active-job cockpit with horizontal panel switcher, scans to create/start jobs, **Location Chat**, output, operator-coded downtime, scrap/rework (Good by Default by default), My schedule (active/history), shift start and handover, True OEE with run/shift toggle, hourly OEE strip, loss bars |
 | Targets | Target Learning with **auto-activated** first standard at 10 valid observations; manual approval for recalibration |
-| Planning | Production orders and jobs, plan revisions, supervisor **Production orders** UI (`/admin/orders`) |
+| Planning | Production orders and jobs, plan revisions, **schedule CSV import**, transfer and split of jobs on **Production orders** (`/admin/orders`) |
 | Site setup | **Site organisation** UI (`/admin/setup`): Site → Department → Assembly area → Workstation |
-| Master data | Product catalogue import (optional unit cost and selling price), Django admin for reasons, calendars, costs |
-| Supervision | Home and Dashboard with engine OEE, trends, losses, Target Learning review, optional cost view |
-| Calendars & labour | Shift calendars (API/admin), participation and handover, labour minutes read (not on operator screen) |
+| Master data | Product catalogue import (optional unit cost and selling price), **Shift calendar** React admin (`/admin/calendar`), Django admin for reasons and costs |
+| Supervision | Home and Dashboard with shared filters (product, family, operation, date range), engine OEE, trends, losses, Target Learning review, optional cost view; **Andon TV** at `/tv` |
+| Calendars & labour | Shift calendars (React admin, API, Django admin), participation and handover, **labour productivity and unit cost** report at `/reporting/labour` |
 | Reporting | Signed-in CSV export and `manage.py export`; [Power BI guide](docs/16-power-bi.md). Database port not published |
 | Deployment | Docker Compose on amd64/arm64; Pi pilot profile in [docs/12](docs/12-raspberry-pi-pilot.md) |
 
-Not in the default install: MQTT sensor downtime, Grafana, Excel schedule import, React shift-calendar admin, and ERP connectors. Schedule CSV import, transfer of a suspended job, and split of remaining plan are implemented. The requirements baseline is [docs/07](docs/07-manufacturing-requirements.md). Remaining roadmap items are in [docs/15](docs/15-remaining-development-roadmap.md).
+Not in the default install: MQTT sensor downtime, Grafana, Excel schedule import, and ERP connectors. The requirements baseline is [docs/07](docs/07-manufacturing-requirements.md). Remaining roadmap items are in [docs/15](docs/15-remaining-development-roadmap.md). Release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What is here
 
@@ -72,7 +72,8 @@ See [docs/10 §4](docs/10-phase-2-1-security.md#4-database-backups).
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md),
+[SECURITY.md](SECURITY.md), and
 [docs/06-phase-2-implementation.md](docs/06-phase-2-implementation.md).
 
 ## Documentation
