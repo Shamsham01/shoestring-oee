@@ -64,7 +64,7 @@ def test_export_token_rejects_invalid_and_empty(api_client, export_token_setting
 
 @pytest.mark.django_db
 def test_export_token_does_not_replace_session_roles(
-        api_client, make_user, export_token_settings):
+        api_client, make_user, site, export_token_settings):
     api_client.force_login(make_user("tok-op", "operator"))
     assert_error(api_client.get(EXPORT_HOME), 403, "permission_denied")
     api_client.force_login(make_user("tok-sup", "supervisor"))
@@ -72,7 +72,7 @@ def test_export_token_does_not_replace_session_roles(
 
 
 @pytest.mark.django_db
-def test_export_token_not_valid_on_other_endpoints(api_client, export_token_settings):
+def test_export_token_not_valid_on_other_endpoints(api_client, site, export_token_settings):
     assert_error(
         api_client.get(
             "/api/v1/dashboards/home/", HTTP_AUTHORIZATION=f"Bearer {TEST_TOKEN}"),
