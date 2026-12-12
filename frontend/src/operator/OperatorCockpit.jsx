@@ -1,13 +1,17 @@
+import { useCallback, useEffect, useState } from 'react'
 import { Alert, Button } from 'react-bootstrap'
 import { IconSwap } from '../components/icons'
 import StatusBadge from '../components/StatusBadge'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
-import { quantityWithUnit, unitLabel } from '../lib/uom'
+import { quantityWithUnit, runRateText, unitLabel } from '../lib/uom'
 import { computeRaceMetrics, formatEtaFinish } from './runPerformanceRace'
 import { groupParetoRows, barScale } from './operatorPareto'
 import TargetLearningPopover from './TargetLearningPopover'
+import TargetLearningCard from './TargetLearningCard'
 import ShiftCommandPill from './ShiftCommandPill'
+import CockpitShiftToast from './CockpitShiftToast'
+import RaceCarIcon from './RaceCarIcon'
 import LocationChat from './LocationChat'
 import { QualityHistory, QualitySummary } from './QualityPanel'
 import {
@@ -123,11 +127,20 @@ function ParetoChart({
   )
 }
 
-function CockpitEtaTrack({ result, liveRefreshing }) {
+function CockpitEtaTrack({ result, liveRefreshing, unit, learningCardActive = false }) {
   const race = computeRaceMetrics(result)
   const {
-    actualPct, standardPct, standardAvailable, learning, status, deltaLabel, planned,
+    actualPct, standardPct, standardAvailable, learning, status, deltaLabel, planned, done,
   } = race
+  const perf = result?.performance
+  const actualRate = runRateText({
+    done,
+    operatingMinutes: perf?.operating_minutes,
+    unit,
+  })
+  const standardRate = standardAvailable && perf?.ideal_minutes != null
+    ? runRateText({ done, operatingMinutes: perf.ideal_minutes, unit })
+    : ''
   const stdEtaText = race.stdEta?.available ? formatEtaFinish(race.stdEta.finish_at) : ''
   const paceEtaText = race.paceEta?.available ? formatEtaFinish(race.paceEta.finish_at) : ''
   const actualStatus = status === 'behind' ? 'behind' : (status === 'ahead' || status === 'on-pace' ? status : 'neutral')
@@ -136,7 +149,7 @@ function CockpitEtaTrack({ result, liveRefreshing }) {
   const showActual = actualPct != null
   const pillTone = actualStatus === 'behind' ? 'behind' : 'ahead'
   const deltaDisplay = deltaLabel?.replace('ahead', 'ahead').replace('behind', 'behind')
-  const noStandardNote = trackMuted && learning
+  const noStandardNote = trackMuted && learning && !learningCardActive
     ? 'Standard pace available once a standard is set'
     : ''
 
@@ -159,20 +172,24 @@ function CockpitEtaTrack({ result, liveRefreshing }) {
       <div className="op-cockpit-eta-lanes">
         <EtaLane
           label="Std"
+          rateLabel={standardRate}
           pct={standardAvailable ? standardPct : 0}
           showCar={standardAvailable && standardPct != null}
           color="#2563EB"
-          etaLabel={stdEtaText ? `Std ETA ${stdEtaText}` : ''}
+          etaPrefix="Std ETA"
+          etaText={stdEtaText}
           muted={trackMuted}
           inlineNote={noStandardNote}
           dataCar="standard"
         />
         <EtaLane
           label="Act"
+          rateLabel={actualRate}
           pct={showActual && race.done > 0 ? actualPct : 0}
           showCar={showActual && race.done > 0}
           color={actualColor}
-          etaLabel={paceEtaText ? `Act ETA ${paceEtaText}` : ''}
+          etaPrefix="Act ETA"
+          etaText={paceEtaText}
           muted={trackMuted}
           status={actualStatus}
           dataCar="actual"
@@ -183,19 +200,27 @@ function CockpitEtaTrack({ result, liveRefreshing }) {
         <div className="op-cockpit-eta-ticks-rail">
           <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
         </div>
-        <span />
       </footer>
     </section>
   )
 }
 
 function EtaLane({
-  label, pct, showCar, color, etaLabel, muted, status, inlineNote, dataCar,
+  label, rateLabel, pct, showCar, color, etaPrefix, etaText, muted, status, inlineNote, dataCar,
 }) {
   const safe = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0
+  const carLeft = `clamp(4px, calc(${safe}% - 20px), calc(100% - 52px))`
+  const etaInside = etaText ? `${etaPrefix} ${etaText}` : ''
   return (
     <div className={`op-cockpit-eta-lane${status ? ` op-cockpit-eta-lane-${status}` : ''}`}>
-      <span className="op-cockpit-eta-lane-label">{label}</span>
+      <div className="op-cockpit-eta-lane-label-col">
+        <span className="op-cockpit-eta-lane-label">{label}</span>
+        {rateLabel && (
+          <span className="op-cockpit-eta-rate tabular-nums" data-testid={`pace-rate-${label.toLowerCase()}`}>
+            {rateLabel}
+          </span>
+        )}
+      </div>
       <div className={`op-cockpit-eta-track${muted ? ' is-muted' : ''}`}>
         {showCar && (
           <span
@@ -210,16 +235,22 @@ function EtaLane({
         {inlineNote && (
           <span className="op-cockpit-eta-inline-note">{inlineNote}</span>
         )}
+        {etaInside && !inlineNote && (
+          <span
+            className="op-cockpit-eta-inline-eta ss-mono tabular-nums"
+            style={{ left: `clamp(8px, calc(${Math.max(safe, 4)}% + 6px), calc(100% - 7.25rem))` }}
+          >
+            {etaInside}
+          </span>
+        )}
         {showCar && (
           <span
             className="op-cockpit-eta-car"
-            style={{ left: `calc(${safe}% - 18px)` }}
+            style={{ left: carLeft }}
             data-car={dataCar}
             {...(status && status !== 'neutral' ? { 'data-status': status } : {})}
           >
-            <svg viewBox="0 0 36 20" width="36" height="20" aria-hidden="true">
-              <path fill={color} d="M4 11h1.6l1-1.8 2.6-.5 1.4-2h4.2l1 1.6h4.8l.8 1.8H30l1 1.2v2H28l-.6-1.2H9.8L9 14.2H6.8v-1.6L4 11zm3.4-1 0.8-.6h3.6l0.6 1H7.4zm16.2-.4h3.2l0.4 1h-2.6l-1-1zm-10.2.2h5.8l0.4 1h-4.8l-0.6-1z" />
-            </svg>
+            <RaceCarIcon color={color} />
           </span>
         )}
         <span className="op-cockpit-eta-finish" aria-hidden="true">
@@ -228,7 +259,6 @@ function EtaLane({
           </svg>
         </span>
       </div>
-      <span className="op-cockpit-eta-eta-col ss-mono tabular-nums">{etaLabel}</span>
     </div>
   )
 }
@@ -282,6 +312,7 @@ export default function OperatorCockpit({
   const goodQty = Math.max(0, done - scrapQty)
   const pctDone = planned > 0 ? Math.round((done / planned) * 1000) / 10 : 0
   const reworkSeconds = reworkElapsed(learning, now)
+  const targetLearningActive = Boolean(learning?.learning_mode !== false && learning)
 
   const downtimeRows = buildDowntimeRows(pareto, openRow, pauseSeconds)
   const scrapRows = groupParetoRows(pareto?.scrap_by_reason || [], { valueKey: 'quantity' })
@@ -291,6 +322,15 @@ export default function OperatorCockpit({
     ? '0 scrap — 100% first-pass'
     : '0 scrap recorded'
 
+  const [shiftToastDismissed, setShiftToastDismissed] = useState(false)
+  const clearShiftNotice = useCallback(() => {
+    setShiftToastDismissed(true)
+    shiftProps?.onClearNotice?.()
+  }, [shiftProps])
+  const shiftNoticeMessage = shiftProps?.notice && !shiftToastDismissed ? shiftProps.notice : ''
+  useEffect(() => {
+    if (shiftProps?.notice) setShiftToastDismissed(false)
+  }, [shiftProps?.notice])
   const runMinutes = totals ? Math.floor(totals.net / 60) : 0
   const goodLogged = quality?.first_pass_good ?? goodQty
   const scrapLogged = (quality?.first_pass_scrap || 0) + (quality?.rework_scrap || 0)
@@ -311,6 +351,7 @@ export default function OperatorCockpit({
           learning={learning}
           blocked={blocked}
           reworkSeconds={reworkSeconds}
+          hideLearningPill={targetLearningActive}
           onReworkTimeStart={() => onReworkTime('/learning/rework-time/start/')}
           onReworkTimeEnd={() => onReworkTime('/learning/rework-time/end/')}
           shiftProps={shiftProps}
@@ -361,6 +402,7 @@ export default function OperatorCockpit({
         learning={learning}
         blocked={blocked}
         reworkSeconds={reworkSeconds}
+        hideLearningPill={targetLearningActive}
         onReworkTimeStart={() => onReworkTime('/learning/rework-time/start/')}
         onReworkTimeEnd={() => onReworkTime('/learning/rework-time/end/')}
         shiftProps={shiftProps}
@@ -368,14 +410,29 @@ export default function OperatorCockpit({
         onHistory={() => onTab('history')}
         onRefresh={onRefresh}
       />
-      {shiftProps?.notice && (
-        <p className="op-cockpit-alert" role="status">{shiftProps.notice}</p>
-      )}
+      <CockpitShiftToast message={shiftNoticeMessage} onDismiss={clearShiftNotice} />
       {shiftProps?.coverage?.unattended && job.status !== 'COMPLETED'
         && shiftProps.coverage.job?.status !== 'COMPLETED' && (
-        <p className="op-cockpit-alert" role="status">
-          Unattended production. No operator has joined {shiftProps.coverage.job?.job_number || job.job_number}.
-        </p>
+        <div className="op-cockpit-alert op-cockpit-alert-unattended" role="status">
+          <span>
+            Unattended production. No operator has joined
+            {' '}
+            {shiftProps.coverage.job?.job_number || job.job_number}.
+          </span>
+          {shiftProps.onJoinJob && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline-dark"
+              className="op-cockpit-alert-join"
+              disabled={shiftProps.busy}
+              onClick={() => shiftProps.onJoinJob()}
+              data-testid="join-shift-alert"
+            >
+              Join shift
+            </Button>
+          )}
+        </div>
       )}
       {quality && job.processed_total > 0 && (
         <div className="visually-hidden" aria-hidden="true">
@@ -428,48 +485,76 @@ export default function OperatorCockpit({
                 </span>
               </p>
             </article>
-            <article className="op-cockpit-card op-cockpit-oee" data-testid="run-performance-panel">
-              <OeeCell
-                title="OEE"
-                factor={performance?.oee}
-                caption="A × P × Q"
-                emphasized
-                testId="run-oee"
-              />
-              <OeeCell
-                title="Availability"
-                factor={performance?.availability}
-                caption={countText(
-                  performance?.availability?.operating_minutes,
-                  performance?.availability?.planned_minutes,
-                  'min run',
-                ) || 'run / planned mins'}
-                testId="run-availability"
-              />
-              <OeeCell
-                title="Performance"
-                factor={performance?.performance}
-                caption={countText(
-                  performance?.performance?.ideal_minutes,
-                  performance?.performance?.operating_minutes,
-                  'min',
-                ) || 'vs standard rate'}
-                testId="run-performance"
-              />
-              <OeeCell
-                title="Quality"
-                factor={performance?.quality}
-                caption={qualityUnitCaption(performance?.quality, bars?.quality, uom, quality) || 'good of processed'}
-                testId="run-quality"
-              />
-              {performanceFailed && !performance && (
-                <p className="op-cockpit-oee-missing">Not available</p>
-              )}
-            </article>
+            {targetLearningActive ? (
+              <div className="op-cockpit-row-a-side">
+                <TargetLearningCard
+                  learning={learning}
+                  blocked={blocked}
+                  reworkSeconds={reworkSeconds}
+                  onReworkTimeStart={() => onReworkTime('/learning/rework-time/start/')}
+                  onReworkTimeEnd={() => onReworkTime('/learning/rework-time/end/')}
+                />
+                <article
+                  className="op-cockpit-card op-cockpit-quality-only"
+                  data-testid="run-performance-panel"
+                >
+                  <OeeCell
+                    title="Quality"
+                    factor={performance?.quality}
+                    caption={qualityUnitCaption(performance?.quality, bars?.quality, uom, quality) || 'good of processed'}
+                    testId="run-quality"
+                  />
+                </article>
+              </div>
+            ) : (
+              <article className="op-cockpit-card op-cockpit-oee" data-testid="run-performance-panel">
+                <OeeCell
+                  title="OEE"
+                  factor={performance?.oee}
+                  caption="A × P × Q"
+                  emphasized
+                  testId="run-oee"
+                />
+                <OeeCell
+                  title="Availability"
+                  factor={performance?.availability}
+                  caption={countText(
+                    performance?.availability?.operating_minutes,
+                    performance?.availability?.planned_minutes,
+                    'min run',
+                  ) || 'run / planned mins'}
+                  testId="run-availability"
+                />
+                <OeeCell
+                  title="Performance"
+                  factor={performance?.performance}
+                  caption={countText(
+                    performance?.performance?.ideal_minutes,
+                    performance?.performance?.operating_minutes,
+                    'min',
+                  ) || 'vs standard rate'}
+                  testId="run-performance"
+                />
+                <OeeCell
+                  title="Quality"
+                  factor={performance?.quality}
+                  caption={qualityUnitCaption(performance?.quality, bars?.quality, uom, quality) || 'good of processed'}
+                  testId="run-quality"
+                />
+                {performanceFailed && !performance && (
+                  <p className="op-cockpit-oee-missing">Not available</p>
+                )}
+              </article>
+            )}
           </div>
           <div className="op-cockpit-row-b">
             {performance ? (
-              <CockpitEtaTrack result={performance} liveRefreshing={performanceLiveRefreshing} />
+              <CockpitEtaTrack
+                result={performance}
+                liveRefreshing={performanceLiveRefreshing}
+                unit={uom}
+                learningCardActive={targetLearningActive}
+              />
             ) : (
               <section className="op-cockpit-eta is-empty"><p>ETA not available</p></section>
             )}
@@ -594,8 +679,8 @@ export default function OperatorCockpit({
 
 function CommandBar({
   job, mode, pauseSeconds, stationName, stationCode, canConfigure, onChangeStation, onBack,
-  learning, blocked, reworkSeconds, onReworkTimeStart, onReworkTimeEnd, shiftProps, historyCount,
-  onHistory, historyActive, onRefresh,
+  learning, blocked, reworkSeconds, hideLearningPill, onReworkTimeStart, onReworkTimeEnd, shiftProps,
+  historyCount, onHistory, historyActive, onRefresh,
 }) {
   return (
     <header className="op-cockpit-command" data-testid="cockpit-command-bar">
@@ -631,6 +716,7 @@ function CommandBar({
           learning={learning}
           blocked={blocked}
           reworkSeconds={reworkSeconds}
+          hideLearningPill={hideLearningPill}
           onReworkTimeStart={onReworkTimeStart}
           onReworkTimeEnd={onReworkTimeEnd}
         />

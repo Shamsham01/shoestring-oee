@@ -282,7 +282,8 @@ export default function ScanDraft({
               <Button
                 key={key}
                 type="button"
-                variant="outline-dark"
+                variant="outline-secondary"
+                className="op-pad-key"
                 onClick={() => setDigits((current) => press(current, key))}
               >
                 {key === 'clear' ? 'Clear' : key === 'back' ? 'Delete' : key}

@@ -13,6 +13,7 @@ from apps.standards.models import (
     StandardVersion,
 )
 from apps.standards.validity import observation_is_valid, rolling_for, valid_count
+from engines import learning as learning_engine
 from engines.learning import ONE, TWO_OR_MORE, UNSTAFFED
 
 
@@ -36,7 +37,7 @@ def job_status(job: ProductionJob) -> dict:
         open_rework = open_row is not None
         if open_row is not None:
             rework_started_at = open_row.started_at.isoformat()
-    return {
+    body = {
         "learning_mode": approved is None,
         "valid_observations": count,
         "min_observations": settings.LEARNING_MIN_OBSERVATIONS,
@@ -45,6 +46,38 @@ def job_status(job: ProductionJob) -> dict:
         "open_rework": open_rework,
         "rework_started_at": rework_started_at,
     }
+    body.update(_exclusion_feedback(job))
+    return body
+
+
+def _exclusion_feedback(job: ProductionJob) -> dict:
+    """Recent invalid observations for this job (lightweight, optional fields)."""
+    rows = list(
+        CycleTimeObservation.objects.filter(job_id=job.id)
+        .order_by("-occurred_at", "-slice_index")[:30])
+    excluded = 0
+    flag_counts: dict[str, int] = {}
+    latest_flags: list[str] = []
+    for row in rows:
+        if observation_is_valid(row):
+            continue
+        excluded += 1
+        if not latest_flags:
+            latest_flags = [
+                flag for flag in (row.flags or [])
+                if flag in learning_engine.EXCLUSION_FLAGS
+            ]
+        for flag in row.flags or []:
+            if flag in learning_engine.EXCLUSION_FLAGS:
+                flag_counts[flag] = flag_counts.get(flag, 0) + 1
+    if excluded < 1:
+        return {}
+    payload: dict = {"excluded_observations": excluded}
+    if latest_flags:
+        payload["latest_exclusion_flags"] = latest_flags
+    if flag_counts:
+        payload["exclusion_flag_counts"] = flag_counts
+    return payload
 
 
 def review_board(*, workstation_id=None, area_id=None) -> dict:

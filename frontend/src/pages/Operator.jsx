@@ -952,6 +952,8 @@ export default function Operator() {
                 onReconcile: reconcileParticipation,
                 onRetrySuggestion: () => suggestionQuery.refetch(),
                 onRetryCoverage: () => coverageQuery.refetch(),
+                onJoinJob: job ? () => ensureParticipationForJob(job) : undefined,
+                onClearNotice: () => setShiftNotice(''),
               }}
             />
           )}
@@ -1839,7 +1841,7 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       </dl>
       <div className="op-pad op-pad-compact">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'].map((key) => (
-          <Button key={key} type="button" variant="outline-secondary" onClick={() => press(key)}>
+          <Button key={key} type="button" variant="outline-secondary" className="op-pad-key" onClick={() => press(key)}>
             {key === 'clear' ? 'Clear' : key === 'back' ? 'Delete' : key}
           </Button>
         ))}
