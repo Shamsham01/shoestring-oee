@@ -223,7 +223,13 @@ export async function startJob(page) {
   await expect(starter).toBeEnabled({ timeout: 15_000 })
   await starter.click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })
-  await expect(dialog.or(pause)).toBeVisible()
+  // A suspended cockpit leaves Report downtime on screen, disabled, while the
+  // switch dialog is open. Waiting on the combined locator fails because both
+  // match. Either the dialog appears, or downtime becomes usable.
+  await expect.poll(async () => (
+    await dialog.isVisible().catch(() => false)
+    || await pause.isEnabled().catch(() => false)
+  ), { timeout: 15_000 }).toBe(true)
   if (await dialog.isVisible()) {
     await page.locator('dialog').getByRole('button', { name: /^Start / }).click()
   }
