@@ -836,7 +836,7 @@ export default function Operator() {
                 {stationQuery.isPending && !detail && <Loading label="Loading workstation" />}
                 {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
                 {detail && (
-                  searchOpen && !selectedId ? (
+                  searchOpen ? (
               <JobSearch
                 search={search}
                 onSearch={setSearch}
