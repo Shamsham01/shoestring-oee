@@ -398,3 +398,33 @@ class ManualScheduleEntry(models.Model):
 
     def __str__(self):
         return f"{self.schedule_id} #{self.position}"
+
+
+class LocationMessage(models.Model):
+    """Shop-floor notes and handover messages scoped to one workstation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workstation = models.ForeignKey(
+        Station, on_delete=models.CASCADE, related_name="location_messages")
+    job = models.ForeignKey(
+        ProductionJob, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="location_messages")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="location_messages")
+    body = models.TextField(blank=True, default="")
+    image_path = models.CharField(max_length=512, blank=True, default="")
+    image_width = models.PositiveIntegerField(null=True, blank=True)
+    image_height = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["workstation", "-created_at"],
+                name="jobs_locati_worksta_4c9293_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.workstation_id} @ {self.created_at:%Y-%m-%d %H:%M}"

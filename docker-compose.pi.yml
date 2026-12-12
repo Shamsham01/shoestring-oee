@@ -41,6 +41,8 @@ services:
 
   backend:
     mem_limit: 320m
+    volumes:
+      - media:/app/media
     environment:
       GUNICORN_WORKERS: "1"
       GUNICORN_THREADS: "2"

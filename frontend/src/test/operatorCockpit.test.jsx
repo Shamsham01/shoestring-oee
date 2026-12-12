@@ -1,10 +1,27 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import OperatorCockpit from '../operator/OperatorCockpit'
 import { qualityUnitCaption } from '../operator/words'
 import { computeRaceMetrics } from '../operator/runPerformanceRace'
 
 const noop = () => {}
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async (url) => {
+    if (String(url).includes('/workstations/') && String(url).includes('/chat/')) {
+      return {
+        ok: true,
+        json: async () => ({ messages: [] }),
+      }
+    }
+    return { ok: false, json: async () => null }
+  }))
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 function baseJob(overrides = {}) {
   return {
@@ -118,9 +135,15 @@ function renderCockpit(overrides = {}) {
     performanceLiveRefreshing: false,
     shiftProps: {},
     historyCount: 1,
+    workstationId: 'ws-1',
     ...overrides,
   }
-  return render(<OperatorCockpit {...props} />)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <OperatorCockpit {...props} />
+    </QueryClientProvider>,
+  )
 }
 
 describe('qualityUnitCaption', () => {
@@ -139,12 +162,10 @@ describe('qualityUnitCaption', () => {
 })
 
 describe('OperatorCockpit', () => {
-  it('shows quality and latest events with real unit counts', () => {
+  it('shows quality and location chat with real unit counts', () => {
     renderCockpit()
     expect(screen.getByTestId('run-quality')).toHaveTextContent('100 of 100 pcs')
-    expect(screen.queryByText('No events yet')).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Latest events' }).closest('section'))
-      .toHaveTextContent('Quantity recorded')
+    expect(screen.getByRole('heading', { name: 'Location Chat' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Job progress' })).toBeInTheDocument()
   })
 
