@@ -59,7 +59,7 @@ const JOBS = {
     planned_quantity: 6,
     current_planned_quantity: 8,
     processed_total: 4,
-    status: 'RUNNING',
+    status: 'SUSPENDED',
   }],
 }
 
@@ -144,6 +144,7 @@ describe('production orders screen', () => {
     expect(screen.getByTestId('order-outstanding')).toHaveTextContent('8')
     expect(screen.getByTestId('order-jobs-table')).toBeInTheDocument()
     expect(screen.getByRole('cell', { name: 'ST-01' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Split remaining plan' })).toBeInTheDocument()
 
     await user.clear(screen.getByTestId('revise-quantity'))
     await user.type(screen.getByTestId('revise-quantity'), '14')

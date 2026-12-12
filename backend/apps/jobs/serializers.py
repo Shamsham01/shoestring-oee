@@ -63,6 +63,15 @@ class RevisePlanSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=200)
 
 
+class SplitJobSerializer(serializers.Serializer):
+    """Split remaining plan. Quantity and workstation default in the service."""
+
+    reason = serializers.CharField(max_length=200)
+    split_quantity = serializers.IntegerField(
+        required=False, allow_null=True, validators=[_whole_number])
+    target_workstation_id = serializers.UUIDField(required=False, allow_null=True)
+
+
 class StartSerializer(serializers.Serializer):
     station = serializers.UUIDField(required=False)
     workstation_id = serializers.UUIDField(required=False)

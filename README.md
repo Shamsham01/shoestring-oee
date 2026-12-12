@@ -18,7 +18,7 @@ and for the [Digital Shoestring](https://www.digitalshoestring.net/) ecosystem.
 | Reporting | Signed-in CSV export and `manage.py export`; [Power BI guide](docs/16-power-bi.md). Database port not published |
 | Deployment | Docker Compose on amd64/arm64; Pi pilot profile in [docs/12](docs/12-raspberry-pi-pilot.md) |
 
-Not in the default install: MQTT sensor downtime, Grafana, schedule CSV import (planned M2b), job transfer/split, React shift-calendar admin, and ERP connectors. The requirements baseline is [docs/07](docs/07-manufacturing-requirements.md). Remaining roadmap items are in [docs/15](docs/15-remaining-development-roadmap.md).
+Not in the default install: MQTT sensor downtime, Grafana, Excel schedule import, React shift-calendar admin, and ERP connectors. Schedule CSV import, transfer of a suspended job, and split of remaining plan are implemented. The requirements baseline is [docs/07](docs/07-manufacturing-requirements.md). Remaining roadmap items are in [docs/15](docs/15-remaining-development-roadmap.md).
 
 ## What is here
 

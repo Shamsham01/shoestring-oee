@@ -11,6 +11,7 @@ import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
 import ScheduleImport from './ScheduleImport'
+import SplitJobModal from './SplitJobModal'
 import TransferJobModal from './TransferJobModal'
 import '../styles/admin.css'
 
@@ -22,6 +23,16 @@ function statusTone(status) {
 
 function formatProduct(order) {
   return `${order.product_code} — ${order.product_name}`
+}
+
+function splitEligible(job) {
+  const planned = Number(job.current_planned_quantity)
+  const processed = Number(job.processed_total)
+  const remaining = planned - processed
+  if (!Number.isFinite(remaining) || remaining <= 0 || job.status === 'COMPLETED') return false
+  if (job.status === 'NOT_STARTED') return processed === 0 && planned > 1
+  if (job.status === 'SUSPENDED' || job.status === 'IN_PROGRESS') return processed > 0
+  return false
 }
 
 function CreateOrderModal({ show, onHide, products, onCreated }) {
@@ -315,7 +326,9 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
   const canTransfer = hasAnyRole(user, [
     ROLES.OPERATOR, ROLES.SUPERVISOR, ROLES.ADMINISTRATOR,
   ])
+  const canSplit = hasAnyRole(user, [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR])
   const [transferJob, setTransferJob] = useState(null)
+  const [splitJob, setSplitJob] = useState(null)
   const detail = useQuery({
     queryKey: ['order', orderId],
     queryFn: ({ signal }) => api.order(orderId, signal),
@@ -400,8 +413,8 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
                             <th scope="col">Workstation</th>
                             <th scope="col">Planned</th>
                             <th scope="col">Processed</th>
-                            {canTransfer && (
-                              <th scope="col"><span className="visually-hidden">Transfer</span></th>
+                            {(canTransfer || canSplit) && (
+                              <th scope="col"><span className="visually-hidden">Actions</span></th>
                             )}
                           </tr>
                         </thead>
@@ -417,18 +430,30 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
                               <td className="ss-mono">
                                 {quantityWithUnit(job.processed_total, unitLabel(job))}
                               </td>
-                              {canTransfer && (
+                              {(canTransfer || canSplit) && (
                                 <td>
-                                  {job.status === 'SUSPENDED' && (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline-primary"
-                                      onClick={() => setTransferJob(job)}
-                                    >
-                                      Transfer / Resume at workstation
-                                    </Button>
-                                  )}
+                                  <div className="d-flex flex-column gap-2">
+                                    {canTransfer && job.status === 'SUSPENDED' && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline-primary"
+                                        onClick={() => setTransferJob(job)}
+                                      >
+                                        Transfer / Resume at workstation
+                                      </Button>
+                                    )}
+                                    {canSplit && splitEligible(job) && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline-primary"
+                                        onClick={() => setSplitJob(job)}
+                                      >
+                                        Split remaining plan
+                                      </Button>
+                                    )}
+                                  </div>
                                 </td>
                               )}
                             </tr>
@@ -447,6 +472,15 @@ function OrderDetail({ orderId, onClose, onUpdated }) {
           show={Boolean(transferJob)}
           onHide={() => setTransferJob(null)}
           onTransferred={() => {
+            client.invalidateQueries({ queryKey: ['order-jobs', orderId] })
+            client.invalidateQueries({ queryKey: ['order', orderId] })
+          }}
+        />
+        <SplitJobModal
+          job={splitJob}
+          show={Boolean(splitJob)}
+          onHide={() => setSplitJob(null)}
+          onSplit={() => {
             client.invalidateQueries({ queryKey: ['order-jobs', orderId] })
             client.invalidateQueries({ queryKey: ['order', orderId] })
           }}

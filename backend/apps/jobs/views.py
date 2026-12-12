@@ -33,6 +33,7 @@ from apps.jobs.serializers import (
     RevisePlanSerializer,
     ScanCreateSerializer,
     SessionSerializer,
+    SplitJobSerializer,
     StartSerializer,
     StationDetailSerializer,
     StationSerializer,
@@ -46,6 +47,7 @@ from apps.jobs.services import (
     resume_job,
     revise_job_plan,
     set_pause_reason,
+    split_remaining_plan,
     start_job,
     suspend_job,
 )
@@ -578,6 +580,43 @@ class JobPlanRevisionView(_Production):
                 "previous_quantity": event.payload.get("previous_quantity"),
                 "quantity": event.payload.get("planned_quantity"),
                 "reason": event.payload.get("reason"),
+                "occurred_at": event.occurred_at,
+                "recorded_by": event.recorded_by_id,
+            },
+        }, status=201 if result.created else 200)
+        if not result.created:
+            response["Idempotent-Replayed"] = "true"
+        return response
+
+
+class JobSplitView(_Production):
+    """Split remaining plan. Role check matches plan revision: supervisor or administrator."""
+
+    @extend_schema(summary="Split remaining planned quantity onto a new job",
+                   request=SplitJobSerializer)
+    def post(self, request, job_id):
+        data = _object(request, SplitJobSerializer().fields)
+        if "split_quantity" in data:
+            _json_int(data, "split_quantity", allow_none=True)
+        fields = _validated(SplitJobSerializer, data)
+        result = split_remaining_plan(
+            actor=_actor(request), idempotency_key=_key(request), job_id=job_id,
+            reason=fields["reason"], split_quantity=fields.get("split_quantity"),
+            target_workstation_id=fields.get("target_workstation_id"))
+        source = ProductionJob.objects.select_related(*_JOB_WITH).get(pk=result.source_job.pk)
+        created = ProductionJob.objects.select_related(*_JOB_WITH).get(pk=result.job.pk)
+        event = result.events[0]
+        response = Response({
+            "source_job": _job_data(source),
+            "job": _job_data(created),
+            "revision": {
+                "event_id": event.id,
+                "previous_quantity": event.payload.get("previous_quantity"),
+                "quantity": event.payload.get("planned_quantity"),
+                "reason": event.payload.get("reason"),
+                "split_quantity": event.payload.get("split_quantity"),
+                "split_job_id": event.payload.get("split_job_id"),
+                "split_job_number": event.payload.get("split_job_number"),
                 "occurred_at": event.occurred_at,
                 "recorded_by": event.recorded_by_id,
             },

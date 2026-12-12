@@ -106,6 +106,16 @@ class CommandResult:
     events: tuple
 
 
+@dataclass(frozen=True)
+class SplitResult:
+    """The source job, revised down, and the new job that holds the split quantity."""
+
+    created: bool
+    source_job: ProductionJob
+    job: ProductionJob
+    events: tuple
+
+
 def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
                product_id, operation_id, quantity_mode, planned_quantity=None,
                station_id=None, cell_id=None, external_reference: str = "",
@@ -287,6 +297,235 @@ def revise_job_plan(*, actor: Actor, idempotency_key: str, job_id, quantity, rea
                            code="plan_exceeds_order", status_code=409) from exc
         raise
     return CommandResult(created=result.created, job=job, session=None, events=(result.event,))
+
+
+def split_remaining_plan(*, actor: Actor, idempotency_key: str, job_id, reason: str,
+                         split_quantity=None, target_workstation_id=None, now=None
+                         ) -> SplitResult:
+    """Move remaining planned quantity onto a new job.
+
+    The source job's current plan falls by ``split_quantity`` through one
+    ``PLAN_REVISED`` event, the same revision record as ``revise_job_plan``.
+    The original planned-quantity column stays. The new job is ``NOT_STARTED``
+    with processed quantity 0. Scrap, rework, quality events, and production
+    time stay on the source and are not copied. There is no merge.
+
+    Allowed: a ``SUSPENDED`` or ``IN_PROGRESS`` job with processed quantity > 0
+    and remaining quantity > 0 (a full split sets the source plan to the
+    processed quantity), or a partial split of ``NOT_STARTED`` so the source
+    keeps at least 1.
+
+    Refused: ``COMPLETED`` (``split_not_allowed``), remaining <= 0
+    (``nothing_to_split``), a full split of ``NOT_STARTED``, and a suspended
+    or in-progress job that has not processed anything.
+
+    ``split_quantity`` defaults to the full remainder. ``target_workstation_id``
+    defaults to the source workstation and must be active at the same site.
+    Supervisors and administrators only, the same roles as plan revision.
+    The same idempotency key stores one source revision and one new job.
+    """
+    _require_actor(actor)
+    if not actor.has_role("supervisor", "administrator"):
+        raise ApiError("You are not allowed to split a planned quantity.",
+                       code="permission_denied", status_code=403)
+    key = _check_key(idempotency_key)
+    job_id = _uuid(job_id, "job")
+    if not isinstance(reason, str) or any(ord(char) < 32 for char in reason):
+        raise _invalid("A reason is required.", field="reason")
+    why = reason.strip()
+    if not why or len(why) > 200:
+        raise _invalid("A reason is required.", field="reason")
+    if split_quantity is not None and (
+            type(split_quantity) is not int or not 1 <= split_quantity <= 2_147_483_647):
+        raise _invalid("Split quantity must be a whole number of at least 1.",
+                       field="split_quantity")
+    if target_workstation_id in (None, ""):
+        target_workstation_id = None
+    else:
+        target_workstation_id = _uuid(target_workstation_id, "target_workstation_id")
+    fingerprint = _request_fingerprint("split_remaining_plan", actor, {
+        "job_id": str(job_id),
+        "reason": why,
+        "split_quantity": split_quantity,
+        "target_workstation_id": (
+            None if target_workstation_id is None else str(target_workstation_id)),
+    })
+    replay = _split_replay(key, fingerprint)
+    if replay is not None:
+        return replay
+    if not ProductionJob.objects.filter(pk=job_id).exists():
+        raise ApiError("Unknown job.", code="not_found", status_code=404, details={"field": "job"})
+    order_id = ProductionJob.objects.filter(pk=job_id).values_list("order_id", flat=True).get()
+    try:
+        with transaction.atomic():
+            from apps.orders.services import lock_order_for_job, lock_order_jobs
+            if order_id is not None:
+                lock_order_for_job(order_id)
+                lock_order_jobs(order_id)
+            _lock_jobs([job_id])
+            replay = _split_replay(key, fingerprint)
+            if replay is not None:
+                return replay
+            job = ProductionJob.objects.select_related(
+                "site", "product", "operation", "station", "cell", "quality_policy", "order",
+            ).get(pk=job_id)
+            state = JobState.objects.get(job_id=job.pk)
+            quantity, new_plan = _split_amount(state, split_quantity)
+            station = _split_workstation(job, target_workstation_id)
+            number = _split_job_number(job.site_id, job.job_number)
+            new_id = uuid.uuid4()
+            moment = now or timezone.now()
+            if moment.tzinfo is None:
+                raise _invalid("The server clock must be timezone-aware.", field="occurred_at")
+            result = record_event(
+                idempotency_key=key, event_type="PLAN_REVISED", schema_version=1,
+                occurred_at=moment, source="SUPERVISOR_UI", site=job.site,
+                recorded_by=actor.user, job=job, product=job.product, operation=job.operation,
+                payload={
+                    "planned_quantity": new_plan,
+                    "previous_quantity": state.current_planned_quantity,
+                    "reason": why,
+                    "command_fingerprint": fingerprint,
+                    "split_quantity": quantity,
+                    "split_job_id": str(new_id),
+                    "split_job_number": number,
+                    "target_workstation_id": str(station.pk),
+                })
+            if not result.created:
+                raise IdempotencyConflict(details={"event_id": str(result.event.id)})
+            new_job = ProductionJob.objects.create(
+                id=new_id, site_id=job.site_id, job_number=number, product=job.product,
+                operation=job.operation, station=station, cell=job.cell, order=job.order,
+                quantity_mode=job.quantity_mode, planned_quantity=quantity,
+                external_reference="", creation_key=key, creation_fingerprint=fingerprint,
+                scan_identity="", quality_policy=job.quality_policy)
+            if job.order_id is not None:
+                from apps.orders.quantities import allocated_and_processed
+                allocated, _processed = allocated_and_processed(job.order_id)
+                if allocated > job.order.current_planned_quantity:
+                    raise ApiError(
+                        "The jobs would be planned for more than the order.",
+                        code="plan_exceeds_order", status_code=409,
+                        details={
+                            "allocated": allocated,
+                            "order_plan": job.order.current_planned_quantity,
+                        })
+    except IntegrityError as exc:
+        message = str(exc)
+        if "already processed" in message or "below the quantity already processed" in message:
+            raise ApiError(
+                "The planned quantity cannot be below the quantity already processed.",
+                code="plan_below_processed", status_code=409) from exc
+        if "more than the order" in message:
+            raise ApiError("The jobs would be planned for more than the order.",
+                           code="plan_exceeds_order", status_code=409) from exc
+        constraint = _constraint_name(exc)
+        if constraint == _CREATION_CONSTRAINT:
+            replay = _split_replay(key, fingerprint)
+            if replay is not None:
+                return replay
+        if constraint == _JOB_NUMBER_CONSTRAINT:
+            raise ApiError("A job with this number already exists at the site.",
+                           code="job_number_exists", status_code=409) from exc
+        raise
+    return SplitResult(created=True, source_job=job, job=new_job, events=(result.event,))
+
+
+def _split_amount(state, requested):
+    """The quantity to move, and the source job's new current plan."""
+    planned = state.current_planned_quantity
+    processed = state.processed_total
+    remaining = planned - processed
+    if state.status == JobStatus.COMPLETED:
+        raise ApiError("A completed job cannot be split.", code="split_not_allowed",
+                       status_code=409, details={"status": state.status, "remaining": remaining})
+    if remaining <= 0:
+        raise ApiError("This job has no remaining planned quantity to split.",
+                       code="nothing_to_split", status_code=409,
+                       details={"remaining": remaining, "processed": processed, "planned": planned})
+    quantity = remaining if requested is None else requested
+    if quantity > remaining:
+        raise ApiError(
+            "The split quantity cannot be more than the remaining planned quantity.",
+            code="split_quantity_invalid", status_code=409,
+            details={"remaining": remaining, "split_quantity": quantity})
+    full = quantity == remaining
+    if state.status == JobStatus.NOT_STARTED:
+        if processed != 0 or full:
+            raise ApiError(
+                "A job that has not started can only split part of its plan. "
+                "The source job keeps at least 1.",
+                code="split_not_allowed", status_code=409,
+                details={"status": state.status, "remaining": remaining,
+                         "split_quantity": quantity})
+    elif state.status in (JobStatus.SUSPENDED, JobStatus.IN_PROGRESS):
+        if processed <= 0:
+            raise ApiError(
+                "Split a suspended or in-progress job only after it has processed quantity.",
+                code="split_not_allowed", status_code=409,
+                details={"status": state.status, "processed": processed})
+    else:
+        raise ApiError("This job cannot be split.", code="split_not_allowed", status_code=409,
+                       details={"status": state.status})
+    new_plan = planned - quantity
+    if new_plan < 1 or new_plan < processed:
+        raise ApiError(
+            "The planned quantity cannot be below the quantity already processed.",
+            code="plan_below_processed", status_code=409,
+            details={"processed": processed, "quantity": new_plan})
+    return quantity, new_plan
+
+
+def _split_workstation(job, target_id):
+    """Active workstation at the job's site. Omitted means the source workstation."""
+    if target_id is None:
+        station = job.station
+        if station is None:
+            raise _invalid("Choose a workstation for the new job.", field="target_workstation_id")
+    else:
+        station = Station.objects.filter(pk=target_id).first()
+        if station is None:
+            raise ApiError("Unknown workstation.", code="not_found", status_code=404,
+                           details={"field": "target_workstation_id"})
+    if not station.is_active:
+        raise ApiError("That workstation is not active.", code="workstation_inactive",
+                       status_code=400, details={"field": "target_workstation_id"})
+    if station.site_id != job.site_id:
+        raise ApiError("That workstation is not at this job's site.",
+                       code="workstation_not_authorised", status_code=403,
+                       details={"field": "target_workstation_id"})
+    return station
+
+
+def _split_job_number(site_id, source_number):
+    stem = source_number.strip() or "JOB"
+    for number in range(1, 1001):
+        suffix = f"-S{number}"
+        candidate = f"{stem[:64 - len(suffix)]}{suffix}"
+        if not ProductionJob.objects.filter(site_id=site_id, job_number=candidate).exists():
+            return candidate
+    raise ApiError("Could not allocate a job number.", code="validation_error", status_code=409,
+                   details={"field": "job_number"})
+
+
+def _split_replay(key, fingerprint):
+    event = (ProductionEvent.objects.filter(idempotency_key=key)
+             .select_related("job").first())
+    created = ProductionJob.objects.filter(creation_key=key).first()
+    if event is None and created is None:
+        return None
+    payload = (event.payload or {}) if event is not None else {}
+    if (event is None or created is None or event.event_type != "PLAN_REVISED"
+            or payload.get("command_fingerprint") != fingerprint
+            or created.creation_fingerprint != fingerprint
+            or payload.get("split_job_id") != str(created.pk)):
+        details = {}
+        if event is not None:
+            details["event_id"] = str(event.id)
+        if created is not None:
+            details["job_id"] = str(created.id)
+        raise IdempotencyConflict(details=details or None)
+    return SplitResult(created=False, source_job=event.job, job=created, events=(event,))
 
 
 def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
