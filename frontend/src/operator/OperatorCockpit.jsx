@@ -672,7 +672,7 @@ export default function OperatorCockpit({
               </Button>
             )}
             {mode === 'suspended' && (
-              <p className="op-cockpit-suspend-hint">Start this job to resume it. Recorded quantity stays with the job.</p>
+              <p className="op-cockpit-suspend-hint">This job is suspended. Recorded time stays as it was until the job is started again. Start this job to resume it. The quantity already recorded stays with it.</p>
             )}
             <div className="op-cockpit-action-grid">
               {mode === 'paused' ? (
@@ -795,7 +795,7 @@ function CommandBar({
           variant="outline-secondary"
           className="op-cockpit-pill"
           onClick={onHistory}
-          aria-label="History"
+          aria-label={historyActive ? 'Back to work' : 'History'}
         >
           {historyActive ? 'Back to work' : `History (${historyCount ?? 0})`}
         </Button>

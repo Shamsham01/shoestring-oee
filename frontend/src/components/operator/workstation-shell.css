@@ -116,9 +116,16 @@
 .op-ws-header .op-shift-bar-hint {
   position: absolute;
   top: calc(100% + 4px);
-  left: 14px;
+  right: 14px;
+  left: auto;
   z-index: 3;
-  max-width: min(36rem, calc(100% - 28px));
+  max-width: min(22rem, calc(100% - 28px));
+  pointer-events: none;
+}
+
+.op-ws-header .op-shift-alert :where(button, a),
+.op-ws-header .op-shift-bar-hint :where(button, a) {
+  pointer-events: auto;
 }
 
 .op-ws-header .slide-switcher {

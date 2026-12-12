@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { asOperator, jobCard } from '../lib/operator.js'
+import { asOperator, jobCard, leaveJob } from '../lib/operator.js'
 
 test('a scan selects the job and does not start it', async ({ page }) => {
   const starts = []
@@ -12,7 +12,7 @@ test('a scan selects the job and does not start it', async ({ page }) => {
   await box.press('Enter')
   await expect(page.getByRole('heading', { level: 2, name: 'E2E-SCAN' })).toBeVisible()
   await expect(page.getByText('Not started')).toBeVisible()
-  await page.getByRole('button', { name: 'All jobs' }).click()
+  await leaveJob(page)
   await page.locator('#scan-job').fill('NO-SUCH-JOB')
   await page.locator('#scan-job').press('Enter')
   await expect(page.getByText('Nothing matches NO-SUCH-JOB. Choose the product from the catalogue.')).toBeVisible()

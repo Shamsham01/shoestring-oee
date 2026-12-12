@@ -100,7 +100,18 @@ export async function openWorkTab(page) {
     await back.click()
     return
   }
-  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  const work = page.getByRole('button', { name: 'Work', exact: true })
+  if (await work.isVisible().catch(() => false)) await work.click()
+}
+
+/** Leave the open job for the jobs list. The cockpit uses the Jobs & Schedule tab. */
+export async function leaveJob(page) {
+  const cockpit = page.getByTestId('cockpit-command-bar')
+  if (await cockpit.isVisible().catch(() => false)) {
+    await page.getByRole('tab', { name: 'Jobs & Schedule' }).click()
+    return
+  }
+  await page.getByRole('button', { name: 'All jobs' }).click()
 }
 
 /** End an open downtime stop (cockpit or legacy job panel). */
@@ -207,8 +218,15 @@ export async function ensureShiftStarted(page) {
 }
 
 export async function startJob(page) {
+  const resume = page.getByRole('button', { name: 'Resume job' })
+  if (await resume.isVisible().catch(() => false)) {
+    await expect(resume).toBeEnabled({ timeout: 15_000 })
+    await resume.click()
+    await expect(page.getByRole('button', { name: 'Report downtime' })).toBeEnabled()
+    return
+  }
   const pause = page.getByRole('button', { name: 'Report downtime' })
-  if (await pause.isVisible().catch(() => false)) return
+  if (await pause.isVisible().catch(() => false) && await pause.isEnabled().catch(() => false)) return
 
   await ensureShiftStarted(page)
   const start = page.getByRole('button', { name: 'Start', exact: true })

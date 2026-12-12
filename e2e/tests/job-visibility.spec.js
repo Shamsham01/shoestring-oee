@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { jobFacts } from '../lib/stack.js'
 import {
-  asOperator, findJob, jobCard, openJobHistory, saveQuantity, startJob,
+  asOperator, findJob, jobCard, leaveJob, openJobHistory, saveQuantity, startJob,
 } from '../lib/operator.js'
 
 test('active, suspended and completed jobs stay searchable', async ({ page, request }) => {
@@ -33,7 +33,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await expect(page.getByText('Start this job to resume it.')).toBeVisible()
   expect(jobFacts('E2E-OTHER').status).toBe('SUSPENDED')
 
-  await page.getByRole('button', { name: 'All jobs' }).click()
+  await leaveJob(page)
   await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-OTHER')
   const held = jobCard(page, 'E2E-OTHER')

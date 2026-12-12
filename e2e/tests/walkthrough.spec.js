@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { jobFacts, repoRoot } from '../lib/stack.js'
 import {
-  asOperator, commandBar, expectProgress, expectRunOeeNotReady, findJob, jobCard, openJobHistory,
+  asOperator, commandBar, expectProgress, expectRunOeeNotReady, findJob, jobCard, leaveJob, openJobHistory,
   resumeProduction, saveQuantity, startJob,
 } from '../lib/operator.js'
 
@@ -69,7 +69,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await expect(rework).toBeHidden()
   await expectProgress(page, 12, 20)
 
-  await page.getByRole('button', { name: 'All jobs' }).click()
+  await leaveJob(page)
   await page.getByRole('button', { name: 'Search jobs' }).click()
   await page.locator('#job-search').fill('E2E-WALK-D')
   await jobCard(page, 'E2E-WALK-D').click()
@@ -77,7 +77,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await expect(page.getByRole('heading', { level: 2, name: 'E2E-WALK-D' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'All jobs' }).click()
+  await leaveJob(page)
   await page.locator('#job-search').fill('E2E-WALK-C')
   await jobCard(page, 'E2E-WALK-C').click()
   await startJob(page)
