@@ -33,11 +33,11 @@ export function password() {
 
 export async function signIn(page, username) {
   await page.goto('/operator')
-  const operator = page.getByRole('heading', { level: 1, name: 'Operator' })
+  const operator = page.getByRole('link', { name: 'Operator' })
   const login = page.getByRole('heading', { name: 'Log in' })
   await expect(operator.or(login)).toBeVisible()
-  if (await operator.isVisible()) {
-    const who = page.getByText('Signed in as')
+  if (await login.isHidden()) {
+    const who = page.getByTestId('current-user')
     if (await who.isVisible() && (await who.textContent()).includes(username)) return
     await page.getByRole('button', { name: 'Log out' }).click()
     await expect(login).toBeVisible()
@@ -45,8 +45,8 @@ export async function signIn(page, username) {
   await page.locator('#username').fill(username)
   await page.locator('#password').fill(password())
   await page.getByRole('button', { name: 'Log in' }).click()
-  await expect(operator).toBeVisible()
-  await expect(page.getByText(`Signed in as ${username}.`)).toBeVisible()
+  await expect(operator).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('current-user')).toContainText(username)
 }
 
 export async function ensureStation(page, label) {
@@ -100,7 +100,12 @@ export async function openWorkTab(page) {
     await back.click()
     return
   }
-  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  const legacy = page.getByRole('button', { name: 'Work', exact: true })
+  if (await legacy.isVisible().catch(() => false)) {
+    await legacy.click()
+    return
+  }
+  await page.getByRole('tab', { name: 'Jobs & Schedule' }).click()
 }
 
 /** End an open downtime stop (cockpit or legacy job panel). */
@@ -140,7 +145,7 @@ async function refreshShiftSuggestion(page) {
   }
   if (result.action === 'ensured' || result.status === 'still_blocked') {
     await page.reload()
-    await expect(page.getByRole('heading', { level: 1, name: 'Operator' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Operator' })).toHaveAttribute('aria-current', 'page')
   }
   return result
 }
@@ -162,7 +167,7 @@ async function operatorHasOpenShift(page, username = 'e2e-op') {
 }
 
 async function alreadyOnShift(page) {
-  if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return true
+  if (await page.locator('.op-shift-compact').isVisible().catch(() => false)) return true
   if (await page.getByRole('button', { name: 'End shift / Handover' }).isVisible().catch(() => false)) {
     return true
   }
@@ -208,18 +213,27 @@ export async function ensureShiftStarted(page) {
 
 export async function startJob(page) {
   const pause = page.getByRole('button', { name: 'Report downtime' })
-  if (await pause.isVisible().catch(() => false)) return
+  const downtimeOpen = await pause.isVisible().catch(() => false)
+  if (downtimeOpen && await pause.isEnabled().catch(() => false)) return
 
   await ensureShiftStarted(page)
+  const resume = page.getByRole('button', { name: 'Resume job' })
   const start = page.getByRole('button', { name: 'Start', exact: true })
-  await expect(start).toBeEnabled({ timeout: 15_000 })
-  await start.click()
+  const starter = await resume.isVisible().catch(() => false) ? resume : start
+  await expect(starter).toBeEnabled({ timeout: 15_000 })
+  await starter.click()
   const dialog = page.getByRole('heading', { name: 'Switch job' })
-  await expect(dialog.or(pause)).toBeVisible()
+  // A suspended cockpit leaves Report downtime on screen, disabled, while the
+  // switch dialog is open. Waiting on the combined locator fails because both
+  // match. Either the dialog appears, or downtime becomes usable.
+  await expect.poll(async () => (
+    await dialog.isVisible().catch(() => false)
+    || await pause.isEnabled().catch(() => false)
+  ), { timeout: 15_000 }).toBe(true)
   if (await dialog.isVisible()) {
     await page.locator('dialog').getByRole('button', { name: /^Start / }).click()
   }
-  await expect(pause).toBeVisible()
+  await expect(pause).toBeEnabled()
 }
 
 export async function saveQuantity(page, digits, { method = 'ADDITIONAL', confirm = false } = {}) {

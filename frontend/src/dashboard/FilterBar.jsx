@@ -4,6 +4,14 @@ import { api } from '../api/client'
 import './filterBar.css'
 
 const EMPTY = { product_families: [], products: [], operations: [] }
+const PERIOD_ORDER = ['current_shift', 'today', 'last_7_days', 'last_30_days', 'custom']
+const PERIOD_SHORT = {
+  current_shift: 'Shift',
+  today: 'Today',
+  last_7_days: '7d',
+  last_30_days: '30d',
+  custom: 'Custom',
+}
 
 function optionLabel(prefix, row, fallback) {
   if (!row) return fallback
@@ -26,8 +34,18 @@ export default function FilterBar({
   onChange,
   onReset,
   onClear,
+  open: openProp,
+  onOpenChange,
+  showTools = true,
+  trailing = null,
 }) {
-  const [open, setOpen] = useState(true)
+  const [openState, setOpenState] = useState(true)
+  const open = openProp ?? openState
+  function setOpen(next) {
+    const value = typeof next === 'function' ? next(open) : next
+    if (onOpenChange) onOpenChange(value)
+    else setOpenState(value)
+  }
   const [productQuery, setProductQuery] = useState('')
   const optionsQuery = useQuery({
     queryKey: ['dashboard-filter-options'],
@@ -79,58 +97,70 @@ export default function FilterBar({
   }
 
   const panelId = `${idPrefix}-filters`
+  const orderedPeriods = [...periods].sort(
+    (a, b) => PERIOD_ORDER.indexOf(a[0]) - PERIOD_ORDER.indexOf(b[0]),
+  )
   return (
     <search className="df-bar" aria-label="Dashboard filters" data-testid="dashboard-filters">
-      <div className="df-tools">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => setOpen((current) => !current)}
-        >
-          {open ? 'Hide filters' : 'Show filters'}
-        </button>
-        <button type="button" onClick={onReset}>Reset filters</button>
-      </div>
+      {showTools && (
+        <div className="df-tools">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={panelId}
+            aria-label={open ? 'Hide filters' : 'Show filters'}
+            onClick={() => setOpen((current) => !current)}
+          >
+            Filters
+            <span aria-hidden="true">{open ? ' ▴' : ' ▾'}</span>
+          </button>
+          <button type="button" aria-label="Reset filters" onClick={onReset}>Reset</button>
+        </div>
+      )}
       <div className="df-row" id={panelId} hidden={!open}>
-        <fieldset>
+        <fieldset className="df-period">
           <legend>Period</legend>
-          <div className="df-switch">
-            {periods.map(([key, label]) => (
+          <div className="df-switch" role="radiogroup" aria-label="Period">
+            {orderedPeriods.map(([key, label]) => (
               <label key={key}>
                 <input
                   type="radio"
                   name={periodName}
                   value={key}
+                  aria-label={label}
                   checked={period === key}
                   onChange={() => onPeriod(key)}
                 />
-                {label}
+                <span aria-hidden="true">{PERIOD_SHORT[key] || label}</span>
               </label>
             ))}
           </div>
         </fieldset>
-        <div className="df-field">
-          <label htmlFor={`${idPrefix}-from`}>From</label>
-          <input
-            id={`${idPrefix}-from`}
-            type="date"
-            name="start"
-            value={start}
-            onChange={(event) => onDate('start', event.target.value)}
-          />
-        </div>
-        <div className="df-field">
-          <label htmlFor={`${idPrefix}-to`}>To</label>
-          <input
-            id={`${idPrefix}-to`}
-            type="date"
-            name="end"
-            value={end}
-            onChange={(event) => onDate('end', event.target.value)}
-          />
-        </div>
-        <div className="df-field">
+        {period === 'custom' && (
+          <>
+            <div className="df-field">
+              <label htmlFor={`${idPrefix}-from`}>From</label>
+              <input
+                id={`${idPrefix}-from`}
+                type="date"
+                name="start"
+                value={start}
+                onChange={(event) => onDate('start', event.target.value)}
+              />
+            </div>
+            <div className="df-field">
+              <label htmlFor={`${idPrefix}-to`}>To</label>
+              <input
+                id={`${idPrefix}-to`}
+                type="date"
+                name="end"
+                value={end}
+                onChange={(event) => onDate('end', event.target.value)}
+              />
+            </div>
+          </>
+        )}
+        <div className="df-field df-field-family">
           <label htmlFor={`${idPrefix}-family`}>Product family</label>
           <select
             id={`${idPrefix}-family`}
@@ -144,7 +174,7 @@ export default function FilterBar({
             ))}
           </select>
         </div>
-        <div className="df-field">
+        <div className="df-field df-field-find">
           <label htmlFor={`${idPrefix}-find`}>Find a product</label>
           <input
             id={`${idPrefix}-find`}
@@ -186,6 +216,7 @@ export default function FilterBar({
             ))}
           </select>
         </div>
+        {trailing}
       </div>
       {pills.length > 0 && (
         <ul className="df-pills" aria-label="Active filters">

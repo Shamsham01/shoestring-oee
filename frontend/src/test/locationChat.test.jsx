@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import LocationChat from '../operator/LocationChat'
 
@@ -54,10 +55,11 @@ describe('LocationChat', () => {
       { wrapper: wrapper() },
     )
     expect(screen.getByRole('heading', { name: 'Location Chat' })).toBeInTheDocument()
+    expect(screen.getByText(/Quantity recorded/i)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('tab', { name: /Chat/ }))
     await waitFor(() => {
       expect(screen.getByText('Handover note')).toBeInTheDocument()
     })
-    expect(screen.getByText(/Quantity recorded/i)).toBeInTheDocument()
     expect(screen.queryByText(/Quantity recorded.*Quantity recorded/i)).not.toBeInTheDocument()
   })
 
@@ -75,6 +77,7 @@ describe('LocationChat', () => {
       <LocationChat workstationId={WS_A} jobId="job-1" events={[]} eventsLoading={false} />,
       { wrapper: wrapper() },
     )
+    await userEvent.setup().click(await screen.findByRole('tab', { name: /Chat/ }))
     await waitFor(() => expect(screen.getByText('Station A only')).toBeInTheDocument())
     rerender(
       <LocationChat workstationId={WS_B} jobId="job-1" events={[]} eventsLoading={false} />,
@@ -84,5 +87,38 @@ describe('LocationChat', () => {
       expect.stringContaining(`/workstations/${WS_B}/chat/`),
       expect.any(Object),
     )
+  })
+
+  it('groups consecutive quantity entries within five minutes', () => {
+    fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ messages: [] }),
+    })
+    render(
+      <LocationChat
+        workstationId={WS_A}
+        events={[
+          {
+            id: 'q1', event_type: 'QUANTITY_RECORDED', quantity_method: 'ADDITIONAL',
+            quantity: 1, quantity_entered: 1, operator_name: 'desk-admin',
+            occurred_at: '2026-12-12T10:40:00.000Z',
+          },
+          {
+            id: 'q2', event_type: 'QUANTITY_RECORDED', quantity_method: 'ADDITIONAL',
+            quantity: 1, quantity_entered: 1, operator_name: 'desk-admin',
+            occurred_at: '2026-12-12T10:42:00.000Z',
+          },
+          {
+            id: 'q3', event_type: 'QUANTITY_RECORDED', quantity_method: 'ADDITIONAL',
+            quantity: 1, quantity_entered: 1, operator_name: 'desk-admin',
+            occurred_at: '2026-12-12T10:44:00.000Z',
+          },
+        ]}
+        eventsLoading={false}
+      />,
+      { wrapper: wrapper() },
+    )
+    expect(screen.getByText(/Quantity recorded · \+3 good \(3 entries\) · desk-admin/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Quantity recorded/)).toHaveLength(1)
   })
 })

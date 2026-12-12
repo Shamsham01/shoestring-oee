@@ -24,10 +24,12 @@ function HealthBadge() {
   if (health.error) return <ErrorAlert error={health.error} onRetry={health.refetch} title="Server unreachable" />
   const ok = health.data.status === 'ok'
   return (
-    <p data-testid="health">
-      Server <StatusBadge tone={ok ? 'good' : 'error'}>{health.data.status}</StatusBadge>{' '}
-      database <StatusBadge tone={health.data.database === 'ok' ? 'good' : 'error'}>{health.data.database}</StatusBadge>{' '}
-      <span className="text-secondary small">version {health.data.version}</span>
+    <p className="ss-health-bar" data-testid="health">
+      Server <StatusBadge tone={ok ? 'good' : 'error'}>{health.data.status}</StatusBadge>
+      {' · '}
+      database <StatusBadge tone={health.data.database === 'ok' ? 'good' : 'error'}>{health.data.database}</StatusBadge>
+      {' · '}
+      <span className="text-secondary">v{health.data.version}</span>
     </p>
   )
 }

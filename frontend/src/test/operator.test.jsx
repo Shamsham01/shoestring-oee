@@ -852,8 +852,8 @@ describe('operator screen', () => {
     renderScreen()
     expect(await screen.findByRole('heading', { name: 'Scan item or job' })).toBeInTheDocument()
     expect(screen.getByLabelText('Job, item, or order')).toHaveFocus()
-    expect(screen.getByPlaceholderText('Job, item, or order')).toBe(screen.getByLabelText('Job, item, or order'))
-    expect(screen.getByText(/A job is selected, then Start begins it/)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Scan or type job, item, or order')).toBe(screen.getByLabelText('Job, item, or order'))
+    expect(screen.getByText(/Scanning a job selects it. Start begins it/)).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Current workstation' })).toHaveTextContent('Bench 1 (ST-01)')
     expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument()
@@ -1503,7 +1503,7 @@ describe('operator screen', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: jobCardName('J-200') }))
     expect(screen.getByText(/Start this job to resume it/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Start' }))
+    await user.click(screen.getByRole('button', { name: 'Resume job' }))
     await waitFor(() => expect(productionPosts()).toHaveLength(1))
     expect(productionPosts()[0].url).toContain('/production/start/')
     expect(productionPosts()[0].body).toMatchObject({ station: 'st-1', job: 'job-2' })
@@ -2003,7 +2003,7 @@ describe('operator screen', () => {
     }
     renderScreen()
     const user = userEvent.setup()
-    expect(await screen.findByText(/Days ·/)).toBeInTheDocument()
+    expect(await screen.findByText(/Days · 11 Dec/)).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Start next J-200' }))
     await waitFor(() => {
       expect(posts.some((post) => post.url === '/api/v1/production/start/' && post.body.job === 'job-2')).toBe(true)

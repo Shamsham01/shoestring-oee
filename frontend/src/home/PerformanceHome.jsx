@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
@@ -10,6 +11,7 @@ import { LossChart, TrendChart } from './Charts'
 import Figure from './Figure'
 import { countWithUnit } from '../lib/uom'
 import { costText, durationText, ratioText } from './format'
+import { formatWhen } from '../operator/words'
 import './home.css'
 
 const PERIODS = [
@@ -39,6 +41,7 @@ function readWindow(params) {
 
 export default function PerformanceHome() {
   const [params, setParams] = useSearchParams()
+  const [filtersOpen, setFiltersOpen] = useState(true)
   const { period, start, end } = readWindow(params)
   const measure = MEASURES.some(([key]) => key === params.get('measure')) ? params.get('measure') : 'units'
   const department = params.get('department') || ''
@@ -149,59 +152,85 @@ export default function PerformanceHome() {
   }
 
   const body = home.data
+  const updatedAt = body?.period?.as_of || (home.dataUpdatedAt ? new Date(home.dataUpdatedAt).toISOString() : '')
   return (
     <div className="home-page">
-      <header className="home-intro">
-        <h1>Site performance</h1>
-        <p>
-          Output, scrap, downtime, and OEE for this site.
-          A missing input is shown as not available. It is not shown as 0%.
-        </p>
-      </header>
-      <div className="home-controls">
-        <FilterBar
-          idPrefix="home"
-          periodName="period"
-          periods={PERIODS}
-          period={period}
-          defaultPeriod={DEFAULT_PERIOD}
-          start={start}
-          end={end}
-          familyId={familyId}
-          productId={productId}
-          operationId={operationId}
-          onPeriod={setPeriod}
-          onDate={setDate}
-          onChange={applyFilters}
-          onReset={resetFilters}
-          onClear={clearFilter}
-        />
-        <fieldset>
-          <legend>Show</legend>
-          <div className="home-switch" aria-label="Units, percent, or cost">
-            {MEASURES.map(([key, label]) => (
-              <label key={key}>
-                <input
-                  type="radio"
-                  name="measure"
-                  value={key}
-                  checked={measure === key}
-                  onChange={() => setParam('measure', key === 'units' ? '' : key)}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div className="home-export">
-          <a className="home-download" href={api.exportPath('home', {
+      <header className="ss-page-head">
+        <div className="ss-page-head-title">
+          <h1>Site performance</h1>
+          <p className="ss-page-live">
+            <span className="ov-live-dot" aria-hidden="true" />
+            <span>Live</span>
+            {updatedAt ? (
+              <time dateTime={updatedAt}>· Updated {formatWhen(updatedAt)}</time>
+            ) : (
+              <span>· Waiting for the latest figures</span>
+            )}
+          </p>
+        </div>
+        <div className="ss-page-head-actions">
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls="home-filters"
+            aria-label={filtersOpen ? 'Hide filters' : 'Show filters'}
+            onClick={() => setFiltersOpen((current) => !current)}
+          >
+            Filters
+            <span aria-hidden="true">{filtersOpen ? ' ▴' : ' ▾'}</span>
+          </button>
+          <button type="button" aria-label="Reset filters" onClick={resetFilters}>Reset</button>
+          <a href={api.exportPath('home', {
             ...windowQuery, department, area,
           })} download>
             Download CSV
           </a>
-          <p className="home-note">Same filter and the same OEE definition as the table.</p>
         </div>
-      </div>
+      </header>
+      <p className="visually-hidden">
+        Output, scrap, downtime, and OEE for this site.
+        A missing input is shown as not available. It is not shown as 0%.
+        The CSV uses the same filter and the same OEE definition as the table.
+      </p>
+      <FilterBar
+        idPrefix="home"
+        periodName="period"
+        periods={PERIODS}
+        period={period}
+        defaultPeriod={DEFAULT_PERIOD}
+        start={start}
+        end={end}
+        familyId={familyId}
+        productId={productId}
+        operationId={operationId}
+        onPeriod={setPeriod}
+        onDate={setDate}
+        onChange={applyFilters}
+        onReset={resetFilters}
+        onClear={clearFilter}
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        showTools={false}
+        trailing={(
+          <div className="df-trailing">
+            <span id="home-show-label">Show</span>
+            <div className="home-switch" role="radiogroup" aria-labelledby="home-show-label">
+              {MEASURES.map(([key, label]) => (
+                <label key={key}>
+                  <input
+                    type="radio"
+                    name="measure"
+                    value={key}
+                    checked={measure === key}
+                    onChange={() => setParam('measure', key === 'units' ? '' : key)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      />
       <div className="home-fit-body">
       <nav className="home-crumb" aria-label="Drill down">
         <button type="button" onClick={() => {
@@ -249,7 +278,7 @@ export default function PerformanceHome() {
       {body && !body.empty_reason && (
         <PerformanceTable body={body} measure={measure} onDrill={drill} />
       )}
-      <section className="home-card" aria-labelledby="home-charts">
+      <section className="home-card home-charts" aria-labelledby="home-charts">
         <h2 id="home-charts">Trend and losses</h2>
         {chart.isPending && customReady && <Loading label="Loading charts" />}
         {chart.error && <ErrorAlert error={chart.error} onRetry={() => chart.refetch()} />}

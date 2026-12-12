@@ -351,6 +351,51 @@ def test_eta_at_current_pace_without_calendar_uses_wall_clock():
     assert pace.finish_at == as_of + timedelta(minutes=60)
 
 
+def test_eta_at_standard_without_covering_calendar_uses_wall_clock():
+    """Saturday (or any gap the shift calendar does not cover) still shows Std ETA.
+
+    An approved standard and remaining quantity project onto wall-clock time,
+    matching ``eta_at_current_pace``, instead of disappearing as
+    ``no_planned_production_time``.
+    """
+
+    saturday = datetime(2026, 1, 17, 10, 0, tzinfo=UTC)
+    standard = eta_at_standard(
+        saturday,
+        (Remaining("widget", "op", 10),),
+        (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),),
+        (),
+    )
+    assert standard.available is True
+    assert standard.reason is None
+    assert standard.finish_at == saturday + timedelta(minutes=20)
+    assert standard.remaining_productive_seconds == 20 * 60
+    assert standard.assumes_no_further_downtime is False
+    pace = eta_at_current_pace(
+        saturday, remaining_quantity=10, done=5, productive_seconds=10 * 60, future_planned=())
+    assert pace.available is True
+    assert pace.finish_at == saturday + timedelta(minutes=20)
+
+
+def test_eta_at_standard_partial_calendar_falls_back_to_wall_clock():
+    as_of = datetime(2026, 1, 16, 23, 30, tzinfo=UTC)
+    # Ten minutes of planned time remain; the standard still needs twenty.
+    future = (Span(as_of, as_of + timedelta(minutes=10)),)
+    standard = eta_at_standard(
+        as_of,
+        (Remaining("widget", "op", 10),),
+        (_standard("v1", "widget", 2 * 60 * 1000, ORIGIN),),
+        future,
+    )
+    pace = eta_at_current_pace(
+        as_of, remaining_quantity=10, done=5, productive_seconds=10 * 60, future_planned=future)
+    assert standard.available is True
+    assert standard.reason is None
+    assert standard.finish_at == as_of + timedelta(minutes=20)
+    assert pace.finish_at == as_of + timedelta(minutes=20)
+    assert standard.finish_at == pace.finish_at
+
+
 def test_evaluate_keeps_the_etas_out_of_the_oee_figure():
     scope = Scope(
         calendar_status="ok",

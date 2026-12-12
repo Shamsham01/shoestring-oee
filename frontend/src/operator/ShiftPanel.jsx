@@ -222,88 +222,106 @@ export default function ShiftPanel({
     )
   }
 
+  const showUnattended = Boolean(
+    coverage?.unattended && !suppressUnattended && coverage.job?.status !== 'COMPLETED',
+  )
+  const calendarBlocked = Boolean(
+    !checkingShift && !onShift && suggestion && suggestion.status !== 'ok',
+  )
+  const showBanner = Boolean(
+    suggestionError || coverageError || notice || error || calendarBlocked
+    || (!onShift && canStart) || showUnattended || uncertain.length,
+  )
+
   return (
-    <section className="op-shift-bar" aria-labelledby={titleId} data-testid="shift-command-pill">
-      <h2 id={titleId} className="visually-hidden">Shift</h2>
-      {suggestionError && <ErrorAlert error={suggestionError} onRetry={onRetrySuggestion} />}
-      {coverageError && <ErrorAlert error={coverageError} onRetry={onRetryCoverage} />}
-      <div className="op-shift-bar-row">
-        <div className="op-shift-bar-main">
-          {checkingShift && <p className="op-shift-bar-text">Checking shift calendar…</p>}
-          {onShift && (
-            <p className="op-shift-bar-text" role="status">
-              <span className="op-shift-operator">{shiftOperator}</span>
-              <span className="op-shift-sep" aria-hidden="true">·</span>
-              <span>On shift: {shiftName || 'confirmed'}</span>
-              {mine.job?.job_number ? (
-                <span className="op-shift-joined">Joined {mine.job.job_number}</span>
-              ) : (
-                <span className="op-shift-joined">Not on a job</span>
-              )}
-            </p>
-          )}
-          {!checkingShift && !onShift && suggestion && (
-            <p className="op-shift-bar-text" role="status">{suggestionText(suggestion)}</p>
-          )}
+    <>
+      <section className="op-shift-bar" aria-labelledby={titleId} data-testid="shift-command-pill">
+        <h2 id={titleId} className="visually-hidden">Shift</h2>
+        <div className="op-shift-bar-row">
+          <div className="op-shift-bar-main">
+            {checkingShift && <p className="op-shift-bar-text">Checking shift calendar…</p>}
+            {onShift && (
+              <p className="op-shift-bar-text op-shift-compact" role="status">
+                <span className="visually-hidden">{shiftOperator}</span>
+                <span>{shiftName || 'Shift'} · On shift</span>
+                <span className="visually-hidden">On shift: {shiftName || 'confirmed'}</span>
+                {mine.job?.job_number ? (
+                  <span className="visually-hidden">Joined {mine.job.job_number}</span>
+                ) : (
+                  <span className="visually-hidden">Not on a job</span>
+                )}
+              </p>
+            )}
+            {!checkingShift && !onShift && suggestion && (
+              <p className="op-shift-bar-text" role="status">{suggestionText(suggestion)}</p>
+            )}
+          </div>
+          <div className="op-shift-bar-actions">
+            {canStart && (
+              <Button type="button" variant="primary" size="sm" className="op-shift-start" onClick={onStart} disabled={busy}>
+                Start my shift
+              </Button>
+            )}
+            {onShift && (
+              <Button
+                type="button"
+                variant="outline-primary"
+                size="sm"
+                className="op-shift-end"
+                aria-label="End shift / Handover"
+                onClick={() => setConfirming(true)}
+                disabled={busy}
+              >
+                Handover
+              </Button>
+            )}
+          </div>
+        </div>
+        {dialogBlocks}
+      </section>
+      {showBanner && (
+        <div className="op-ws-banners">
+          {suggestionError && <ErrorAlert error={suggestionError} onRetry={onRetrySuggestion} />}
+          {coverageError && <ErrorAlert error={coverageError} onRetry={onRetryCoverage} />}
           {!onShift && canStart && (
             <p className="op-shift-bar-hint">Signing in does not start this shift.</p>
           )}
+          {calendarBlocked && (
+            <p className="op-shift-bar-hint">Start my shift stays unavailable until the calendar names one shift.</p>
+          )}
+          {showUnattended && (
+            <p className="op-unattended op-shift-alert" role="status">
+              Unattended production. No operator has joined
+              {' '}
+              {coverage.job?.job_number || 'this job'}
+              .
+            </p>
+          )}
+          {uncertain.map((row) => (
+            <p key={row.id} className="op-reconcile op-shift-alert" role="status">
+              Needs reconciliation.
+              {row.scheduled_shift?.name ? ` ${row.scheduled_shift.name}.` : ''}
+              {' '}
+              This period was not filled in.
+              {canReconcile && (
+                <Button
+                  type="button"
+                  variant="outline-dark"
+                  size="sm"
+                  className="ms-2 op-reconcile-action"
+                  onClick={() => openReconcile(row)}
+                  disabled={busy}
+                >
+                  Reconcile
+                </Button>
+              )}
+            </p>
+          ))}
+          {notice && <p className="op-shift-bar-hint" role="status">{notice}</p>}
+          {error && <p className="op-shift-error" role="alert">{error}</p>}
         </div>
-        <div className="op-shift-bar-actions">
-          {canStart && (
-            <Button type="button" variant="primary" size="sm" className="op-shift-start" onClick={onStart} disabled={busy}>
-              Start my shift
-            </Button>
-          )}
-          {onShift && (
-            <Button
-              type="button"
-              variant="outline-primary"
-              size="sm"
-              className="op-shift-end"
-              onClick={() => setConfirming(true)}
-              disabled={busy}
-            >
-              End shift / Handover
-            </Button>
-          )}
-        </div>
-      </div>
-      {!checkingShift && !onShift && suggestion && suggestion.status !== 'ok' && (
-        <p className="op-shift-bar-hint">Start my shift stays unavailable until the calendar names one shift.</p>
       )}
-      {coverage?.unattended && !suppressUnattended && coverage.job?.status !== 'COMPLETED' && (
-        <p className="op-unattended op-shift-alert" role="status">
-          Unattended production. No operator has joined
-          {' '}
-          {coverage.job?.job_number || 'this job'}
-          .
-        </p>
-      )}
-      {uncertain.map((row) => (
-        <p key={row.id} className="op-reconcile op-shift-alert" role="status">
-          Needs reconciliation.
-          {row.scheduled_shift?.name ? ` ${row.scheduled_shift.name}.` : ''}
-          {' '}
-          This period was not filled in.
-          {canReconcile && (
-            <Button
-              type="button"
-              variant="outline-dark"
-              size="sm"
-              className="ms-2 op-reconcile-action"
-              onClick={() => openReconcile(row)}
-              disabled={busy}
-            >
-              Reconcile
-            </Button>
-          )}
-        </p>
-      ))}
-      {notice && <p className="op-shift-bar-hint" role="status">{notice}</p>}
-      {error && <p className="op-shift-error" role="alert">{error}</p>}
-      {dialogBlocks}
-    </section>
+    </>
   )
 }
 

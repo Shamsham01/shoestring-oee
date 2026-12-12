@@ -34,50 +34,121 @@
 }
 
 .op-ws-header {
+  position: relative;
   flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem 0.75rem;
-  padding: 0.35rem 0.75rem;
+  gap: 8px 12px;
+  height: auto;
+  min-height: var(--ss-op-bar);
+  padding: 0 14px;
   border-bottom: 1px solid var(--ss-border);
   background: var(--ss-card);
   z-index: 2;
+  overflow: visible;
 }
 
 .operator .op-ws-header :where(button, a) {
-  min-block-size: 2.25rem;
+  min-block-size: 32px;
 }
 
 .op-ws-identity {
   display: flex;
-  flex-direction: column;
+  flex: 0 1 auto;
+  align-items: center;
   min-width: 0;
-  gap: 0.05rem;
+  gap: 8px;
 }
 
 .op-ws-header .op-ws-name {
   flex-direction: row;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
   gap: 0.35rem;
-  font-size: 1.15rem;
-  line-height: 1.2;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.op-ws-change {
+.op-ws-change,
+.op-rail-toggle {
   flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .op-ws-header .op-shift-bar {
-  flex: 1 1 16rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--ss-op-bar);
+  max-height: var(--ss-op-bar);
   margin: 0;
-  padding: 0.35rem 0.6rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
   box-shadow: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
 }
 
+/* Alerts sit in normal flow under the 44px bar. They must not be taken out
+   of flow: an absolute banner over the job list steals clicks from All jobs. */
+.op-ws-header > .op-ws-banners {
+  order: 10;
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0 0 6px;
+  position: static;
+}
+
+.op-ws-banners .op-unattended,
+.op-ws-banners .op-reconcile,
+.op-ws-banners .op-shift-alert,
+.op-ws-banners .op-shift-bar-hint,
+.op-ws-banners .op-shift-error {
+  position: static;
+  max-width: none;
+  z-index: auto;
+}
+
+.op-ws-banners .op-unattended,
+.op-ws-banners .op-reconcile {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.op-ws-header .op-shift-bar-row {
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.op-ws-header .op-shift-bar-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+
 .op-ws-header .slide-switcher {
-  flex: 1 1 22rem;
+  flex: 0 1 auto;
+  margin-left: auto;
   justify-content: flex-end;
 }
 
@@ -85,7 +156,13 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1280px) {
+  .op-ws-stage {
+    grid-template-columns: minmax(0, 1fr) 270px;
+  }
 }
 
 .op-ws-rail {
@@ -93,11 +170,16 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.55rem 0.65rem 0.65rem;
+  gap: 0;
+  padding: 0;
   border-left: 1px solid var(--ss-border);
   background: var(--ss-card);
   overflow: hidden;
+}
+
+.op-ws-rail.is-collapsed,
+.op-ws-rail[hidden] {
+  display: none;
 }
 
 .op-rail-title {
@@ -116,8 +198,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
-  padding: 0.55rem 0.7rem 0.7rem;
+  gap: var(--ss-gap);
+  padding: var(--ss-page-pad-y) var(--ss-page-pad-x);
   overflow: hidden;
 }
 
@@ -135,8 +217,8 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(16rem, 0.85fr) minmax(0, 1.15fr);
-  gap: 0.5rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ss-gap);
 }
 
 .op-jobs-main .op-schedule,
@@ -157,9 +239,7 @@
 }
 
 .op-jobs-main .op-board {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: stretch;
+  display: contents;
 }
 
 .op-jobs-main .op-column {
@@ -376,10 +456,29 @@
   }
 
   .op-jobs-main,
-  .op-jobs-main .op-board,
   .ws-kpi,
   .ws-analytics-grid {
     grid-template-columns: 1fr;
+  }
+
+  .op-ws-header {
+    height: auto;
+    min-height: var(--ss-op-bar);
+    flex-wrap: wrap;
+  }
+
+  .op-ws-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .op-ws-rail:not([hidden]) {
+    position: fixed;
+    top: calc(var(--ss-nav-height) + var(--ss-op-bar));
+    right: 0;
+    z-index: 30;
+    width: min(280px, 92vw);
+    height: calc(100dvh - var(--ss-nav-height) - var(--ss-op-bar));
+    box-shadow: var(--ss-shadow);
   }
 
   .ws-jobs {
@@ -391,9 +490,9 @@
   .screen-fit {
     flex: 1;
     min-height: 0;
-    height: 100%;
-    overflow: hidden;
-    padding: 0.75rem 1rem 1rem;
+    height: auto;
+    overflow: visible;
+    padding: var(--ss-page-pad-y) var(--ss-page-pad-x) 8px;
   }
 
   .ov-page.screen-fit,
@@ -413,12 +512,16 @@
     gap: 0.75rem;
   }
 
-  .ov-fit-col,
   .records-scroll,
-  .home-fit-body,
   .operator.screen-fit .op-screen {
     min-height: 0;
     overflow: auto;
+  }
+
+  .ov-fit-col,
+  .home-fit-body {
+    min-height: 0;
+    overflow: visible;
   }
 
   .ov-fit-col {
@@ -430,10 +533,10 @@
   .home-shell .home-page {
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: visible;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: var(--ss-gap);
   }
 
   .home-fit-body {

@@ -60,13 +60,29 @@
   --ss-idle-bg: #f1f5f9;
   --ss-idle-text: #334155;
 
-  --ss-radius-card: 12px;
-  --ss-radius-control: 10px;
+  --ss-radius-card: 10px;
+  --ss-radius-control: 8px;
   --ss-radius-pill: 999px;
   --ss-shadow: 0 1px 2px rgb(15 23 42 / 0.06);
   --ss-focus: #0d9488;
-  --ss-header-pad: 1.25rem;
-  --ss-header-block: calc(0.6rem * 2 + 2.75rem);
+  --ss-header-pad: 14px;
+  --ss-header-block: 48px;
+  --ss-nav-height: 48px;
+  --ss-op-bar: 44px;
+  --ss-page-pad-y: 10px;
+  --ss-page-pad-x: 14px;
+  --ss-gap: 10px;
+  --ss-card-pad-y: 10px;
+  --ss-card-pad-x: 12px;
+  --ss-form-pad-y: 12px;
+  --ss-form-pad-x: 14px;
+  --ss-title-size: 20px;
+  --ss-kpi-size: 23px;
+  --ss-kpi-secondary: 20px;
+  --ss-card-title-size: 14px;
+  --ss-body-size: 13px;
+  --ss-micro-size: 11px;
+  --ss-caption-color: #475569;
 
   --bs-body-bg: var(--ss-canvas);
   --bs-body-color: var(--ss-text);
@@ -100,6 +116,7 @@
   --ss-border-strong: #94a3b8;
   --ss-text: #f1f5f9;
   --ss-text-secondary: #94a3b8;
+  --ss-caption-color: #94a3b8;
 
   --ss-accent-soft: #134e4a;
   --ss-link: #5eead4;
@@ -118,6 +135,14 @@
 
   --ss-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
   --bs-primary-rgb: 15, 118, 110;
+}
+
+@media (min-width: 1441px) {
+  :root {
+    --ss-page-pad-y: 12px;
+    --ss-page-pad-x: 16px;
+    --ss-gap: 12px;
+  }
 }
 
 @media (prefers-contrast: more) {

@@ -34,31 +34,40 @@
 .slide-tabs {
   display: flex;
   align-items: stretch;
-  gap: 0.15rem;
+  gap: 0;
   min-width: 0;
   overflow: auto;
   overscroll-behavior-x: contain;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-card);
 }
 
 .slide-tabs [role="tab"] {
   flex: none;
   margin: 0;
-  padding: 0.35rem 0.7rem 0.3rem;
+  padding: 0 0.55rem;
   border: 0;
-  border-bottom: 3px solid transparent;
+  border-right: 1px solid var(--ss-border);
   border-radius: 0;
   background: transparent;
   color: var(--ss-text-secondary);
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
   letter-spacing: -0.01em;
   white-space: nowrap;
-  min-block-size: 2.25rem;
+  min-block-size: 32px;
+}
+
+.slide-tabs [role="tab"]:last-child {
+  border-right: 0;
 }
 
 .slide-tabs [role="tab"][aria-selected="true"] {
   color: var(--ss-primary);
-  border-bottom-color: var(--ss-accent);
-  font-weight: 750;
+  background: var(--ss-accent-soft);
+  font-weight: 600;
 }
 
 :root[data-theme="dark"] .slide-tabs [role="tab"][aria-selected="true"] {
@@ -69,14 +78,14 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 2.25rem;
-  min-block-size: 2.25rem;
+  width: 32px;
+  min-block-size: 32px;
   padding: 0;
   border: 1px solid var(--ss-border-strong);
   border-radius: var(--ss-radius-control);
   background: var(--ss-card);
   color: var(--ss-text);
-  font-size: 1.35rem;
+  font-size: 1.1rem;
   line-height: 1;
 }
 

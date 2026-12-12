@@ -1,28 +1,99 @@
 .df-bar {
   display: flex;
-  flex: 1 1 20rem;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 8px;
   min-inline-size: 0;
+}
+
+.ss-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 36px;
+}
+
+.ss-page-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.ss-page-head h1 {
+  margin: 0;
+  font-size: var(--ss-title-size);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.ss-page-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ss-caption-color);
+  font-size: var(--ss-micro-size);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ss-page-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.ss-page-head-actions button,
+.ss-page-head-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-pill);
+  background: var(--ss-card);
+  color: var(--ss-text);
+  font: inherit;
+  font-size: var(--ss-body-size);
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ss-page-head-actions button:hover,
+.ss-page-head-actions a:hover {
+  border-color: var(--ss-accent);
 }
 
 .df-tools {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 8px;
   align-items: center;
 }
 
 .df-tools button,
 .df-pill button {
   font: inherit;
-  font-weight: 650;
+  font-size: var(--ss-body-size);
+  font-weight: 600;
+  line-height: 1.3;
   cursor: pointer;
 }
 
 .df-tools button {
-  min-block-size: 2.75rem;
-  padding: 0.35rem 0.8rem;
+  min-block-size: 34px;
+  padding: 0 10px;
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius-pill);
   background: var(--ss-card);
@@ -36,11 +107,10 @@
 
 .df-row {
   display: flex;
-  flex-wrap: nowrap;
-  align-items: end;
-  gap: 0.5rem 0.75rem;
-  overflow-x: auto;
-  padding-block-end: 0.15rem;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  min-inline-size: 0;
 }
 
 .df-row fieldset {
@@ -52,47 +122,75 @@
 }
 
 .df-row legend,
-.df-field label {
+.df-field label,
+.df-trailing legend {
   display: block;
-  margin-block-end: 0.15rem;
-  font-size: 0.75rem;
-  font-weight: 650;
+  margin-block-end: 2px;
+  font-size: var(--ss-micro-size);
+  font-weight: 600;
+  line-height: 1.2;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--ss-text-secondary);
+  color: var(--ss-caption-color);
 }
 
-.df-switch {
-  display: flex;
+.df-switch,
+.home-switch {
+  display: inline-flex;
   flex-wrap: nowrap;
-  gap: 0.35rem;
+  align-items: stretch;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-card);
+  overflow: hidden;
 }
 
-.df-switch label {
+.df-switch label,
+.home-switch label {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  min-block-size: 2.75rem;
-  padding: 0.35rem 0.8rem;
-  border: 1px solid var(--ss-border);
-  border-radius: var(--ss-radius-pill);
-  background: var(--ss-card);
+  justify-content: center;
+  gap: 0;
+  position: relative;
+  min-block-size: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-right: 1px solid var(--ss-border);
+  border-radius: 0;
+  background: transparent;
   color: var(--ss-text);
-  font-size: 1rem;
+  font-size: var(--ss-body-size);
   font-weight: 600;
+  line-height: 1.3;
   text-transform: none;
   letter-spacing: normal;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.df-switch label:has(input:checked) {
-  border-color: var(--ss-accent);
-  background: var(--ss-accent-soft);
+.df-switch label:last-child,
+.home-switch label:last-child {
+  border-right: 0;
 }
 
-.df-switch input {
-  accent-color: var(--ss-primary);
+.df-switch label:has(input:checked),
+.home-switch label:has(input:checked) {
+  background: var(--ss-accent-soft);
+  color: var(--ss-primary);
+}
+
+:root[data-theme="dark"] .df-switch label:has(input:checked),
+:root[data-theme="dark"] .home-switch label:has(input:checked) {
+  color: var(--ss-link);
+}
+
+.df-switch input,
+.home-switch input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  opacity: 0;
 }
 
 .df-field {
@@ -100,26 +198,44 @@
   flex-direction: column;
   align-items: flex-start;
   flex: none;
-  gap: 0.15rem;
+  gap: 2px;
+  min-width: 0;
 }
 
 .df-field input,
-.df-field select {
+.df-field select,
+.home-focus select {
   font: inherit;
-  font-size: max(1rem, 1em);
-  min-block-size: 2.75rem;
-  max-inline-size: 14rem;
-  padding: 0.3rem 0.55rem;
+  font-size: var(--ss-body-size);
+  min-block-size: 34px;
+  max-inline-size: 11rem;
+  padding: 0 8px;
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius-control);
   background: var(--ss-card);
   color: var(--ss-text);
 }
 
+.df-field-family select {
+  width: 150px;
+  max-inline-size: 150px;
+}
+
+.df-field-find input {
+  width: 160px;
+  max-inline-size: 160px;
+}
+
+.df-trailing {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .df-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -129,8 +245,8 @@
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  min-block-size: 2rem;
-  padding: 0.15rem 0.65rem;
+  min-block-size: 28px;
+  padding: 0 10px;
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius-pill);
   background: var(--ss-accent-soft);
@@ -138,7 +254,10 @@
 }
 
 .df-tools button:focus-visible,
+.ss-page-head-actions button:focus-visible,
+.ss-page-head-actions a:focus-visible,
 .df-switch label:focus-within,
+.home-switch label:focus-within,
 .df-field input:focus-visible,
 .df-field select:focus-visible,
 .df-pill button:focus-visible {

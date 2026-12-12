@@ -11,8 +11,8 @@ import {
 } from '../components/operator/SlideViewport'
 import WorkstationAnalytics from '../components/operator/WorkstationAnalytics'
 import {
-  IconActivity, IconBarcode, IconBox, IconCheck, IconChevron, IconInfo, IconList,
-  IconPause, IconPin, IconPlay, IconSearch, IconStation, IconSwap,
+  IconBarcode, IconCheck, IconList,
+  IconPause, IconPlay, IconSearch, IconStation, IconSwap,
 } from '../components/icons'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
@@ -28,6 +28,7 @@ import ShiftPanel, { openIntervalFor } from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
 import { loadStation, saveStation } from '../operator/queue'
+import { useMatchMedia } from '../shell/media'
 import { useCommandQueue } from '../operator/useCommandQueue'
 import {
   QUALITY_ACTIONS,
@@ -115,6 +116,8 @@ export default function Operator() {
   const [performanceScope, setPerformanceScope] = useState('run')
   const [tab, setTab] = useState('work')
   const [panelIndex, setPanelIndex] = useState(0)
+  const [railOpen, setRailOpen] = useState(false)
+  const railWide = useMatchMedia('(min-width: 1280px)')
   useSlideKeyboard(
     Boolean(station?.id) && !showPicker,
     panelIndex,
@@ -705,8 +708,11 @@ export default function Operator() {
 
   const stationName = detail?.name || station?.name
   const stationCode = detail?.code || station?.code
+  const suspendedCockpit = Boolean(
+    selectedId && job && job.status === 'SUSPENDED' && mode !== 'elsewhere' && mode !== 'done',
+  )
   const cockpitActive = Boolean(
-    selectedId && job && (mode === 'active' || mode === 'paused'),
+    selectedId && job && (mode === 'active' || mode === 'paused' || suspendedCockpit),
   )
   const recentJobs = []
   const seenJobs = new Set()
@@ -722,10 +728,6 @@ export default function Operator() {
 
   return (
     <div className={`operator${station && !showPicker ? ' operator-anchored' : ''}${cockpitActive ? ' operator-cockpit-mode' : ''}`}>
-      <div className="op-intro">
-        <h1>Operator</h1>
-        <p>Signed in as {user.display_name}.</p>
-      </div>
       {commands.warning && <Alert variant="warning">{commands.warning}</Alert>}
       {waiting > 0 && (
         <Alert variant="warning" role="status">
@@ -773,17 +775,16 @@ export default function Operator() {
             />
           )}
           <header className="op-ws-header">
-            <section className="op-ws-identity" aria-labelledby="current-workstation">
-              <p id="current-workstation" className="op-kicker">Current workstation</p>
+            <section className="op-ws-identity" aria-label="Current workstation">
               <p className="op-ws-name">
                 {stationName}{' '}
                 <span className="op-ws-code ss-mono">({stationCode})</span>
               </p>
             </section>
             {canConfigure && (
-              <button type="button" className="btn btn-outline-secondary op-ws-change" onClick={() => setPicking(true)}>
+              <button type="button" className="btn btn-outline-secondary op-ws-change" aria-label="Change workstation" onClick={() => setPicking(true)}>
                 <IconSwap />
-                Change workstation
+                Switch
               </button>
             )}
             <ShiftPanel
@@ -812,6 +813,17 @@ export default function Operator() {
               labels={WORKSTATION_LABELS}
               onIndexChange={setPanelIndex}
             />
+            {!railWide && (
+              <button
+                type="button"
+                className="btn btn-outline-secondary op-rail-toggle"
+                aria-expanded={railOpen}
+                aria-controls="operator-rail"
+                onClick={() => setRailOpen((current) => !current)}
+              >
+                {railOpen ? 'Hide events' : 'Events'}
+              </button>
+            )}
           </header>
           <div className="op-ws-stage">
             <SlideTrack
@@ -1056,13 +1068,33 @@ export default function Operator() {
                 )}
               </div>
             </SlideTrack>
-            <aside className="op-ws-rail" aria-label="Location chat and shift events">
-              <h2 className="op-rail-title">Shift &amp; Latest Events</h2>
+            <aside
+              id="operator-rail"
+              className={`op-ws-rail${railWide || railOpen ? '' : ' is-collapsed'}`}
+              aria-label="Location chat and shift events"
+              hidden={!railWide && !railOpen}
+            >
+              <h2 className="visually-hidden">Shift and latest events</h2>
               <LocationChat
                 workstationId={station.id}
                 jobId={job?.id}
                 events={tab === 'history' ? [] : pageRows(historyQuery.data)}
                 eventsLoading={historyQuery.isPending}
+                onCodeEvent={(event) => setDialog({
+                  type: 'loss-downtime',
+                  kind: 'downtime',
+                  mode: 'code',
+                  stops: [{
+                    pause_event_id: event.id,
+                    session_id: event.session_id,
+                    started_at: event.occurred_at,
+                    ended_at: null,
+                    seconds: 0,
+                    minutes: 0,
+                    uncoded: true,
+                    open: true,
+                  }],
+                })}
                 onRefresh={() => {
                   queryClient.invalidateQueries({ queryKey: ['location-chat', station.id] })
                   if (selectedId) historyQuery.refetch()
@@ -1324,8 +1356,7 @@ function OperatorHome({
     <div className="op-home op-jobs-fit">
       <div className="op-home-top">
         <section className="op-panel op-scan" aria-labelledby="scan-heading">
-          <h2 id="scan-heading">Scan item or job</h2>
-          <p className="op-scan-lead">Scan a job, an item, or an order. A job is selected. Start begins it.</p>
+          <h2 id="scan-heading" className="visually-hidden">Scan item or job</h2>
           <Form onSubmit={onScan} aria-labelledby="scan-heading">
             <div className="op-scan-row">
               <div className="op-scan-field">
@@ -1341,7 +1372,7 @@ function OperatorHome({
                   autoCapitalize="none"
                   spellCheck={false}
                   enterKeyHint="go"
-                  placeholder="Job, item, or order"
+                  placeholder="Scan or type job, item, or order"
                   onChange={(event) => onScanChange(event.target.value)}
                 />
               </div>
@@ -1359,8 +1390,7 @@ function OperatorHome({
             </div>
           </Form>
           <p className="op-scan-note">
-            <IconInfo />
-            A job is selected, then Start begins it. An item or order can be created and started from the scan.
+            Scanning a job selects it. Start begins it.
           </p>
           {scanError && <Alert variant="danger" className="mb-0 mt-3">{scanError}</Alert>}
         </section>
@@ -1547,20 +1577,30 @@ function JobButtons({ jobs, onSelect, onAdd, statusKey, searching }) {
         <div key={job.id} className="op-job-row">
           <button type="button" className="op-job" onClick={() => onSelect(job)}>
             <span className="op-job-top">
-              <span className="op-job-number ss-mono">{job.job_number}</span>
+              <span className="op-job-number ss-mono" title={job.job_number}>{job.job_number}</span>
               <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
             </span>
-            <span className="op-job-line"><IconBox /> {job.product_name}</span>
-            <span className="op-job-line"><IconActivity /> {job.operation_name}</span>
-            <span className="op-job-line"><IconPin /> {job.station_name || 'No workstation'}</span>
-            <span className="op-job-meta">
-              Planned {quantityWithUnit(job.planned_quantity, unitLabel(job))}
-              {' · '}
-              Processed {quantityWithUnit(job.processed_total, unitLabel(job))}
-              {' · '}
-              Remaining {quantityWithUnit(remainingQuantity(job), unitLabel(job))}
+            <span className="op-job-product">
+              {job.product_name}
+              {job.operation_name ? ` · ${job.operation_name}` : ''}
             </span>
-            <span className="op-job-view">View <IconChevron /></span>
+            <span className="op-job-foot">
+              <span className="op-job-meta tabular-nums">
+                {quantityWithUnit(job.processed_total, unitLabel(job))}
+                {' / '}
+                {quantityWithUnit(job.planned_quantity, unitLabel(job))}
+              </span>
+              <span className="visually-hidden">
+                {job.station_name || 'No workstation'}
+                {' Planned '}{quantityWithUnit(job.planned_quantity, unitLabel(job))}
+                {' Processed '}{quantityWithUnit(job.processed_total, unitLabel(job))}
+                {' Remaining '}{quantityWithUnit(remainingQuantity(job), unitLabel(job))}
+              </span>
+              <span className="op-job-view">
+                {job.status === 'SUSPENDED' ? 'Resume' : 'Open'}
+                <span className="visually-hidden"> View</span>
+              </span>
+            </span>
           </button>
           {onAdd && job.status !== 'COMPLETED' && (
             <button type="button" className="btn btn-outline-primary op-add-job" onClick={() => onAdd(job)}>
@@ -1609,6 +1649,7 @@ function JobPanel({
     && job.status !== 'COMPLETED',
   )
   const sessionOpen = mode === 'active' || mode === 'paused'
+  const suspendedView = job.status === 'SUSPENDED' && mode !== 'elsewhere' && mode !== 'done'
   const totals = liveAccount(account, {
     now, fetchedAt: accountFetchedAt, sessionOpen, paused: mode === 'paused',
   })
@@ -1617,12 +1658,14 @@ function JobPanel({
   const currentSeconds = mode === 'paused'
     ? interruptionSeconds(openRow, { now, fetchedAt: interruptionsFetchedAt })
     : null
-  if (sessionOpen) {
+  if (sessionOpen || suspendedView) {
     return (
       <OperatorCockpit
         job={job}
-        mode={mode}
+        mode={sessionOpen ? mode : 'suspended'}
         blocked={blocked}
+        startBlocked={startBlocked}
+        onStart={onStart}
         canConfigure={canConfigure}
         stationName={stationName || job.station_name}
         stationCode={stationCode || job.station_code}
