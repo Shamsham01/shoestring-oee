@@ -1,6 +1,6 @@
 # 15 – Remaining development roadmap
 
-Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3b (transfer a suspended job to another workstation at the same site), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), and Site organisation setup UI** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
+Living roadmap for work after Phase 3. The sequence in §4 was approved on 2026-12-10 (PR #20). **M1, M2a (including catalogue costs), M2b (schedule CSV onto orders; Excel is not in this release), M3a (including the React Orders screen), M3b (transfer a suspended job to another workstation at the same site), M3d (operator create-from-scan), M4A, M4B, M5 (with v1 auto-activation at 10 observations), M6 (OEE, both ETAs, operator-coded downtime in Availability), M7, M8 (export and Power BI guide), F1 (Home and dashboard filters), and Site organisation setup UI** are **implemented on `main`**. §5 milestone sections below mix historical plan text with **Status** lines; trust each milestone's **Status** and this paragraph for what is done. §10 lists what is still open.
 
 The approved manufacturing rules in [07](07-manufacturing-requirements.md) stay the requirements. This plan says how the remaining work should be sequenced on top of the code that already exists. A proposed amendment to rule R15 is written in §9. It is not a change to that rule. The approved text in [07](07-manufacturing-requirements.md) stays in force until Shamsham01 approves the amendment.
 
@@ -43,7 +43,7 @@ Reviewed from the models, command services, operator screen, and the Phase 3 des
 | Shift calendar | Administrator rows in `calendar`: shifts, assignments, breaks, holidays, overtime, temporary exceptions, and planned non-production. Local wall-clock times use `Site.time_zone`. `GET /api/v1/calendar/planned/` returns segments and `ok`, `missing`, or `conflict`. It does not calculate Availability or OEE |
 | Operator participation | `ParticipationInterval`: operator, confirmed shift, actual start and end, workstation, job when joined, and data-quality status. START MY SHIFT, join, leave, and END MY SHIFT / HANDOVER. Logout does not close an interval or a production session. Labour minutes are a separate read and are not OEE Performance. The operator screen shows the suggested shift, START MY SHIFT, joins the job when the operator starts or selects it, and END MY SHIFT / HANDOVER. Unattended production and periods that need reconciliation are labelled. Labour minutes are not on that screen |
 | OEE and ETA | `engines/oee.py`. Read-only `GET /api/v1/oee/workstations/<id>/` and `GET /api/v1/oee/jobs/<id>/`. The operator job screen shows True OEE, Availability, Performance, Quality, progress, and the two ETAs beside the shift journey and Target Learning. No period cache is stored |
-| Supervisor Home and dashboards | `GET /api/v1/dashboards/home/`, `GET /api/v1/dashboards/charts/`, and `GET /api/v1/dashboards/live/`. Home groups recorded counts and engine OEE by department, assembly area, and workstation. Optional costs are blank until an administrator sets them |
+| Supervisor Home and dashboards | `GET /api/v1/dashboards/home/`, `GET /api/v1/dashboards/charts/`, and `GET /api/v1/dashboards/live/`. Home groups recorded counts and engine OEE by department, assembly area, and workstation. Optional costs are blank until an administrator sets them. F1 adds optional `product_id`, `product_family_id`, `operation_id`, and a free date range (`date_from`/`date_to`, `start`/`end`, or `from`/`to`) on Home, charts, the live overview, live jobs, quality summary, interruption summary, and the matching CSV export. Preset windows stay `today`, `current_shift`, `last_7_days`, and `last_30_days`. `GET /api/v1/dashboards/filter-options/` lists active families, products, and operations for the filter bar |
 | Site organisation UI | `/admin/setup` and hierarchy API: departments, assembly areas, workstation links (PR #62) |
 | Production orders UI | `/admin/orders` for supervisors: orders, jobs, plan revisions |
 | Reporting export | `GET /api/v1/export/*`, CSV, [16](16-power-bi.md); `manage.py export` |
@@ -56,7 +56,6 @@ Also in place, and reused rather than rebuilt: Django 5.2, Django REST Framework
 |---|---|---|
 | K1 | Shift calendar **React** admin UI | Calendars work through API and Django admin; no styled Administration screen yet |
 | L1 | Labour / unit cost **reporting** beyond Home cost toggle | Labour minutes exist; dedicated productivity reporting not built |
-| F1 | Dashboard **filters** | Product, family, operation, and free date range not on Home |
 | M3c | Split remaining plan | After revision command (done) |
 | R15 | Standard **fallback** resolution | R15 amendment not approved; family equivalence §5.2 still planned |
 | R2 | Community release packaging | Docs and examples; see §8 |
@@ -464,7 +463,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 
 ### M7 – React dashboards
 
-**Status.** Implemented for the supervisor and administrator Home, and for a Dashboard tab named Trends and losses. `GET /api/v1/dashboards/home/?period=today|current_shift|last_7_days&department=&area=` groups output, scrap, recorded downtime, and OEE by department, then assembly area, then workstation. A workstation with no area is reached with `department=none` and `area=none`. Unknown ids return an empty list and a reason, not a zero. Each workstation row is the M6 read for that window. A group calls `engines.oee.rollup` on those results, so one unavailable factor stays unavailable. `GET /api/v1/dashboards/charts/` returns the same engine per hour or per day, plus recorded downtime and scrap by reason. Recorded downtime is labelled as recorded interruption time, not as an Availability loss. `GET /api/v1/dashboards/live/` returns the current job and open interruption and does not calculate OEE. Target Learning on the dashboard shows valid observations against the configured minimum (default 10) and can be filtered by workstation or assembly area. The units, percent, and cost switch is on Home. Costs use optional `Product.unit_cost`, `Product.selling_price`, `Station.labour_cost_per_hour`, and `Site.labour_cost_per_hour`. Blank stays blank and is shown as "No cost set". Operators do not receive these reads, and the product catalogue does not include the prices. Product, family, operation, and a free date range are not filters yet. This Home does not replace the operator job screen, which shows the shift journey, Target Learning, True OEE, and My schedule.
+**Status.** Implemented for the supervisor and administrator Home, and for a Dashboard tab named Trends and losses. `GET /api/v1/dashboards/home/?period=today|current_shift|last_7_days&department=&area=` groups output, scrap, recorded downtime, and OEE by department, then assembly area, then workstation. A workstation with no area is reached with `department=none` and `area=none`. Unknown ids return an empty list and a reason, not a zero. Each workstation row is the M6 read for that window. A group calls `engines.oee.rollup` on those results, so one unavailable factor stays unavailable. `GET /api/v1/dashboards/charts/` returns the same engine per hour or per day, plus recorded downtime and scrap by reason. Recorded downtime is labelled as recorded interruption time, not as an Availability loss. `GET /api/v1/dashboards/live/` returns the current job and open interruption and does not calculate OEE. Target Learning on the dashboard shows valid observations against the configured minimum (default 10) and can be filtered by workstation or assembly area. The units, percent, and cost switch is on Home. Costs use optional `Product.unit_cost`, `Product.selling_price`, `Station.labour_cost_per_hour`, and `Site.labour_cost_per_hour`. Blank stays blank and is shown as "No cost set". Operators do not receive these reads, and the product catalogue does not include the prices. F1 is implemented: Home and the live overview share a filter bar for product, product family, operation, preset windows (including last 30 days), and a free date range. The same parameters are accepted by the home, charts, live, overview, quality summary, interruption summary, and home/charts export reads. An unknown catalogue id is an empty result with a reason. A value that is not an id, or a date the server cannot read, is a validation error. Callers that omit the filters keep the previous preset window. `GET /api/v1/dashboards/filter-options/` returns the dropdown rows. This Home does not replace the operator job screen, which shows the shift journey, Target Learning, True OEE, and My schedule.
 
 **Business objective.** A supervisor can see live work, performance, losses, and Target Learning for the site they are responsible for, and can see when a figure is not available.
 
@@ -713,12 +712,13 @@ Good by Default is an optional policy, version `GOOD_BY_DEFAULT_V1`, chosen for 
 The M1–M8 core on this roadmap is **done on `main`**. Pick up remaining items in an order that matches site risk:
 
 1. **K1** – React shift calendar administration (API already complete).
-2. **F1** – Home dashboard filters (product, family, operation, date range).
-3. **M3c** – Split remaining plan. Transfer of a suspended job (M3b) is implemented.
-4. **L1** – Labour productivity reporting (minutes exist; reporting views do not).
-5. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
-6. **E1** – Broader end-to-end coverage.
-7. **R2** – Community release checklist (§8).
-8. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented.
+2. **M3c** – Split remaining plan. Transfer of a suspended job (M3b) is implemented.
+3. **L1** – Labour productivity reporting (minutes exist; reporting views do not).
+4. **R15 amendment** – If approved, enable fallback resolution and family equivalence (§5.2).
+5. **E1** – Broader end-to-end coverage.
+6. **R2** – Community release checklist (§8).
+7. **M2b-2** – Excel schedule import, only if a later release accepts a dependency. CSV import is implemented.
+
+F1 (Home and dashboard filters) is implemented.
 
 The Raspberry Pi Compose profile stays unchanged unless a remaining item explicitly requires it.

@@ -27,6 +27,7 @@ from apps.masterdata.models import AssemblyCell, Department, Product, Site, Stat
 from apps.masterdata.unit_of_measure import DEFAULT_UNIT_OF_MEASURE
 from apps.oee.assemble import workstation_parts
 from apps.oee.costs import downtime_cost, price_lines
+from apps.oee.filters import blank_filters
 from engines.oee import (
     NO_PLANNED_PRODUCTION_TIME,
     NO_PROCESSED_QUANTITY,
@@ -39,11 +40,13 @@ from engines.oee import (
 )
 from engines.quality import Counts
 
-PERIODS = ("today", "current_shift", "last_7_days")
+PERIODS = ("today", "current_shift", "last_7_days", "last_30_days")
 PERIOD_LABELS = {
     "today": "Today",
     "current_shift": "Current shift",
     "last_7_days": "Last 7 days",
+    "last_30_days": "Last 30 days",
+    "custom": "Custom range",
 }
 NONE = "none"
 _FACTORS = ("availability", "performance", "quality", "oee")
@@ -64,17 +67,30 @@ _LABELS = {
     "unknown_department": "Unknown department",
     "unknown_area": "Unknown assembly area",
     "unknown_workstation": "Unknown workstation",
+    "unknown_product": "Unknown product",
+    "unknown_product_family": "Unknown product family",
+    "unknown_operation": "Unknown operation",
 }
 
 
-def home(*, period: str, department: str | None, area: str | None, now=None) -> dict:
+def home(*, period: str, department: str | None, area: str | None, now=None,
+         scope=None, bounds=None, applied=None, catalogue_reason=None) -> dict:
     now = now or timezone.now()
     site = _site()
     stations = _stations(site)
     dept, area_row, empty_reason = _drill(department, area)
+    empty_reason = empty_reason or catalogue_reason
+    window = period
+    if bounds is not None:
+        window = "custom"
     if empty_reason:
-        return _shell(site, period, now, None, None, empty_reason, [], None, dept, area_row)
-    facts = [_evaluate(station, period, now) for station in stations]
+        return _shell(
+            site, window, now, None, None, empty_reason, [], None, dept, area_row,
+            bounds=bounds, applied=applied)
+    if bounds is not None:
+        facts = [_window_fact(station, bounds[0], bounds[1], scope) for station in stations]
+    else:
+        facts = [_evaluate(station, period, now, scope) for station in stations]
     visible = [fact for fact in facts if _in_scope(fact, dept, area_row, department, area)]
     level = _level(department, area)
     if level == "department":
@@ -86,11 +102,14 @@ def home(*, period: str, department: str | None, area: str | None, now=None) -> 
     else:
         rows = [_station_row(fact) for fact in visible]
         totals = _group_row(visible, kind="group", ident=None, code="", name="This assembly area")
-    return _shell(site, period, now, facts, visible, None, rows, totals, dept, area_row, level)
+    return _shell(
+        site, window, now, facts, visible, None, rows, totals, dept, area_row, level,
+        bounds=bounds, applied=applied)
 
 
 def charts(*, period: str, department: str | None, area: str | None,
-           workstation: str | None, now=None) -> dict:
+           workstation: str | None, now=None, scope=None, bounds=None, applied=None,
+           catalogue_reason=None) -> dict:
     now = now or timezone.now()
     site = _site()
     stations = _stations(site)
@@ -98,23 +117,36 @@ def charts(*, period: str, department: str | None, area: str | None,
     station = None
     if empty_reason is None and workstation:
         station, empty_reason = _workstation(workstation, stations)
+    empty_reason = empty_reason or catalogue_reason
+    window = "custom" if bounds is not None else period
     if empty_reason:
         scoped = []
     else:
         chosen = [station] if station is not None else stations
+        if bounds is not None:
+            evaluated = (
+                _window_fact(row, bounds[0], bounds[1], scope) for row in chosen)
+        else:
+            evaluated = (_evaluate(row, period, now, scope) for row in chosen)
         scoped = [
-            fact for fact in (_evaluate(row, period, now) for row in chosen)
+            fact for fact in evaluated
             if _in_scope(fact, dept, area_row, department, area)
         ]
     zone = ZoneInfo(site.time_zone)
-    shared = None if period == "current_shift" else _shared_window(site, period, now)
-    points = _trend(scoped, period, zone, shared)
+    if bounds is not None:
+        shared = bounds
+    elif window == "current_shift":
+        shared = None
+    else:
+        shared = _shared_window(site, window, now)
+    points = _trend(scoped, window, zone, shared)
     losses = _losses(scoped)
-    scope = _chart_scope(station, area_row, dept, area, department)
+    chart_scope = _chart_scope(station, area_row, dept, area, department)
     return {
         "definition": "OEE_V1",
-        "period": _period_payload(site, period, now, scoped, shared),
-        "scope": scope,
+        "period": _period_payload(site, window, now, scoped, shared),
+        "scope": chart_scope,
+        "filters": applied or blank_filters(),
         "empty_reason": empty_reason,
         "empty_reason_label": _label(empty_reason),
         "trend": points,
@@ -122,7 +154,7 @@ def charts(*, period: str, department: str | None, area: str | None,
     }
 
 
-def live() -> dict:
+def live(*, scope=None, catalogue_reason=None) -> dict:
     """Recorded job and interruption state. No OEE figure is calculated here."""
 
     rows = []
@@ -132,6 +164,11 @@ def live() -> dict:
                  .select_related("current_session__job__product").first())
         session = None if state is None else state.current_session
         job = None if session is None else session.job
+        if catalogue_reason or (
+                scope is not None and scope.active and job is not None
+                and not scope.matches_job(job)):
+            session = None
+            job = None
         job_state = None if job is None else JobState.objects.filter(job_id=job.id).first()
         pause = None
         if session is not None:
@@ -157,12 +194,13 @@ def live() -> dict:
 
 
 class _Fact:
-    def __init__(self, station, window, parts, withheld, shift_status):
+    def __init__(self, station, window, parts, withheld, shift_status, scope=None):
         self.station = station
         self.window = window
         self.parts = parts
         self.counts_withheld = withheld
         self.shift_status = shift_status
+        self.scope = scope
 
     @property
     def department(self):
@@ -187,16 +225,22 @@ def _stations(site):
         .order_by("code"))
 
 
-def _evaluate(station, period, now) -> _Fact:
+def _evaluate(station, period, now, scope=None) -> _Fact:
     if period == "current_shift":
         window, status = current_shift_window(station, now)
         if window is None:
-            return _Fact(station, None, _withheld_parts(station, now, status), True, status)
-        parts = workstation_parts(station.id, window[0], window[1])
-        return _Fact(station, window, parts, False, status)
+            return _Fact(
+                station, None, _withheld_parts(station, now, status), True, status, scope)
+        parts = workstation_parts(station.id, window[0], window[1], scope=scope)
+        return _Fact(station, window, parts, False, status, scope)
     start, end = _shared_window(station.site, period, now)
-    parts = workstation_parts(station.id, start, end)
-    return _Fact(station, (start, end), parts, False, parts["result"].calendar_status)
+    return _window_fact(station, start, end, scope)
+
+
+def _window_fact(station, start, end, scope=None) -> _Fact:
+    parts = workstation_parts(station.id, start, end, scope=scope)
+    return _Fact(
+        station, (start, end), parts, False, parts["result"].calendar_status, scope)
 
 
 def current_shift_window(station, now):
@@ -246,6 +290,8 @@ def _shared_window(site, period, now):
     zone = ZoneInfo(site.time_zone)
     if period == "last_7_days":
         return now - timedelta(days=7), now
+    if period == "last_30_days":
+        return now - timedelta(days=30), now
     local = now.astimezone(zone)
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
     end = now
@@ -639,6 +685,8 @@ def _scrap_by_product(facts) -> dict:
             occurred_at__gte=start,
             occurred_at__lt=end,
         )
+        if fact.scope is not None and fact.scope.active:
+            events = fact.scope.filter_events(events)
         for event in events:
             if not event.quantity or event.product_id is None:
                 continue
@@ -668,8 +716,11 @@ def _trend(facts, period, zone, shared, *, with_output=False, daily_limit=8, hou
         end = max(window[1] for window in windows)
     else:
         start, end = shared
-    if period == "last_7_days":
-        buckets = _daily(start, end, zone, limit=daily_limit)
+    span = end - start
+    if period in {"last_7_days", "last_30_days"} or (
+            period == "custom" and span > timedelta(hours=48)):
+        limit = daily_limit if period == "last_7_days" else max(daily_limit, 31)
+        buckets = _daily(start, end, zone, limit=limit)
     else:
         buckets = _hourly(start, end, zone, limit=hourly_limit)
     points = []
@@ -684,7 +735,8 @@ def _trend(facts, period, zone, shared, *, with_output=False, daily_limit=8, hou
             finish = min(fact.window[1], bucket_end)
             if finish <= begin:
                 continue
-            included.append(workstation_parts(fact.station.id, begin, finish))
+            included.append(workstation_parts(
+                fact.station.id, begin, finish, scope=fact.scope))
         if not included:
             oee = _ratio_na(NO_PLANNED_PRODUCTION_TIME)
         else:
@@ -759,6 +811,8 @@ def _losses(facts) -> dict:
         recorded += fact.parts["recorded_downtime_seconds"] or 0
         pauses = (PauseInterval.objects.filter(session__station=fact.station)
                   .select_related("reason"))
+        if fact.scope is not None and fact.scope.active:
+            pauses = fact.scope.filter_pauses(pauses)
         for pause in pauses:
             as_of = parse_datetime(fact.parts["public"]["as_of"])
             pause_end = pause.ended_at or as_of or end
@@ -784,6 +838,8 @@ def _losses(facts) -> dict:
                 QuantityCategory.FIRST_PASS_SCRAP, QuantityCategory.REWORK_SCRAP),
             occurred_at__gte=start, occurred_at__lt=end,
         ).select_related("reason"))
+        if fact.scope is not None and fact.scope.active:
+            events = fact.scope.filter_events(events)
         for event in events:
             if not event.quantity:
                 continue
@@ -831,7 +887,7 @@ def _chart_scope(station, area_row, dept, area_raw, department_raw):
 
 
 def _shell(site, period, now, facts, visible, empty_reason, rows, totals, dept, area_row,
-           level=None):
+           level=None, bounds=None, applied=None):
     if empty_reason:
         rows = []
         totals = None
@@ -839,10 +895,17 @@ def _shell(site, period, now, facts, visible, empty_reason, rows, totals, dept, 
             NONE if dept == NONE else (None if dept is None else str(dept.id)),
             NONE if area_row == NONE else (None if area_row is None else str(area_row.id)),
         )
-    shared = None if period == "current_shift" else _shared_window(site, period, now)
+    if bounds is not None:
+        shared = bounds
+        period = "custom"
+    elif period == "current_shift":
+        shared = None
+    else:
+        shared = _shared_window(site, period, now)
     return {
         "definition": "OEE_V1",
         "period": _period_payload(site, period, now, facts or [], shared),
+        "filters": applied or blank_filters(),
         "level": level or "department",
         "drill": {
             "department": _place(dept, "No department"),

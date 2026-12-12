@@ -13,6 +13,14 @@ from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.oee.assemble import job_run, workstation_period
 from apps.oee.dashboard import PERIODS, _site, charts, home, live
+from apps.oee.filters import (
+    CHART_QUERY_FIELDS,
+    HOME_QUERY_FIELDS,
+    LIVE_QUERY_FIELDS,
+    OVERVIEW_QUERY_FIELDS,
+    filter_options,
+    prepare_filters,
+)
 from apps.oee.operator import operator_panel
 from apps.oee.overview import OVERVIEW_PERIODS, overview
 
@@ -74,37 +82,44 @@ class _SupervisorRead(APIView):
 
 class HomeView(_SupervisorRead):
     def get(self, request):
-        _known(request, {"period", "department", "area"})
-        period = request.query_params.get("period") or "today"
-        if period not in PERIODS:
-            raise ApiError("Unknown period.", code="validation_error", status_code=400,
-                           details={"field": "period"})
+        _known(request, HOME_QUERY_FIELDS)
+        prepared = prepare_filters(
+            request.query_params, site=_site(), periods=PERIODS, default_period="today")
         return Response(home(
-            period=period,
-            department=request.query_params.get("department") or None,
-            area=request.query_params.get("area") or None,
+            period=prepared.period,
+            department=prepared.department,
+            area=prepared.area,
+            scope=prepared.scope,
+            bounds=prepared.bounds,
+            applied=prepared.applied,
+            catalogue_reason=prepared.catalogue_reason,
         ))
 
 
 class ChartsView(_SupervisorRead):
     def get(self, request):
-        _known(request, {"period", "department", "area", "workstation"})
-        period = request.query_params.get("period") or "today"
-        if period not in PERIODS:
-            raise ApiError("Unknown period.", code="validation_error", status_code=400,
-                           details={"field": "period"})
+        _known(request, CHART_QUERY_FIELDS)
+        prepared = prepare_filters(
+            request.query_params, site=_site(), periods=PERIODS, default_period="today")
         return Response(charts(
-            period=period,
-            department=request.query_params.get("department") or None,
-            area=request.query_params.get("area") or None,
-            workstation=request.query_params.get("workstation") or None,
+            period=prepared.period,
+            department=prepared.department,
+            area=prepared.area,
+            workstation=prepared.workstation,
+            scope=prepared.scope,
+            bounds=prepared.bounds,
+            applied=prepared.applied,
+            catalogue_reason=prepared.catalogue_reason,
         ))
 
 
 class LiveView(_SupervisorRead):
     def get(self, request):
-        _known(request, set())
-        return Response(live())
+        _known(request, LIVE_QUERY_FIELDS)
+        prepared = prepare_filters(
+            request.query_params, site=_site(), periods=PERIODS, default_period="today")
+        return Response(live(
+            scope=prepared.scope, catalogue_reason=prepared.catalogue_reason))
 
 
 class _OverviewRead(APIView):
@@ -120,31 +135,31 @@ class _OverviewRead(APIView):
 
 class OverviewView(_OverviewRead):
     def get(self, request):
-        _known(request, {"period", "department", "area", "start", "end"})
-        period = request.query_params.get("period") or "current_shift"
-        if period not in OVERVIEW_PERIODS:
-            raise ApiError("Unknown period.", code="validation_error", status_code=400,
-                           details={"field": "period"})
+        _known(request, OVERVIEW_QUERY_FIELDS)
+        prepared = prepare_filters(
+            request.query_params, site=_site(), periods=OVERVIEW_PERIODS,
+            default_period="current_shift")
         start = end = None
-        if period == "custom":
-            site = _site()
-            if site is None:
-                raise ApiError("No site is configured.", code="not_found", status_code=404)
-            start = _bound(request.query_params.get("start"), site, "start")
-            end = _bound(request.query_params.get("end"), site, "end", inclusive_date=True)
-            if end <= start:
-                raise ApiError("end must be after start.", code="validation_error",
-                               status_code=400, details={"field": "end"})
-            if end - start > _MAX_INTERVAL:
-                raise ApiError("The period is longer than 366 days.", code="validation_error",
-                               status_code=400, details={"field": "end"})
+        if prepared.bounds is not None:
+            start, end = prepared.bounds
         return Response(overview(
-            period=period,
-            department=request.query_params.get("department") or None,
-            area=request.query_params.get("area") or None,
+            period=prepared.period,
+            department=prepared.department,
+            area=prepared.area,
             start=start,
             end=end,
+            scope=prepared.scope,
+            applied=prepared.applied,
+            catalogue_reason=prepared.catalogue_reason,
         ))
+
+
+class FilterOptionsView(_OverviewRead):
+    """Families, products, and operations for the Home and overview filter bar."""
+
+    def get(self, request):
+        _known(request, set())
+        return Response(filter_options())
 
 
 def _known(request, allowed):

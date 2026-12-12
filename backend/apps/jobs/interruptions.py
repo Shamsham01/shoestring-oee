@@ -18,12 +18,12 @@ import uuid
 from datetime import datetime
 
 from django.db.models import Q
-from django.utils.dateparse import parse_datetime
 
 from apps.core.errors import ApiError
 from apps.events.models import ProductionEvent
 from apps.jobs.models import PauseInterval, ProductionSession
 from apps.masterdata.models import PauseClassification
+from apps.oee.filters import one_uuid, optional_uuid, pick_record_bound
 
 REVIEW_CLASSIFICATIONS = ("UNVERIFIED", "UNPLANNED", "PLANNED_NON_PRODUCTION")
 DATA_QUALITIES = ("RECORDED", "UNCLASSIFIED", "ONGOING", "ONGOING_UNCLASSIFIED")
@@ -115,14 +115,23 @@ def filtered_interruptions(params, as_of: datetime):
     station = _uuid_param(params, "workstation")
     job = _uuid_param(params, "job")
     reason = _uuid_param(params, "reason")
+    product = one_uuid(params, "product_id", "product")
+    family = optional_uuid(params, "product_family_id")
+    operation = one_uuid(params, "operation_id", "operation")
     if station is not None:
         rows = rows.filter(session__station_id=station)
     if job is not None:
         rows = rows.filter(session__job_id=job)
     if reason is not None:
         rows = rows.filter(reason_id=reason)
-    window_from = _time_param(params, "from")
-    window_to = _time_param(params, "to")
+    if product is not None:
+        rows = rows.filter(session__job__product_id=product)
+    if family is not None:
+        rows = rows.filter(session__job__product__family_id=family)
+    if operation is not None:
+        rows = rows.filter(session__job__operation_id=operation)
+    window_from, _from_exclusive = pick_record_bound(params, "from", "date_from", end=False)
+    window_to, _to_exclusive = pick_record_bound(params, "to", "date_to", end=True)
     if window_from is not None and window_to is not None and window_to < window_from:
         raise ApiError("The end of the range is before the start.", code="validation_error",
                        status_code=400, details={"field": "to"})
@@ -312,17 +321,6 @@ def _uuid_param(params, name):
     except (ValueError, TypeError) as exc:
         raise ApiError(f"{name} must be an id.", code="validation_error", status_code=400,
                        details={"field": name}) from exc
-
-
-def _time_param(params, name):
-    raw = params.get(name, "")
-    if raw == "":
-        return None
-    parsed = parse_datetime(raw)
-    if parsed is None or parsed.tzinfo is None:
-        raise ApiError(f"{name} must be a timezone-aware time.", code="validation_error",
-                       status_code=400, details={"field": name})
-    return parsed
 
 
 def _choice_param(params, name, allowed):

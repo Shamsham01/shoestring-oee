@@ -1,0 +1,159 @@
+.df-bar {
+  display: flex;
+  flex: 1 1 20rem;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-inline-size: 0;
+}
+
+.df-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.df-tools button,
+.df-pill button {
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.df-tools button {
+  min-block-size: 2.75rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-pill);
+  background: var(--ss-card);
+  color: var(--ss-text);
+}
+
+.df-tools button:hover,
+.df-pill button:hover {
+  border-color: var(--ss-accent);
+}
+
+.df-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: end;
+  gap: 0.5rem 0.75rem;
+  overflow-x: auto;
+  padding-block-end: 0.15rem;
+}
+
+.df-row fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  flex: none;
+}
+
+.df-row legend,
+.df-field label {
+  display: block;
+  margin-block-end: 0.15rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ss-text-secondary);
+}
+
+.df-switch {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.35rem;
+}
+
+.df-switch label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-block-size: 2.75rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-pill);
+  background: var(--ss-card);
+  color: var(--ss-text);
+  font-size: 1rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.df-switch label:has(input:checked) {
+  border-color: var(--ss-accent);
+  background: var(--ss-accent-soft);
+}
+
+.df-switch input {
+  accent-color: var(--ss-primary);
+}
+
+.df-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: none;
+  gap: 0.15rem;
+}
+
+.df-field input,
+.df-field select {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  min-block-size: 2.75rem;
+  max-inline-size: 14rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-card);
+  color: var(--ss-text);
+}
+
+.df-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.df-pill button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 2rem;
+  padding: 0.15rem 0.65rem;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-pill);
+  background: var(--ss-accent-soft);
+  color: var(--ss-text);
+}
+
+.df-tools button:focus-visible,
+.df-switch label:focus-within,
+.df-field input:focus-visible,
+.df-field select:focus-visible,
+.df-pill button:focus-visible {
+  outline: 3px solid var(--ss-focus);
+  outline-offset: 2px;
+}
+
+.df-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

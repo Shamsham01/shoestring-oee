@@ -4,6 +4,7 @@ export const PERIODS = [
   ['current_shift', 'Current shift'],
   ['today', 'Today'],
   ['last_7_days', 'Last 7 days'],
+  ['last_30_days', 'Last 30 days'],
   ['custom', 'Custom range'],
 ]
 

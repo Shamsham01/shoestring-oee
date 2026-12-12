@@ -6,6 +6,7 @@ import { ROLES, hasAnyRole } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import ActualsStrip from '../dashboard/ActualsStrip'
+import FilterBar from '../dashboard/FilterBar'
 import { DepartmentStrip, ZoneStrip } from '../dashboard/HierarchyCards'
 import OverviewCharts from '../dashboard/OverviewCharts'
 import WorkstationStrip from '../dashboard/WorkstationStrip'
@@ -15,9 +16,13 @@ import '../dashboard/overview.css'
 
 const REVIEWERS = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
 
+const FILTER_KEYS = [
+  'period', 'start', 'end', 'product_id', 'product_family_id', 'operation_id',
+]
+
 function keptSearch(params) {
   const next = new URLSearchParams()
-  for (const key of ['period', 'start', 'end']) {
+  for (const key of FILTER_KEYS) {
     const value = params.get(key)
     if (value) next.set(key, value)
   }
@@ -33,20 +38,30 @@ export default function Dashboard() {
   const { user } = useAuth()
   const { departmentId, zoneId } = useParams()
   const [params, setParams] = useSearchParams()
-  const period = PERIODS.some(([key]) => key === params.get('period'))
-    ? params.get('period')
-    : 'current_shift'
   const start = params.get('start') || ''
   const end = params.get('end') || ''
+  const asked = params.get('period')
+  const period = asked === 'custom' || start || end
+    ? 'custom'
+    : (PERIODS.some(([key]) => key === asked) ? asked : 'current_shift')
+  const familyId = params.get('product_family_id') || ''
+  const productId = params.get('product_id') || ''
+  const operationId = params.get('operation_id') || ''
   const customReady = period !== 'custom' || (Boolean(start) && Boolean(end))
   const canReview = hasAnyRole(user, REVIEWERS)
 
   const overview = useQuery({
-    queryKey: ['dashboard-overview', period, start, end, departmentId || '', zoneId || ''],
+    queryKey: [
+      'dashboard-overview', period, start, end, departmentId || '', zoneId || '',
+      familyId, productId, operationId,
+    ],
     queryFn: ({ signal }) => api.dashboardOverview({
       period,
       start: period === 'custom' ? start : '',
       end: period === 'custom' ? end : '',
+      product_id: productId,
+      product_family_id: familyId,
+      operation_id: operationId,
       department: zoneId ? '' : (departmentId || ''),
       area: zoneId || '',
     }, signal),
@@ -73,6 +88,34 @@ export default function Dashboard() {
     if (value) search.set(name, value)
     else search.delete(name)
     setParams(search)
+  }
+
+  function applyFilters(updates) {
+    const search = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(updates)) {
+      if (value) search.set(key, value)
+      else search.delete(key)
+    }
+    setParams(search)
+  }
+
+  function clearFilter(key) {
+    const search = new URLSearchParams(params)
+    if (key === 'period') {
+      search.delete('period')
+      search.delete('start')
+      search.delete('end')
+    } else {
+      search.delete(key)
+      if ((key === 'start' || key === 'end') && !search.get('start') && !search.get('end')) {
+        search.delete('period')
+      }
+    }
+    setParams(search)
+  }
+
+  function resetFilters() {
+    setParams(new URLSearchParams())
   }
 
   if (!user) return <Loading label="Checking your session" />
@@ -129,35 +172,23 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="ov-controls">
-          <fieldset>
-            <legend>Period</legend>
-            <div className="ov-switch">
-              {PERIODS.map(([key, label]) => (
-                <label key={key}>
-                  <input
-                    type="radio"
-                    name="overview-period"
-                    value={key}
-                    checked={period === key}
-                    onChange={() => setPeriod(key)}
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {period === 'custom' && (
-            <div className="ov-dates">
-              <label>
-                From
-                <input type="date" value={start} onChange={(event) => setDate('start', event.target.value)} />
-              </label>
-              <label>
-                To
-                <input type="date" value={end} onChange={(event) => setDate('end', event.target.value)} />
-              </label>
-            </div>
-          )}
+          <FilterBar
+            idPrefix="overview"
+            periodName="overview-period"
+            periods={PERIODS}
+            period={period}
+            defaultPeriod="current_shift"
+            start={start}
+            end={end}
+            familyId={familyId}
+            productId={productId}
+            operationId={operationId}
+            onPeriod={setPeriod}
+            onDate={setDate}
+            onChange={applyFilters}
+            onReset={resetFilters}
+            onClear={clearFilter}
+          />
           <button type="button" className="ov-refresh" onClick={() => overview.refetch()}>
             Refresh
           </button>
