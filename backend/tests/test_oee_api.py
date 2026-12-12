@@ -188,7 +188,10 @@ def test_job_run_reports_both_etas_and_the_three_factors(
     assert standard["available"] is True
     assert standard["reason"] is None
     assert standard["assumes_no_further_downtime"] is False
-    assert standard["finish_at"].startswith("2026-06-02T10:51:00")
+    # Std ETA: 40 min plan @ 2 min/pc plus 26 min std for 13 good remaining,
+    # minus 25 min productive elapsed → finish at 10:46 (not remaining-qty-only).
+    assert standard["finish_at"].startswith("2026-06-02T10:46:00")
+    assert standard["remaining_productive_seconds"] == 21 * 60
     assert pace["available"] is True
     assert pace["assumes_no_further_downtime"] is True
     assert pace["finish_at"].startswith("2026-06-02T11:11:25")
