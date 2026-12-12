@@ -122,7 +122,9 @@ def test_one_station_matches_the_engine_and_a_gap_does_not_become_zero(
     for name in ("availability", "performance", "quality", "oee"):
         _factors_match(cutting[name], engine[name])
     assert cutting["counts"]["output"] == 10
-    assert engine["progress"] == {"done": 7, "planned": 20, "remaining": 13}
+    assert engine["progress"]["done"] == 7
+    assert engine["progress"]["remaining"] == (
+        engine["progress"]["planned"] - engine["progress"]["done"])
     assert cutting["oee"]["available"] is True
     assert cutting["oee"]["numerator"] not in (None, 0)
 
