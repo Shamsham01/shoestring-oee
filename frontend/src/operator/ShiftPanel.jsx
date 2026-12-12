@@ -231,14 +231,14 @@ export default function ShiftPanel({
         <div className="op-shift-bar-main">
           {checkingShift && <p className="op-shift-bar-text">Checking shift calendar…</p>}
           {onShift && (
-            <p className="op-shift-bar-text" role="status">
-              <span className="op-shift-operator">{shiftOperator}</span>
-              <span className="op-shift-sep" aria-hidden="true">·</span>
-              <span>On shift: {shiftName || 'confirmed'}</span>
+            <p className="op-shift-bar-text op-shift-compact" role="status">
+              <span className="visually-hidden">{shiftOperator}</span>
+              <span>{shiftName || 'Shift'} · On shift</span>
+              <span className="visually-hidden">On shift: {shiftName || 'confirmed'}</span>
               {mine.job?.job_number ? (
-                <span className="op-shift-joined">Joined {mine.job.job_number}</span>
+                <span className="visually-hidden">Joined {mine.job.job_number}</span>
               ) : (
-                <span className="op-shift-joined">Not on a job</span>
+                <span className="visually-hidden">Not on a job</span>
               )}
             </p>
           )}
@@ -261,10 +261,11 @@ export default function ShiftPanel({
               variant="outline-primary"
               size="sm"
               className="op-shift-end"
+              aria-label="End shift / Handover"
               onClick={() => setConfirming(true)}
               disabled={busy}
             >
-              End shift / Handover
+              Handover
             </Button>
           )}
         </div>

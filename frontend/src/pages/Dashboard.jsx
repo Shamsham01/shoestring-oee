@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
@@ -47,6 +48,7 @@ export default function Dashboard() {
   const familyId = params.get('product_family_id') || ''
   const productId = params.get('product_id') || ''
   const operationId = params.get('operation_id') || ''
+  const [filtersOpen, setFiltersOpen] = useState(true)
   const customReady = period !== 'custom' || (Boolean(start) && Boolean(end))
   const canReview = hasAnyRole(user, REVIEWERS)
 
@@ -145,56 +147,78 @@ export default function Dashboard() {
 
   return (
     <div className="ov-page screen-fit" data-testid="screen-fit">
-      <header className="ov-top">
-        <div>
-          {(departmentId || zoneId) && (
-            <nav className="ov-crumbs" aria-label="Breadcrumb">
-              <ol>
-                <li><Link to={withSearch('/dashboard', params)}>Site</Link></li>
-                {zone && parent ? (
-                  <li>
-                    <Link to={withSearch(`/dashboard/departments/${entityKey(parent)}`, params)}>
-                      {parent.name}
-                    </Link>
-                  </li>
-                ) : null}
-                <li><span aria-current="page">{focus?.name || (departmentId ? 'Department' : 'Zone')}</span></li>
-              </ol>
-            </nav>
-          )}
+      {(departmentId || zoneId) && (
+        <nav className="ov-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><Link to={withSearch('/dashboard', params)}>Site</Link></li>
+            {zone && parent ? (
+              <li>
+                <Link to={withSearch(`/dashboard/departments/${entityKey(parent)}`, params)}>
+                  {parent.name}
+                </Link>
+              </li>
+            ) : null}
+            <li><span aria-current="page">{focus?.name || (departmentId ? 'Department' : 'Zone')}</span></li>
+          </ol>
+        </nav>
+      )}
+      <header className="ss-page-head">
+        <div className="ss-page-head-title">
           <h1>Live overview</h1>
-          <p className="ov-live">
+          <p className="ss-page-live">
             <span className="ov-live-dot" aria-hidden="true" />
             <span>Live</span>
             <time dateTime={data?.as_of || undefined}>
-              {data?.as_of ? `Updated ${formatWhen(data.as_of)}` : 'Waiting for the latest figures'}
+              {data?.as_of ? `· Updated ${formatWhen(data.as_of)}` : '· Waiting for the latest figures'}
             </time>
           </p>
         </div>
-        <div className="ov-controls">
-          <FilterBar
-            idPrefix="overview"
-            periodName="overview-period"
-            periods={PERIODS}
-            period={period}
-            defaultPeriod="current_shift"
-            start={start}
-            end={end}
-            familyId={familyId}
-            productId={productId}
-            operationId={operationId}
-            onPeriod={setPeriod}
-            onDate={setDate}
-            onChange={applyFilters}
-            onReset={resetFilters}
-            onClear={clearFilter}
-          />
-          <button type="button" className="ov-refresh" onClick={() => overview.refetch()}>
-            Refresh
+        <div className="ss-page-head-actions">
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls="overview-filters"
+            aria-label={filtersOpen ? 'Hide filters' : 'Show filters'}
+            onClick={() => setFiltersOpen((current) => !current)}
+          >
+            Filters
+            <span aria-hidden="true">{filtersOpen ? ' ▴' : ' ▾'}</span>
           </button>
-          {canReview && <Link className="ov-records" to="/dashboard/records">Review records</Link>}
+          <button type="button" aria-label="Reset filters" onClick={resetFilters}>Reset</button>
+          <a href={api.exportPath('home', {
+            period,
+            start: period === 'custom' ? start : '',
+            end: period === 'custom' ? end : '',
+            product_id: productId,
+            product_family_id: familyId,
+            operation_id: operationId,
+          })} download>
+            Download CSV
+          </a>
+          <button type="button" onClick={() => overview.refetch()}>Refresh</button>
+          {canReview && <Link to="/dashboard/records">Review records</Link>}
         </div>
       </header>
+      <FilterBar
+        idPrefix="overview"
+        periodName="overview-period"
+        periods={PERIODS}
+        period={period}
+        defaultPeriod="current_shift"
+        start={start}
+        end={end}
+        familyId={familyId}
+        productId={productId}
+        operationId={operationId}
+        onPeriod={setPeriod}
+        onDate={setDate}
+        onChange={applyFilters}
+        onReset={resetFilters}
+        onClear={clearFilter}
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        showTools={false}
+      />
       {period === 'custom' && !customReady && <p>Choose a start and end date.</p>}
       {overview.isPending && customReady && <Loading label="Loading the live overview" />}
       {overview.error && <ErrorAlert error={overview.error} onRetry={() => overview.refetch()} />}

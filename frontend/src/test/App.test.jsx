@@ -79,7 +79,7 @@ describe('App shell', () => {
     await user.clear(screen.getByLabelText('Password'))
     await user.type(screen.getByLabelText('Password'), 'right')
     await user.click(screen.getByRole('button', { name: 'Log in' }))
-    expect(await screen.findByRole('heading', { name: 'Operator' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Operator' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId('current-user')).toHaveTextContent('Op One')
     expect(screen.getByTestId('current-user')).toHaveTextContent('Shift operator')
     expect(screen.getByRole('link', { name: 'Operator' })).toHaveAttribute('aria-current', 'page')

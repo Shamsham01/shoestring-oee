@@ -39,6 +39,10 @@ code, .ss-mono {
   font-variant-numeric: tabular-nums;
 }
 
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
 code {
   color: var(--ss-text);
   background: var(--ss-idle-bg);

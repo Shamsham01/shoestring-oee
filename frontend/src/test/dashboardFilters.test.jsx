@@ -128,8 +128,8 @@ describe('dashboard and home filters', () => {
     expect(screen.getByRole('radio', { name: 'Today' })).toBeChecked()
     expect(screen.getByRole('radio', { name: 'Last 30 days' })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Custom range' })).toBeInTheDocument()
-    expect(screen.getByLabelText('From')).toBeInTheDocument()
-    expect(screen.getByLabelText('To')).toBeInTheDocument()
+    expect(screen.queryByLabelText('From')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('To')).not.toBeInTheDocument()
     expect(await screen.findByRole('option', { name: 'FAM — Widgets' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'P2 — Bolt' })).toBeInTheDocument()
 
@@ -191,6 +191,7 @@ describe('dashboard and home filters', () => {
     expect(document.getElementById('home-filters')).toHaveAttribute('hidden')
     await user.click(screen.getByRole('button', { name: 'Show filters' }))
     expect(document.getElementById('home-filters')).not.toHaveAttribute('hidden')
+    await user.click(screen.getByRole('radio', { name: 'Custom range' }))
     expect(screen.getByLabelText('From')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-06-01' } })
@@ -230,6 +231,7 @@ describe('dashboard and home filters', () => {
     expect(cutting.getAttribute('href')).toContain('product_family_id=fam-1')
 
     const user = userEvent.setup()
+    await user.click(screen.getByRole('radio', { name: 'Custom range' }))
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-05-01' } })
     expect(await screen.findByText('Choose a start and end date.')).toBeInTheDocument()
     const beforeBoth = globalThis.fetch.mock.calls.length

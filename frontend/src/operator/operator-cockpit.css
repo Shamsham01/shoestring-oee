@@ -66,7 +66,7 @@
 }
 
 .op-cockpit-command {
-  --op-cockpit-command-height: 2.5rem;
+  --op-cockpit-command-height: 36px;
   position: relative;
   z-index: 1;
   flex: 0 0 var(--op-cockpit-command-height);
@@ -152,9 +152,26 @@
 }
 
 .op-cockpit-job-id {
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.op-cockpit-reason-tag {
   flex: none;
+  padding: 1px 8px;
+  border-radius: var(--ss-radius-pill);
+  background: color-mix(in srgb, var(--op-warn) 16%, var(--op-card));
+  color: var(--op-warn);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .op-cockpit-job-meta {
@@ -320,7 +337,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(300px, 0.34fr);
     flex: 1;
     min-height: 0;
-    height: calc(100dvh - var(--ss-header-block) - var(--op-cockpit-command-height, 2.75rem));
+    height: auto;
     overflow: hidden;
   }
 
@@ -377,9 +394,9 @@
 
 .op-cockpit-progress-main {
   margin: 0;
-  font-size: 1.35rem;
-  font-weight: 800;
-  line-height: 1.2;
+  font-size: var(--ss-kpi-size);
+  font-weight: 700;
+  line-height: 1.1;
 }
 
 .op-cockpit-progress-head {
@@ -474,14 +491,20 @@
 }
 
 .op-cockpit-oee-value {
-  font-size: 1.5rem;
-  font-weight: 800;
+  font-size: var(--ss-kpi-secondary);
+  font-weight: 700;
   line-height: 1.1;
 }
 
+.op-cockpit-oee-cell.is-oee .op-cockpit-oee-value {
+  font-size: var(--ss-kpi-size);
+}
+
 .op-cockpit-oee-caption {
-  font-size: 0.6875rem;
-  color: var(--op-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ss-caption-color);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -534,7 +557,7 @@
 
 .op-cockpit-eta-lane {
   display: grid;
-  grid-template-columns: 4.75rem minmax(0, 1fr);
+  grid-template-columns: 4.75rem minmax(0, 1fr) 96px;
   align-items: center;
   gap: 8px;
   min-height: 36px;
@@ -586,35 +609,32 @@
 }
 
 .op-cockpit-eta-inline-note {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  padding: 0 8px;
-  font-size: 0.65rem;
+  display: block;
+  font-size: 11px;
   font-weight: 600;
-  color: var(--op-text-secondary);
-  z-index: 1;
+  color: var(--ss-caption-color);
   line-height: 1.2;
+  white-space: normal;
 }
 
+.op-cockpit-eta-pin,
 .op-cockpit-eta-inline-eta {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 1;
-  max-width: calc(100% - 3.25rem);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-size: 0.625rem;
-  font-weight: 700;
+  position: static;
+  transform: none;
+  display: block;
+  width: 96px;
+  max-width: 96px;
+  padding: 0;
+  border-radius: 0;
+  font-size: 11px;
+  font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--op-text);
-  background: color-mix(in srgb, var(--op-card) 82%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--op-border) 70%, transparent);
+  background: transparent;
+  box-shadow: none;
 }
 
 :root[data-theme='dark'] .op-cockpit-eta-inline-eta {
@@ -642,7 +662,7 @@
 
 .op-cockpit-eta-ticks {
   display: grid;
-  grid-template-columns: 4.75rem minmax(0, 1fr);
+  grid-template-columns: 4.75rem minmax(0, 1fr) 96px;
   gap: 8px;
   font-size: 10px;
   color: var(--op-text-secondary);
@@ -798,19 +818,39 @@
 .op-cockpit-btn-downtime-live,
 .op-cockpit-btn-scrap,
 .op-cockpit-btn-rework,
+.op-cockpit-btn-rework-time,
 .op-cockpit-btn-secondary {
-  min-block-size: 38px;
-  border-radius: 10px;
+  min-block-size: 52px;
+  border-radius: var(--ss-radius-control);
   font-weight: 600;
-  font-size: 0.8125rem;
-  border: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  border: 1.5px solid transparent;
   padding-block: 6px;
+  background: transparent;
+}
+
+.op-cockpit-action-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.op-cockpit-suspend-hint {
+  margin: 0;
+  color: var(--ss-caption-color);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .op-cockpit-btn-primary {
-  min-block-size: 40px;
+  min-block-size: 56px;
+  font-size: 15px;
+  font-weight: 600;
   background: var(--op-primary);
   color: #fff;
+  border-color: var(--op-primary);
 }
 
 .op-cockpit-btn-primary:hover:not(:disabled) {
@@ -841,8 +881,9 @@
   border: 1.5px solid var(--op-scrap);
 }
 
-.op-cockpit-btn-rework {
-  background: var(--op-rework-bg, var(--op-subtle));
+.op-cockpit-btn-rework,
+.op-cockpit-btn-rework-time {
+  background: transparent;
   color: var(--op-text);
   border: 1.5px solid var(--op-rework-border, var(--op-border));
 }
@@ -973,24 +1014,98 @@
   gap: 6px;
 }
 
-.op-location-chat-compose-row {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  gap: 6px;
+.op-rail-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 36px;
+  flex: none;
+  border-bottom: 1px solid var(--op-border);
+}
+
+.op-rail-tabs [role="tab"] {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--op-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.op-rail-tabs [role="tab"].is-active {
+  color: var(--op-text);
+  box-shadow: inset 0 -2px 0 var(--op-accent);
+}
+
+.op-rail-unread {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: var(--op-accent);
+  vertical-align: middle;
+}
+
+.op-location-chat-event {
+  display: flex;
   align-items: center;
+  gap: 6px;
+}
+
+.op-location-chat-clock {
+  flex: none;
+  width: 3.2rem;
+  color: var(--ss-caption-color);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.op-location-chat-code {
+  flex: none;
+  margin-left: auto;
+  border: 1px solid var(--op-warn);
+  border-radius: var(--ss-radius-control);
+  background: transparent;
+  color: var(--op-warn);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+}
+
+.op-location-chat-compose-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.op-location-chat-compose-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .op-location-chat-input {
-  font-size: 0.8125rem;
-  min-height: 36px;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid var(--op-border);
+  border-radius: var(--ss-radius-control);
+  background: var(--op-card);
+  color: var(--op-text);
 }
 
 .op-location-chat-camera,
 .op-location-chat-send {
-  min-height: 36px;
+  height: 32px;
+  min-height: 32px;
   min-width: 40px;
   padding-inline: 10px;
-  font-size: 0.8125rem;
+  font-size: 13px;
 }
 
 .op-location-chat-attach {

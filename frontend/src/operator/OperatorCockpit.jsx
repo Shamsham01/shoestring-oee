@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Button } from 'react-bootstrap'
-import { IconSwap } from '../components/icons'
 import StatusBadge from '../components/StatusBadge'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import { quantityWithUnit, runRateText, unitLabel } from '../lib/uom'
 import { computeRaceMetrics, formatEtaFinish } from './runPerformanceRace'
 import { groupParetoRows, barScale } from './operatorPareto'
-import TargetLearningPopover from './TargetLearningPopover'
 import TargetLearningCard from './TargetLearningCard'
-import ShiftCommandPill from './ShiftCommandPill'
 import CockpitShiftToast from './CockpitShiftToast'
 import RaceCarIcon from './RaceCarIcon'
 import LocationChat from './LocationChat'
@@ -170,9 +167,7 @@ function CockpitEtaTrack({ result, liveRefreshing, unit, learningCardActive = fa
   const showActual = actualPct != null
   const pillTone = actualStatus === 'behind' ? 'behind' : 'ahead'
   const deltaDisplay = deltaLabel?.replace('ahead', 'ahead').replace('behind', 'behind')
-  const noStandardNote = trackMuted && learning && !learningCardActive
-    ? 'Standard pace available once a standard is set'
-    : ''
+  const noStandardNote = !standardRate ? 'No standard rate' : ''
 
   return (
     <section className="op-cockpit-eta" data-testid="eta-race-track" data-state={trackMuted ? 'muted' : 'ready'}>
@@ -221,6 +216,7 @@ function CockpitEtaTrack({ result, liveRefreshing, unit, learningCardActive = fa
         <div className="op-cockpit-eta-ticks-rail">
           <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
         </div>
+        <span />
       </footer>
     </section>
   )
@@ -253,17 +249,6 @@ function EtaLane({
             aria-hidden="true"
           />
         )}
-        {inlineNote && (
-          <span className="op-cockpit-eta-inline-note">{inlineNote}</span>
-        )}
-        {etaInside && !inlineNote && (
-          <span
-            className="op-cockpit-eta-inline-eta ss-mono tabular-nums"
-            style={{ left: `clamp(8px, calc(${Math.max(safe, 4)}% + 6px), calc(100% - 7.25rem))` }}
-          >
-            {etaInside}
-          </span>
-        )}
         {showCar && (
           <span
             className="op-cockpit-eta-car"
@@ -280,6 +265,9 @@ function EtaLane({
           </svg>
         </span>
       </div>
+      <span className="op-cockpit-eta-pin op-cockpit-eta-inline-eta ss-mono tabular-nums">
+        {etaInside || (inlineNote ? <span className="op-cockpit-eta-inline-note">{inlineNote}</span> : null)}
+      </span>
     </div>
   )
 }
@@ -297,7 +285,7 @@ function OeeCell({ title, factor, caption, emphasized, testId }) {
 }
 
 export default function OperatorCockpit({
-  job, mode, blocked, canConfigure, stationName, stationCode, onChangeStation, tab, onTab, now,
+  job, mode, blocked, startBlocked = false, onStart, canConfigure, stationName, stationCode, onChangeStation, tab, onTab, now,
   account, accountFetchedAt, interruptions, interruptionsFetchedAt, onBack, notice,
   onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
   onReworkAccepted, onReworkScrap, onFirstPassAccepted, onSwitch, onReason, onRefresh,
@@ -400,6 +388,7 @@ export default function OperatorCockpit({
           job={job}
           mode={mode}
           pauseSeconds={pauseSeconds}
+          history={history}
           stationName={stationName}
           stationCode={stationCode}
           canConfigure={canConfigure}
@@ -452,6 +441,7 @@ export default function OperatorCockpit({
         job={job}
         mode={mode}
         pauseSeconds={pauseSeconds}
+        history={history}
         stationName={stationName}
         stationCode={stationCode}
         canConfigure={canConfigure}
@@ -550,7 +540,7 @@ export default function OperatorCockpit({
                   learning={learning}
                   blocked={blocked}
                   reworkSeconds={reworkSeconds}
-                  onReworkTimeStart={() => onReworkTime('/learning/rework-time/start/')}
+                  hideStartButton
                   onReworkTimeEnd={() => onReworkTime('/learning/rework-time/end/')}
                 />
                 <article
@@ -660,32 +650,60 @@ export default function OperatorCockpit({
         </section>
         <aside className="op-cockpit-right" aria-label="Shop floor actions">
           <div className="op-cockpit-actions">
-            <Button
-              type="button"
-              className="op-cockpit-btn-primary"
-              aria-label="Record output"
-              onClick={onQuantity}
-              disabled={blocked || mode !== 'active'}
-            >
-              + Record output
-            </Button>
-            {mode === 'active' && (
-              <Button type="button" className="op-cockpit-btn-downtime" onClick={onPause} disabled={blocked}>
-                Report downtime
+            {mode === 'suspended' ? (
+              <Button
+                type="button"
+                className="op-cockpit-btn-primary"
+                onClick={onStart}
+                disabled={blocked || startBlocked}
+              >
+                <span aria-hidden="true">▶ </span>
+                Resume job
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                className="op-cockpit-btn-primary"
+                aria-label="Record output"
+                onClick={onQuantity}
+                disabled={blocked || mode !== 'active'}
+              >
+                + Record output
               </Button>
             )}
-            {mode === 'paused' && (
-              <Button type="button" className="op-cockpit-btn-downtime-live" onClick={onResume} disabled={blocked}>
-                End downtime · {durationLabel(pauseSeconds)}
-              </Button>
+            {mode === 'suspended' && (
+              <p className="op-cockpit-suspend-hint">Start this job to resume it. Recorded quantity stays with the job.</p>
             )}
-            <div className="op-cockpit-quality-row">
-              <Button type="button" className="op-cockpit-btn-scrap" onClick={onScrap} disabled={blocked || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.scrap) < 1}>
+            <div className="op-cockpit-action-grid">
+              {mode === 'paused' ? (
+                <Button type="button" className="op-cockpit-btn-downtime-live" onClick={onResume} disabled={blocked}>
+                  End downtime · {durationLabel(pauseSeconds)}
+                </Button>
+              ) : (
+                <Button type="button" className="op-cockpit-btn-downtime" onClick={onPause} disabled={blocked || mode !== 'active'}>
+                  Report downtime
+                </Button>
+              )}
+              <Button type="button" className="op-cockpit-btn-scrap" onClick={onScrap} disabled={blocked || mode === 'suspended' || !qualityReady || qualityAvailable(quality, QUALITY_ACTIONS.scrap) < 1}>
                 Record scrap
               </Button>
-              <Button type="button" className="op-cockpit-btn-rework" onClick={onRework} disabled={blocked || !qualityReady || qualityAvailable(quality, reworkAction) < 1}>
+              <Button type="button" className="op-cockpit-btn-rework" onClick={onRework} disabled={blocked || mode === 'suspended' || !qualityReady || qualityAvailable(quality, reworkAction) < 1}>
                 Record rework
               </Button>
+              {learning?.open_rework ? (
+                <Button type="button" className="op-cockpit-btn-rework-time" onClick={() => onReworkTime('/learning/rework-time/end/')} disabled={blocked || mode === 'suspended'}>
+                  End rework time
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  className="op-cockpit-btn-rework-time"
+                  onClick={() => onReworkTime('/learning/rework-time/start/')}
+                  disabled={blocked || mode !== 'active' || !learning || learning.learning_mode === false}
+                >
+                  Start rework time
+                </Button>
+              )}
             </div>
             {explicitPolicy && mode === 'active' && (
               <Button
@@ -728,8 +746,10 @@ export default function OperatorCockpit({
           )}
           <footer className="op-cockpit-footer">
             <div className="op-cockpit-footer-actions" role="group" aria-label="Job actions">
-              <Button type="button" variant="outline-warning" aria-label="Suspend job" onClick={onSuspend} disabled={blocked}>Suspend</Button>
-              <Button type="button" variant="outline-success" aria-label="Complete job" onClick={onComplete} disabled={blocked}>Complete</Button>
+              {mode !== 'suspended' && (
+                <Button type="button" variant="outline-warning" aria-label="Suspend job" onClick={onSuspend} disabled={blocked}>Suspend</Button>
+              )}
+              <Button type="button" variant="outline-success" aria-label="Complete job" onClick={onComplete} disabled={blocked || mode === 'suspended'}>Complete</Button>
               <Button type="button" variant="outline-secondary" aria-label="Switch job" onClick={onSwitch} disabled={blocked}>Switch job</Button>
             </div>
             <p className="op-cockpit-audit tabular-nums">
@@ -742,32 +762,34 @@ export default function OperatorCockpit({
   )
 }
 
+function suspendReasonTag(job, history) {
+  if (job?.suspend_reason_name) return job.suspend_reason_name
+  const events = history || []
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event.event_type === 'JOB_SUSPENDED' || event.event_type === 'SESSION_SUSPENDED') {
+      return event.reason_name || ''
+    }
+  }
+  return ''
+}
+
 function CommandBar({
-  job, mode, pauseSeconds, stationName, stationCode, canConfigure, onChangeStation, onBack,
-  learning, blocked, reworkSeconds, hideLearningPill, onReworkTimeStart, onReworkTimeEnd, shiftProps,
-  historyCount, onHistory, historyActive, onRefresh, showShiftPill = true,
+  job, mode, pauseSeconds, history, historyCount, onHistory, historyActive, onRefresh,
 }) {
+  const reason = mode === 'suspended' || job.status === 'SUSPENDED' ? suspendReasonTag(job, history) : ''
+  const identity = [job.job_number, job.product_name].filter(Boolean).join(' · ')
   return (
     <header className="op-cockpit-command" data-testid="cockpit-command-bar">
       <h2 className="visually-hidden">{job.job_number}</h2>
       <motion className="op-cockpit-command-left">
-        <span className="op-cockpit-ws-pill">
-          {stationName} · {stationCode}
-          {canConfigure && (
-            <button type="button" className="op-cockpit-link" onClick={onChangeStation}>
-              <IconSwap />
-              Switch
-            </button>
-          )}
-        </span>
-        <span className="op-cockpit-job-id ss-mono tabular-nums">{job.job_number}</span>
-        <span className="op-cockpit-job-meta">{job.product_name} · {job.operation_name}</span>
+        <span className="op-cockpit-job-id ss-mono tabular-nums" title={identity}>{identity}</span>
         <StatusBadge tone={statusTone(job, mode)}>
           {cockpitStatusLabel(job, mode, pauseSeconds)}
         </StatusBadge>
+        {reason && <span className="op-cockpit-reason-tag">{reason}</span>}
       </motion>
       <motion className="op-cockpit-command-right">
-        {showShiftPill && <ShiftCommandPill {...shiftProps} />}
         <Button
           type="button"
           variant="outline-secondary"
@@ -777,20 +799,11 @@ function CommandBar({
         >
           {historyActive ? 'Back to work' : `History (${historyCount ?? 0})`}
         </Button>
-        <TargetLearningPopover
-          learning={learning}
-          blocked={blocked}
-          reworkSeconds={reworkSeconds}
-          hideLearningPill={hideLearningPill}
-          onReworkTimeStart={onReworkTimeStart}
-          onReworkTimeEnd={onReworkTimeEnd}
-        />
         {onRefresh && (
           <Button type="button" variant="outline-secondary" className="op-cockpit-pill" onClick={onRefresh}>
             Refresh
           </Button>
         )}
-        <button type="button" className="op-cockpit-link op-cockpit-back" onClick={onBack}>All jobs</button>
       </motion>
     </header>
   )

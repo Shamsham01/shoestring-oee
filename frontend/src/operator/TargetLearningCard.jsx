@@ -14,13 +14,14 @@ export default function TargetLearningCard({
   reworkSeconds,
   onReworkTimeStart,
   onReworkTimeEnd,
+  hideStartButton = false,
 }) {
   if (!learning || learning.learning_mode === false) return null
   const valid = Number(learning.valid_observations) || 0
   const minimum = Math.max(1, Number(learning.min_observations) || 1)
   const shown = Math.min(valid, minimum)
   const targetReady = valid >= minimum
-  const showStartRework = !targetReady && !learning.open_rework
+  const showStartRework = !hideStartButton && !targetReady && !learning.open_rework
   const staffing = learningStaffingText(learning.staffing_arrangement)
   const exclusionNote = exclusionSummaryText(learning)
 

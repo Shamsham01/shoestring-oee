@@ -1,7 +1,7 @@
 .home-page {
   container: home / inline-size;
   display: grid;
-  gap: 1rem;
+  gap: var(--ss-gap);
 }
 
 .home-intro h1,
@@ -38,33 +38,8 @@
   margin-bottom: 0.35rem;
 }
 
-.home-switch {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.home-switch label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-block-size: 2.75rem;
-  padding: 0.35rem 0.8rem;
-  border: 1px solid var(--ss-border);
-  border-radius: var(--ss-radius-pill);
-  background: var(--ss-card);
-  color: var(--ss-text);
-  cursor: pointer;
-}
-
-.home-switch label:has(input:checked) {
-  border-color: var(--ss-accent);
-  background: var(--ss-accent-soft);
-  color: var(--ss-text);
-}
-
-.home-switch input {
-  accent-color: var(--ss-primary);
+.home-charts {
+  min-height: 240px;
 }
 
 .home-export {
@@ -112,6 +87,26 @@
   text-underline-offset: 0.15em;
 }
 
+.ss-health-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 24px;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ss-caption-color);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ss-health-bar .ss-badge {
+  font-size: 11px;
+  min-height: 0;
+  padding: 0 0.35rem;
+}
+
 .home-card {
   background: var(--ss-card);
   border: 1px solid var(--ss-border);
@@ -123,8 +118,8 @@
 }
 
 .home-table-wrap {
-  overflow: auto;
-  max-block-size: 70vh;
+  overflow: visible;
+  max-block-size: none;
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius-card);
   background: var(--ss-card);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Form } from 'react-bootstrap'
+import { Button } from 'react-bootstrap'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import ErrorAlert from '../components/ErrorAlert'
@@ -29,26 +29,65 @@ function roleLabel(role) {
   return null
 }
 
-function mergeFeed(messages, events) {
-  const system = (events || []).map((event) => ({
-    kind: 'event',
-    id: `event-${event.id}`,
-    at: event.occurred_at,
-    event,
-  }))
-  const human = (messages || []).map((message) => ({
-    kind: 'message',
-    id: `msg-${message.id}`,
-    at: message.created_at,
-    message,
-  }))
-  return [...system, ...human]
-    .sort((a, b) => new Date(a.at) - new Date(b.at))
-    .slice(-80)
+function formatClock(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+}
+
+function isGroupableQuantity(event) {
+  return event?.event_type === 'QUANTITY_RECORDED' && event.quantity_method !== 'CUMULATIVE'
+}
+
+function groupEvents(events) {
+  const rows = []
+  for (const event of events || []) {
+    const previous = rows[rows.length - 1]
+    const entered = Number(event.quantity_entered ?? event.quantity) || 0
+    if (
+      previous?.kind === 'quantity'
+      && isGroupableQuantity(event)
+      && (event.operator_name || '') === previous.operator
+    ) {
+      const gap = new Date(event.occurred_at) - new Date(previous.latestAt)
+      if (gap >= 0 && gap <= 5 * 60 * 1000) {
+        previous.events.push(event)
+        previous.total += entered
+        previous.latestAt = event.occurred_at
+        previous.at = event.occurred_at
+        continue
+      }
+    }
+    if (isGroupableQuantity(event)) {
+      rows.push({
+        kind: 'quantity',
+        id: `qty-${event.id}`,
+        at: event.occurred_at,
+        latestAt: event.occurred_at,
+        operator: event.operator_name || '',
+        total: entered,
+        events: [event],
+      })
+    } else {
+      rows.push({
+        kind: 'event',
+        id: `event-${event.id}`,
+        at: event.occurred_at,
+        event,
+      })
+    }
+  }
+  return rows
+}
+
+function quantityCopy(row) {
+  if (row.events.length === 1) return compactEventText(row.events[0])
+  const who = row.operator ? ` · ${row.operator}` : ''
+  return `Quantity recorded · +${row.total} good (${row.events.length} entries)${who}`
 }
 
 export default function LocationChat({
-  workstationId, jobId, events, eventsLoading, onRefresh,
+  workstationId, jobId, events, eventsLoading, onRefresh, onCodeEvent,
 }) {
   const queryClient = useQueryClient()
   const listRef = useRef(null)
@@ -58,6 +97,7 @@ export default function LocationChat({
   const [previewUrl, setPreviewUrl] = useState('')
   const [lightbox, setLightbox] = useState('')
   const [composeError, setComposeError] = useState('')
+  const [tab, setTab] = useState('events')
 
   const chatQuery = useQuery({
     queryKey: ['location-chat', workstationId],
@@ -71,6 +111,7 @@ export default function LocationChat({
     setPreviewUrl('')
     setComposeError('')
     setLightbox('')
+    setTab('events')
   }, [workstationId])
 
   useEffect(() => {
@@ -83,9 +124,18 @@ export default function LocationChat({
     return () => URL.revokeObjectURL(url)
   }, [attachment])
 
+  const messages = chatQuery.data?.messages || []
+  const eventRows = useMemo(() => groupEvents(events), [events])
   const feed = useMemo(
-    () => mergeFeed(chatQuery.data?.messages, events),
-    [chatQuery.data?.messages, events],
+    () => (tab === 'chat'
+      ? messages.map((message) => ({
+        kind: 'message',
+        id: `msg-${message.id}`,
+        at: message.created_at,
+        message,
+      }))
+      : eventRows),
+    [tab, messages, eventRows],
   )
 
   useEffect(() => {
@@ -145,7 +195,28 @@ export default function LocationChat({
 
   return (
     <section className="op-cockpit-location-chat" aria-labelledby="location-chat-heading">
-      <h3 id="location-chat-heading">Location Chat</h3>
+      <h3 id="location-chat-heading" className="visually-hidden">Location Chat</h3>
+      <div className="op-rail-tabs" role="tablist" aria-label="Events and chat">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'events'}
+          className={tab === 'events' ? 'is-active' : ''}
+          onClick={() => setTab('events')}
+        >
+          Events ({eventRows.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'chat'}
+          className={tab === 'chat' ? 'is-active' : ''}
+          onClick={() => setTab('chat')}
+        >
+          Chat ({messages.length})
+          {messages.length > 0 && <span className="op-rail-unread" aria-label="Unread notes" />}
+        </button>
+      </div>
       {(chatQuery.error || composeError) && (
         <ErrorAlert
           error={chatQuery.error || { message: composeError }}
@@ -159,14 +230,28 @@ export default function LocationChat({
         )}
         <ul className="op-location-chat-list">
           {feed.map((item) => {
-            if (item.kind === 'event') {
+            if (item.kind === 'event' || item.kind === 'quantity') {
+              const event = item.kind === 'quantity' ? item.events[0] : item.event
+              const copy = item.kind === 'quantity' ? quantityCopy(item) : compactEventText(event)
+              const canCode = item.kind === 'event'
+                && event.event_type === 'JOB_PAUSED'
+                && !event.reason_name
+                && event.id
+                && event.session_id
+                && onCodeEvent
               return (
                 <li key={item.id} className="op-location-chat-event">
+                  <time className="op-location-chat-clock ss-mono" dateTime={item.at}>{formatClock(item.at)}</time>
                   <span
-                    className={`op-cockpit-event-dot op-cockpit-event-dot-${eventDot(item.event.event_type)}`}
+                    className={`op-cockpit-event-dot op-cockpit-event-dot-${eventDot(event.event_type)}`}
                     aria-hidden="true"
                   />
-                  <span className="op-location-chat-event-copy">{compactEventText(item.event)}</span>
+                  <span className="op-location-chat-event-copy">{copy}</span>
+                  {canCode && (
+                    <button type="button" className="op-location-chat-code" onClick={() => onCodeEvent(event)}>
+                      Code
+                    </button>
+                  )}
                 </li>
               )
             }
@@ -205,7 +290,7 @@ export default function LocationChat({
           })}
         </ul>
       </div>
-      <form
+      {tab === 'chat' && <form
         className="op-location-chat-compose"
         onSubmit={(event) => {
           event.preventDefault()
@@ -226,44 +311,46 @@ export default function LocationChat({
             </button>
           </div>
         )}
-        <div className="op-location-chat-compose-row">
-          <Form.Control
-            type="text"
+        <div className="op-location-chat-compose-stack">
+          <textarea
             className="op-location-chat-input"
-            placeholder="Drop a note, handover, or fault..."
+            rows={2}
+            placeholder="Drop a shift note or handover…"
             value={text}
             onChange={(event) => setText(event.target.value)}
             disabled={!workstationId || busy}
             aria-label="Location chat message"
           />
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="visually-hidden"
-            onChange={onPickFile}
-          />
-          <Button
-            type="button"
-            variant="outline-secondary"
-            className="op-location-chat-camera"
-            aria-label="Add photo"
-            disabled={!workstationId || busy}
-            onClick={() => fileRef.current?.click()}
-          >
-            📷
-          </Button>
-          <Button
-            type="submit"
-            className="op-location-chat-send"
-            disabled={!canSend}
-            aria-label="Send message"
-          >
-            Send
-          </Button>
+          <div className="op-location-chat-compose-actions">
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="visually-hidden"
+              onChange={onPickFile}
+            />
+            <Button
+              type="button"
+              variant="outline-secondary"
+              className="op-location-chat-camera"
+              aria-label="Add photo"
+              disabled={!workstationId || busy}
+              onClick={() => fileRef.current?.click()}
+            >
+              <span aria-hidden="true">📷</span>
+            </Button>
+            <Button
+              type="submit"
+              className="op-location-chat-send"
+              disabled={!canSend}
+              aria-label="Send message"
+            >
+              Send
+            </Button>
+          </div>
         </div>
-      </form>
+      </form>}
       {lightbox && (
         <div
           className="op-location-chat-lightbox"

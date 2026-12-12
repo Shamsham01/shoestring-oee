@@ -161,10 +161,11 @@
 
 .ov-actuals {
   display: grid;
-  grid-template-columns: minmax(12rem, 0.8fr) auto minmax(14rem, 1.2fr) auto minmax(12rem, 0.9fr);
-  gap: 1rem 1.25rem;
+  grid-template-columns: minmax(10rem, 0.8fr) auto minmax(12rem, 1.2fr) auto minmax(10rem, 0.9fr);
+  gap: 8px 12px;
   align-items: center;
-  padding: 1rem 1.15rem;
+  min-height: 0;
+  padding: 12px 16px;
   background: var(--ss-card);
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius-card);
@@ -197,8 +198,8 @@
 .ov-gauge {
   --ov-tone: var(--ss-idle);
   position: relative;
-  inline-size: 8.25rem;
-  block-size: 8.25rem;
+  inline-size: 76px;
+  block-size: 76px;
 }
 
 .ov-gauge.is-good { --ov-tone: var(--ss-good); }
@@ -440,7 +441,8 @@
 .ov-charts {
   display: grid;
   gap: 0.75rem;
-  padding: 1rem 1.1rem 1.15rem;
+  min-height: 240px;
+  padding: 12px 14px;
   background: var(--ss-card);
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius-card);
@@ -501,10 +503,10 @@
 }
 
 @container overview (inline-size > 1400px) {
-  .ov-gauge { inline-size: 10rem; block-size: 10rem; }
-  .ov-gauge-readout strong { font-size: 1.8rem; }
+  .ov-gauge { inline-size: 88px; block-size: 88px; }
+  .ov-gauge-readout strong { font-size: 1.15rem; }
   .ov-tile h3,
-  .ov-card h3 { font-size: 1.25rem; }
+  .ov-card h3 { font-size: 1.05rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

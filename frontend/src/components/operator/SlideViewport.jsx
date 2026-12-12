@@ -42,6 +42,26 @@ export function useSlideKeyboard(enabled, index, count, onIndexChange) {
 export function SlideSwitcher({ index, count, labels, onIndexChange, idPrefix = 'ws-panel' }) {
   const previousRef = useRef(null)
   const nextRef = useRef(null)
+  const tabsRef = useRef(null)
+  const [overflow, setOverflow] = useState(true)
+
+  useEffect(() => {
+    const el = tabsRef.current
+    if (!el) return undefined
+    function measure() {
+      const width = el.clientWidth
+      if (width <= 0) return
+      setOverflow(el.scrollWidth > width + 1)
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    observer?.observe(el)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [count, labels])
 
   useEffect(() => {
     if (index <= 0 && document.activeElement === previousRef.current) {
@@ -54,6 +74,7 @@ export function SlideSwitcher({ index, count, labels, onIndexChange, idPrefix = 
 
   return (
     <div className="slide-switcher">
+      {overflow && (
       <button
         ref={previousRef}
         type="button"
@@ -64,7 +85,8 @@ export function SlideSwitcher({ index, count, labels, onIndexChange, idPrefix = 
       >
         ‹
       </button>
-      <div className="slide-tabs" role="tablist" aria-label="Workstation sections">
+      )}
+      <div ref={tabsRef} className="slide-tabs" role="tablist" aria-label="Workstation sections">
         {labels.map((name, itemIndex) => (
           <button
             key={name}
@@ -80,6 +102,7 @@ export function SlideSwitcher({ index, count, labels, onIndexChange, idPrefix = 
           </button>
         ))}
       </div>
+      {overflow && (
       <button
         ref={nextRef}
         type="button"
@@ -90,6 +113,7 @@ export function SlideSwitcher({ index, count, labels, onIndexChange, idPrefix = 
       >
         ›
       </button>
+      )}
     </div>
   )
 }

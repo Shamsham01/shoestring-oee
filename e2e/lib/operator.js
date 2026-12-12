@@ -33,11 +33,11 @@ export function password() {
 
 export async function signIn(page, username) {
   await page.goto('/operator')
-  const operator = page.getByRole('heading', { level: 1, name: 'Operator' })
+  const operator = page.getByRole('link', { name: 'Operator' })
   const login = page.getByRole('heading', { name: 'Log in' })
   await expect(operator.or(login)).toBeVisible()
-  if (await operator.isVisible()) {
-    const who = page.getByText('Signed in as')
+  if (await login.isHidden()) {
+    const who = page.getByTestId('current-user')
     if (await who.isVisible() && (await who.textContent()).includes(username)) return
     await page.getByRole('button', { name: 'Log out' }).click()
     await expect(login).toBeVisible()
@@ -45,8 +45,8 @@ export async function signIn(page, username) {
   await page.locator('#username').fill(username)
   await page.locator('#password').fill(password())
   await page.getByRole('button', { name: 'Log in' }).click()
-  await expect(operator).toBeVisible()
-  await expect(page.getByText(`Signed in as ${username}.`)).toBeVisible()
+  await expect(operator).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('current-user')).toContainText(username)
 }
 
 export async function ensureStation(page, label) {
@@ -140,7 +140,7 @@ async function refreshShiftSuggestion(page) {
   }
   if (result.action === 'ensured' || result.status === 'still_blocked') {
     await page.reload()
-    await expect(page.getByRole('heading', { level: 1, name: 'Operator' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Operator' })).toHaveAttribute('aria-current', 'page')
   }
   return result
 }
@@ -162,7 +162,7 @@ async function operatorHasOpenShift(page, username = 'e2e-op') {
 }
 
 async function alreadyOnShift(page) {
-  if (await page.getByText(/On shift:/).isVisible().catch(() => false)) return true
+  if (await page.locator('.op-shift-compact').isVisible().catch(() => false)) return true
   if (await page.getByRole('button', { name: 'End shift / Handover' }).isVisible().catch(() => false)) {
     return true
   }
