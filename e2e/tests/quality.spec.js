@@ -114,10 +114,7 @@ record_disposition(
 )
 print(json.dumps({"ok": True}))
 `)
-<<<<<<< HEAD
-=======
   await page.reload()
->>>>>>> afda19e (Fix quality E2E reload by reopening the active job)
   await findJob(page, 'E2E-QUAL-REWORK')
   await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
   await recordQuality(page, {
@@ -169,10 +166,7 @@ record_disposition(
 )
 print(json.dumps({"ok": True}))
 `)
-<<<<<<< HEAD
-=======
   await page.reload()
->>>>>>> afda19e (Fix quality E2E reload by reopening the active job)
   await findJob(page, 'E2E-QUAL-LEFT')
   await expect(page.getByTestId('quality-first-pass')).toHaveText('5')
   await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
