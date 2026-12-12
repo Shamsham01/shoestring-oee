@@ -1,6 +1,6 @@
 """Job progress counts good parts toward the plan, not processed including scrap."""
 
-from engines.quality import Counts, GOOD_BY_DEFAULT_VERSION, order_fulfillment_quantity
+from engines.quality import GOOD_BY_DEFAULT_VERSION, Counts, order_fulfillment_quantity
 
 
 def test_order_fulfillment_explicit_policy_uses_final_accepted():
