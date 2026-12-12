@@ -420,7 +420,10 @@ class LocationMessage(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["workstation", "-created_at"]),
+            models.Index(
+                fields=["workstation", "-created_at"],
+                name="jobs_locati_worksta_4c9293_idx",
+            ),
         ]
 
     def __str__(self):
