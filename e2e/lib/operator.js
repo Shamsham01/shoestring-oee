@@ -113,9 +113,18 @@ export function commandBar(page) {
   return page.getByTestId('cockpit-command-bar')
 }
 
-/** Cockpit shows em-dash values with a reason caption while learning or OEE is unavailable. */
+/** Cockpit shows learning card or em-dash OEE cells while no standard / OEE is unavailable. */
 export async function expectRunOeeNotReady(page) {
-  const reason = /Not available|No shift calendar|Learning|No approved standard/
+  const reason = /Not available|No shift calendar|Learning|No approved standard|—/
+  const learningCard = page.getByTestId('target-learning-card')
+  if (await learningCard.isVisible().catch(() => false)) {
+    await expect(learningCard).toContainText(/Target Learning in Progress/)
+    await expect(page.getByTestId('run-oee')).toHaveCount(0)
+    const quality = page.getByTestId('run-quality')
+    await expect(quality).toContainText(reason)
+    await expect(quality).not.toContainText('%')
+    return
+  }
   for (const id of ['run-oee', 'run-availability', 'run-performance']) {
     await expect(page.getByTestId(id)).toContainText(reason)
     await expect(page.getByTestId(id)).not.toContainText('%')

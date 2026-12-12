@@ -110,7 +110,10 @@ def test_a_quantity_without_participation_is_not_counted(job, station, actor):
     assert row.staffing_arrangement == "UNSTAFFED"
     assert "staffing_unknown" in row.flags
     assert row.engine_valid is False
-    assert job_status(job)["valid_observations"] == 0
+    status = job_status(job)
+    assert status["valid_observations"] == 0
+    assert status.get("excluded_observations", 0) >= 1
+    assert "staffing_unknown" in status.get("latest_exclusion_flags", [])
 
 
 @pytest.mark.django_db
