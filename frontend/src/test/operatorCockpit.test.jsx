@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import OperatorCockpit from '../operator/OperatorCockpit'
 import { qualityUnitCaption } from '../operator/words'
@@ -245,6 +245,26 @@ describe('OperatorCockpit', () => {
     expect(track.querySelector('.op-cockpit-eta-inline-eta')).toBeTruthy()
     expect(screen.getByTestId('pace-rate-act')).toHaveTextContent('pcs/hr')
     expect(screen.queryByTestId('cockpit-command-bar')).not.toHaveTextContent('Shoestring')
+  })
+
+  it('puts the hour-by-hour board in the action pad', () => {
+    const panel = performancePanel()
+    panel.hour_by_hour = [{
+      hour_start: '2026-12-11T12:00:00.000Z',
+      hour_end: '2026-12-11T13:00:00.000Z',
+      label: '12:00',
+      good_qty: 24,
+      scrap_qty: 0,
+      downtime_minutes: 0,
+      target_qty: 25,
+      is_current: true,
+    }]
+    renderCockpit({ performancePanel: panel, hideChat: true })
+    const pad = screen.getByRole('complementary', { name: 'Shop floor actions' })
+    const board = within(pad).getByTestId('hour-by-hour')
+    expect(board).toHaveTextContent(/hour-by-hour/i)
+    expect(board).toHaveTextContent('24 / 25')
+    expect(within(pad).queryByRole('heading', { name: 'Location Chat' })).not.toBeInTheDocument()
   })
 
   it('renders each system event once in location chat', async () => {

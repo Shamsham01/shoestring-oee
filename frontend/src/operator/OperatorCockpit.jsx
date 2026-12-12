@@ -12,6 +12,7 @@ import {
 import { quantityWithUnit, runRateText, unitLabel } from '../lib/uom'
 import { computeRaceMetrics, formatEtaFinish } from './runPerformanceRace'
 import { groupParetoRows, barScale } from './operatorPareto'
+import HourByHourBoard from './HourByHourBoard'
 import TargetLearningCard from './TargetLearningCard'
 import CockpitShiftToast from './CockpitShiftToast'
 import RaceCarIcon from './RaceCarIcon'
@@ -759,6 +760,13 @@ export default function OperatorCockpit({
             {job.quantity_mode === 'SINGLE_UNIT' && mode === 'active' && (
               <Button type="button" variant="outline-primary" className="op-cockpit-btn-secondary" onClick={onPlus} disabled={blocked}>+1</Button>
             )}
+          </div>
+          <div className="op-cockpit-hour-slot">
+            <HourByHourBoard
+              hours={performancePanel?.hour_by_hour}
+              unit={uom}
+              now={now}
+            />
           </div>
           {!hideChat && (
             <LocationChat

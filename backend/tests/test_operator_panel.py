@@ -6,9 +6,15 @@ from unittest import mock
 import pytest
 
 from apps.jobs.actor import Actor
+from apps.jobs.services import pause_job, record_quantity, resume_job, start_job
+from apps.masterdata.models import ReasonCode
+from apps.oee.hour_by_hour import _finish_tallies, _rounded_minutes, _target_pieces
 from apps.oee.operator import operator_panel
+from apps.quality.policy import GOOD_BY_DEFAULT, select_policy
+from apps.quality.services import record_disposition
 
 from .test_api_auth import assert_error
+from .test_learning import key
 from .test_oee_api import AS_OF, _days, _plan, _run, _standard
 from .test_production_api import login
 
@@ -53,6 +59,8 @@ def test_operator_panel_run_scope_returns_hourly_and_bars(api_client, operator, 
     assert "scrap_by_reason" in pareto
     assert pareto["downtime_totals"]["stops"] >= 0
     assert body["shift_window"] is None
+    assert body["hour_by_hour"]
+    assert body["hour_by_hour"][0]["is_current"] is True
 
 
 @pytest.mark.django_db
@@ -72,6 +80,8 @@ def test_operator_panel_shift_scope_uses_the_calendar_window(api_client, operato
     assert body["shift_window"]["start"].startswith("2026-06-02T08:00:00")
     assert body["performance"]["progress"]["done"] == 4
     assert len(body["hourly"]) >= 1
+    assert body["hour_by_hour"]
+    assert body["hour_by_hour"][0]["is_current"] is True
 
 
 @pytest.mark.django_db
@@ -86,3 +96,117 @@ def test_operator_panel_http_shape(api_client, operator, job, station):
     assert "performance" in body
     assert "hourly" in body
     assert "bars" in body
+    assert isinstance(body["hour_by_hour"], list)
+    assert body["hour_by_hour"][0]["is_current"] is True
+
+
+def test_good_count_follows_the_quality_policy():
+    explicit = {
+        "processed": 10, "explicit_good": 8, "scrap": 2, "policy": "EXPLICIT_CONFIRMATION",
+    }
+    learned = {
+        "processed": 10, "explicit_good": 0, "scrap": 3, "policy": GOOD_BY_DEFAULT,
+    }
+    assert _finish_tallies({"job": explicit}) == (8, 2)
+    assert _finish_tallies({"job": learned}) == (7, 3)
+
+
+def test_hour_target_rounds_half_up_and_downtime_rounds_to_minutes():
+    assert _target_pieces(3600, 120_000) == 30
+    assert _target_pieces(1500, 120_000) == 13
+    assert _target_pieces(60, 120_000) == 1
+    assert _target_pieces(0, 120_000) == 0
+    assert _rounded_minutes(300) == 5
+    assert _rounded_minutes(29) == 0
+    assert _rounded_minutes(30) == 1
+    assert _rounded_minutes(90) == 2
+
+
+@pytest.mark.django_db
+def test_hour_by_hour_counts_good_scrap_downtime_and_standard(operator, job, station):
+    _days(job.site)
+    _standard(job, operator.user, cycle_ms=120_000, effective=datetime(2026, 6, 1, tzinfo=UTC))
+    as_of = AS_OF
+    started = start_job(
+        actor=operator, idempotency_key=key(), job_id=job.id, station_id=station.id,
+        occurred_at=datetime(2026, 6, 2, 8, 0, tzinfo=UTC), now=as_of)
+    pause_job(
+        actor=operator, idempotency_key=key(), session_id=started.session.id,
+        occurred_at=datetime(2026, 6, 2, 9, 10, tzinfo=UTC), now=as_of)
+    resume_job(
+        actor=operator, idempotency_key=key(), session_id=started.session.id,
+        occurred_at=datetime(2026, 6, 2, 9, 15, tzinfo=UTC), now=as_of)
+    record_quantity(
+        actor=operator, idempotency_key=key(), session_id=started.session.id,
+        method="ADDITIONAL", value=10,
+        occurred_at=datetime(2026, 6, 2, 10, 20, tzinfo=UTC), now=as_of)
+    scrap = ReasonCode.objects.create(
+        site_id=job.site_id, kind=ReasonCode.Kind.SCRAP, code="HBH-SCRAP",
+        name="Hour scrap", category="Material", operator_selectable=True,
+        applies_to=["FIRST_PASS_SCRAP", "REWORK_SCRAP"])
+    record_disposition(
+        command="scrap", actor=operator, idempotency_key=key(),
+        job_id=job.id, station_id=station.id, quantity=2, reason_id=scrap.pk,
+        occurred_at=datetime(2026, 6, 2, 10, 22, tzinfo=UTC), now=as_of)
+
+    body = operator_panel(job_id=job.id, station_id=station.id, scope="run", now=as_of)
+    hours = body["hour_by_hour"]
+    assert [row["label"] for row in hours] == ["10:00", "09:00", "08:00"]
+    assert [row["is_current"] for row in hours] == [True, False, False]
+    current = hours[0]
+    assert current["good_qty"] == 8
+    assert current["scrap_qty"] == 2
+    assert current["downtime_minutes"] == 0
+    assert current["target_qty"] == 13
+    assert current["hour_start"].startswith("2026-06-02T10:00:00")
+    assert current["hour_end"].startswith("2026-06-02T11:00:00")
+    assert hours[1]["downtime_minutes"] == 5
+    assert hours[1]["good_qty"] == 0
+    assert hours[1]["scrap_qty"] == 0
+    assert hours[1]["target_qty"] == 30
+    assert hours[2]["target_qty"] == 30
+    assert hours[2]["good_qty"] == 0
+
+    shift = operator_panel(job_id=job.id, station_id=station.id, scope="shift", now=as_of)
+    assert [row["label"] for row in shift["hour_by_hour"]] == ["10:00", "09:00", "08:00"]
+    assert shift["hour_by_hour"][0]["good_qty"] == 8
+    assert shift["hour_by_hour"][1]["downtime_minutes"] == 5
+
+
+@pytest.mark.django_db
+def test_hour_by_hour_target_is_null_while_learning(operator, job, station):
+    _days(job.site)
+    policy, _created = select_policy(GOOD_BY_DEFAULT)
+    job.quality_policy = policy
+    job.save(update_fields=["quality_policy"])
+    _run(operator, job, station, quantity=10, accept=7)
+
+    body = operator_panel(job_id=job.id, station_id=station.id, scope="run", now=AS_OF)
+    hours = body["hour_by_hour"]
+    assert hours
+    assert all(row["target_qty"] is None for row in hours)
+    current = next(row for row in hours if row["is_current"])
+    assert current["label"] == "10:00"
+    assert current["good_qty"] == 7
+    assert current["scrap_qty"] == 3
+
+
+@pytest.mark.django_db
+def test_hour_by_hour_without_a_shift_starts_at_the_job(operator, job, station):
+    _standard(job, operator.user, cycle_ms=120_000, effective=datetime(2026, 6, 1, tzinfo=UTC))
+    policy, _created = select_policy(GOOD_BY_DEFAULT)
+    job.quality_policy = policy
+    job.save(update_fields=["quality_policy"])
+    _run(operator, job, station, quantity=10, accept=7)
+
+    body = operator_panel(job_id=job.id, station_id=station.id, scope="run", now=AS_OF)
+    hours = body["hour_by_hour"]
+    assert len(hours) == 1
+    current = hours[0]
+    assert current["is_current"] is True
+    assert current["label"] == "10:00"
+    assert current["hour_start"].startswith("2026-06-02T10:00:00")
+    assert current["good_qty"] == 7
+    assert current["scrap_qty"] == 3
+    assert current["target_qty"] == 13
+    assert current["downtime_minutes"] == 0
