@@ -64,13 +64,15 @@
 }
 
 .op-cockpit-command {
-  --op-cockpit-command-height: 2.75rem;
+  --op-cockpit-command-height: 2.5rem;
+  position: relative;
+  z-index: 1;
   flex: 0 0 var(--op-cockpit-command-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 6px;
+  padding: 0 10px;
   min-height: var(--op-cockpit-command-height);
   max-height: var(--op-cockpit-command-height);
   border-bottom: 1px solid var(--op-border);
@@ -81,9 +83,19 @@
 .op-cockpit-command-right {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   min-width: 0;
+}
+
+.op-cockpit-command-left {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.op-cockpit-command-right {
+  flex: 0 1 auto;
+  justify-content: flex-end;
 }
 
 .op-cockpit-ws-pill,
@@ -91,15 +103,37 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px;
-  border-radius: 6px;
+  padding: 2px 8px;
+  border-radius: 4px;
   border: 1px solid var(--op-chip-border, var(--op-border));
   background: var(--op-subtle);
   color: var(--op-text);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  min-block-size: 28px;
+  min-block-size: 24px;
   line-height: 1.2;
+  max-width: 100%;
+}
+
+.op-cockpit-ws-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.op-cockpit-job-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--op-text-secondary);
+}
+
+.op-cockpit-job-id {
+  font-size: 0.75rem;
+  flex: none;
 }
 
 .op-cockpit-pill.btn {
@@ -526,6 +560,35 @@
   font-size: 0.8125rem;
 }
 
+.op-cockpit-pareto-row-clickable {
+  width: 100%;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  text-align: inherit;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.op-cockpit-pareto-row-clickable:hover,
+.op-cockpit-pareto-row-clickable:focus-visible {
+  background: color-mix(in srgb, var(--op-accent) 10%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--op-accent) 45%, transparent);
+  outline-offset: 1px;
+}
+
+.op-cockpit-pareto-action {
+  margin-left: 0.35rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--op-primary);
+}
+
 .op-cockpit-pareto-bar-wrap {
   height: 12px;
   background: var(--op-subtle);
@@ -713,7 +776,7 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 20;
+  z-index: 5;
   width: min(20rem, 90vw);
   padding: 12px;
   border-radius: 12px;

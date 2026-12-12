@@ -280,6 +280,7 @@ class SetPauseReason:
     reason_id: Hashable
     classification: PauseClassification
     at: datetime
+    replace_existing: bool = False
 
 
 @dataclass(frozen=True)
@@ -415,25 +416,30 @@ def _set_pause_reason(state: ProductionState, c: SetPauseReason, limits: Quantit
     session, job, workstation = _session_context(state, c.session_id)
     _check_id(c.pause_event_id, "pause_event_id")
     _check_id(c.reason_id, "reason")
-    if not session.is_current:
-        raise Rejected("invalid_state",
-                       "This job's session has ended; its pause reasons can no longer be set.",
-                       current_state=str(session.state))
     pause = session.pause(c.pause_event_id)
     if pause is None:
         raise Rejected("not_found", "No such pause in this session.", field="pause_event_id")
-    if pause.reason_id is not None:
+    if not session.is_current and pause.reason_id is not None and not c.replace_existing:
+        raise Rejected("invalid_state",
+                       "This job's session has ended; its pause reasons can no longer be set.",
+                       current_state=str(session.state))
+    if pause.reason_id is not None and not c.replace_existing:
         raise Rejected("reason_already_set", "A reason has already been set for this pause.")
     classification = _enum(PauseClassification, c.classification, "classification")
     status = (ClassificationStatus.UNVERIFIED
               if classification is PauseClassification.PLANNED_NON_PRODUCTION
               else ClassificationStatus.OPERATOR_RECORDED)
     _not_before(c.at, session.last_event_at, job.last_event_at, workstation.last_event_at)
+    payload = {
+        "pause_event_id": pause.pause_event_id,
+        "classification": str(classification),
+        "classification_status": str(status),
+    }
+    if c.replace_existing and pause.reason_id is not None:
+        payload["correction"] = True
+        payload["previous_reason_id"] = str(pause.reason_id)
     yield Event(EventType.PAUSE_REASON_SET, c.at, session.job_id, session.station_id, session.id,
-                {"pause_event_id": pause.pause_event_id,
-                 "classification": str(classification),
-                 "classification_status": str(status)},
-                reason_id=c.reason_id)
+                payload, reason_id=c.reason_id)
 
 
 def _resume(state: ProductionState, c: Resume, limits: QuantityLimits):

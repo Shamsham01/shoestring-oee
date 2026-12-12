@@ -22,7 +22,7 @@ from apps.jobs.views import (
 from apps.quality import reads
 from apps.quality.models import QualityPolicy
 from apps.quality.policy import policy_data, policy_for_new_job, select_policy
-from apps.quality.services import record_disposition
+from apps.quality.services import correct_scrap_reason, record_disposition
 
 _BODY = ("workstation", "job", "quantity", "reason", "notes", "occurred_at")
 
@@ -115,6 +115,23 @@ class JobQualityView(_Production):
     @extend_schema(summary="Quality figures for one job")
     def get(self, request, job_id):
         return Response(reads.job_account(job_id))
+
+
+class ScrapReasonCorrectionView(_Supervisor):
+    @extend_schema(summary="Correct the reason on a scrap disposition event")
+    def patch(self, request, job_id, event_id):
+        data = _object(request, ("reason",))
+        if "reason" not in data:
+            raise ApiError("reason is required.", code="validation_error", status_code=400,
+                           details={"field": "reason"})
+        body = correct_scrap_reason(
+            actor=_actor(request),
+            idempotency_key=_key(request),
+            job_id=job_id,
+            event_id=event_id,
+            reason_id=data["reason"],
+        )
+        return Response(body, status=200)
 
 
 class JobQualityHistoryView(_Production):

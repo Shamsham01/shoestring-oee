@@ -19,4 +19,6 @@ urlpatterns = [
     path("jobs/<uuid:job_id>/quality/", views.JobQualityView.as_view(), name="job-quality"),
     path("jobs/<uuid:job_id>/quality/events/", views.JobQualityHistoryView.as_view(),
          name="job-quality-events"),
+    path("jobs/<uuid:job_id>/scrap/<uuid:event_id>/reason/",
+         views.ScrapReasonCorrectionView.as_view(), name="job-scrap-reason"),
 ]

@@ -75,6 +75,7 @@ function cockpitStatusLabel(job, mode, pauseSeconds) {
 
 function ParetoChart({
   title, testId, rows, valueKey, countKey, formatValue, emptyText, headerPill, headerExtra,
+  onRowClick, rowActionLabel,
 }) {
   if (!rows.length) {
     return (
@@ -98,25 +99,45 @@ function ParetoChart({
         </div>
       </header>
       <ul className="op-cockpit-pareto-list">
-        {rows.map((row) => (
-          <li
-            key={row.id || row.name}
-            className={`op-cockpit-pareto-row${row.uncoded ? ' op-cockpit-pareto-uncoded' : ''}${row.active ? ' op-cockpit-pareto-active' : ''}`}
-            data-uncoded={row.uncoded ? 'true' : undefined}
-          >
-            <span className="op-cockpit-pareto-label">
-              {row.uncoded && <span className="op-cockpit-warn-icon" aria-hidden="true">!</span>}
-              {row.name}
-            </span>
-            <span className="op-cockpit-pareto-bar-wrap" aria-hidden="true">
-              <span
-                className={`op-cockpit-pareto-bar${row.uncoded ? ' op-cockpit-pareto-bar-uncoded' : ''}`}
-                style={{ width: `${scale(row[valueKey])}%` }}
-              />
-            </span>
-            <span className="op-cockpit-pareto-value tabular-nums">{formatValue(row)}</span>
-          </li>
-        ))}
+        {rows.map((row) => {
+          const clickHandler = onRowClick?.(row)
+          const clickable = typeof clickHandler === 'function'
+          const body = (
+            <>
+              <span className="op-cockpit-pareto-label">
+                {row.uncoded && <span className="op-cockpit-warn-icon" aria-hidden="true">!</span>}
+                {row.name}
+                {clickable && rowActionLabel && (
+                  <span className="op-cockpit-pareto-action">{rowActionLabel(row)}</span>
+                )}
+              </span>
+              <span className="op-cockpit-pareto-bar-wrap" aria-hidden="true">
+                <span
+                  className={`op-cockpit-pareto-bar${row.uncoded ? ' op-cockpit-pareto-bar-uncoded' : ''}`}
+                  style={{ width: `${scale(row[valueKey])}%` }}
+                />
+              </span>
+              <span className="op-cockpit-pareto-value tabular-nums">{formatValue(row)}</span>
+            </>
+          )
+          return (
+            <li
+              key={row.id || row.name}
+              className={`op-cockpit-pareto-row${row.uncoded ? ' op-cockpit-pareto-uncoded' : ''}${row.active ? ' op-cockpit-pareto-active' : ''}`}
+              data-uncoded={row.uncoded ? 'true' : undefined}
+            >
+              {clickable ? (
+                <button
+                  type="button"
+                  className="op-cockpit-pareto-row-clickable"
+                  onClick={clickHandler}
+                >
+                  {body}
+                </button>
+              ) : body}
+            </li>
+          )
+        })}
       </ul>
     </section>
   )
@@ -256,6 +277,7 @@ export default function OperatorCockpit({
   account, accountFetchedAt, interruptions, interruptionsFetchedAt, onBack, notice,
   onPause, onResume, onQuantity, onPlus, onComplete, onSuspend, onScrap, onRework,
   onReworkAccepted, onReworkScrap, onFirstPassAccepted, onSwitch, onReason, onRefresh,
+  onCodeDowntime, onCorrectDowntime, onCorrectScrap, canCorrectLossReasons,
   history, historyError, historyLoading, quality, qualityReady, qualityEvents, qualityEventsError,
   qualityEventsLoading, learning, onReworkTime, performancePanel, performanceFailed,
   performanceLiveRefreshing, shiftProps, historyCount,
@@ -291,6 +313,40 @@ export default function OperatorCockpit({
 
   const downtimeRows = buildDowntimeRows(pareto, openRow, pauseSeconds)
   const scrapRows = groupParetoRows(pareto?.scrap_by_reason || [], { valueKey: 'quantity' })
+
+  function downtimeStopsForRow(row) {
+    const stops = pareto?.downtime_stops || pareto?.uncoded_pauses || []
+    if (row?.uncoded) {
+      return stops.filter((stop) => stop.uncoded)
+    }
+    if (!canCorrectLossReasons || row?.active) return []
+    const reasonId = row?.reasonId || row?.id
+    if (!reasonId) return []
+    return stops.filter((stop) => stop.reason?.id === reasonId)
+  }
+
+  function scrapEventsForRow(row) {
+    const events = pareto?.scrap_events || []
+    if (row?.uncoded) return events.filter((event) => event.uncoded)
+    if (!canCorrectLossReasons) return []
+    const reasonId = row?.reasonId || row?.id
+    if (!reasonId) return []
+    return events.filter((event) => event.reason?.id === reasonId)
+  }
+
+  function handleDowntimeRow(row) {
+    const stops = downtimeStopsForRow(row)
+    if (!stops.length) return
+    if (row.uncoded) onCodeDowntime?.(stops)
+    else onCorrectDowntime?.(stops)
+  }
+
+  function handleScrapRow(row) {
+    const events = scrapEventsForRow(row)
+    if (!events.length) return
+    if (row.uncoded) return
+    onCorrectScrap?.(events)
+  }
 
   const scrapEmpty = (pareto?.scrap_totals?.quantity || 0) === 0
     && (pareto?.rework_quantity || 0) === 0
@@ -489,6 +545,8 @@ export default function OperatorCockpit({
               countKey="count"
               formatValue={(row) => `${row.minutes}m (${row.count})`}
               emptyText="0m downtime — Running clean"
+              onRowClick={(row) => (downtimeStopsForRow(row).length > 0 ? () => handleDowntimeRow(row) : null)}
+              rowActionLabel={(row) => (row.uncoded ? 'Code' : (canCorrectLossReasons ? 'Edit' : null))}
               headerPill={(
                 <span className="op-cockpit-pill tabular-nums">
                   {pareto?.downtime_totals?.minutes ?? 0}m · {pareto?.downtime_totals?.stops ?? 0} stops
@@ -503,6 +561,8 @@ export default function OperatorCockpit({
               countKey="quantity"
               formatValue={(row) => `${row.quantity} ${uom} (${row.percent_of_processed ?? 0}%)`}
               emptyText={scrapEmpty}
+              onRowClick={(row) => (scrapEventsForRow(row).length > 0 ? () => handleScrapRow(row) : null)}
+              rowActionLabel={(row) => (row.uncoded ? null : (canCorrectLossReasons ? 'Edit' : null))}
               headerPill={(
                 <span className="op-cockpit-pill tabular-nums">
                   {pareto?.scrap_totals?.quantity ?? 0} {uom} · {pareto?.scrap_totals?.percent_of_processed ?? 0}%
@@ -670,6 +730,7 @@ function buildDowntimeRows(pareto, openRow, pauseSeconds) {
   if (!active && !openRow) return base
   const activeRow = {
     id: '__active__',
+    reasonId: active?.reason?.id || null,
     name: active?.reason?.name || 'Uncoded',
     minutes: Math.max(1, Math.floor((active?.seconds || pauseSeconds || 0) / 60)),
     count: 1,
