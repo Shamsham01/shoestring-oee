@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from apps.core.errors import ApiError
 from apps.jobs.models import JobState, SessionState
-from apps.oee.assemble import job_parts, workstation_parts
+from apps.oee.assemble import job_order_fulfillment_good, job_parts, workstation_parts
 from apps.oee.dashboard import (
     _FACTORS,
     _counts,
@@ -224,7 +224,10 @@ def _tile_job(session, status):
     payload["operation_name"] = operation.name if operation else ""
     payload["operation_code"] = operation.code if operation else ""
     if status == "SUSPENDED" and state is not None:
-        payload["remaining"] = max(0, state.current_planned_quantity - state.processed_total)
+        payload["remaining"] = max(
+            0,
+            state.current_planned_quantity - job_order_fulfillment_good(session.job, state),
+        )
     return payload
 
 

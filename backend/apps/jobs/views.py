@@ -59,6 +59,7 @@ from apps.jobs.services import (
 )
 from apps.masterdata.hierarchy import workstation_payload
 from apps.masterdata.models import Operation, Product, ReasonCode, Site, Station
+from apps.oee.assemble import job_order_fulfillment_good
 
 _FORBIDDEN = frozenset({
     "classification", "classification_status", "recorded_by", "source", "actor_method",
@@ -256,6 +257,7 @@ def _job_data(job):
         "external_reference": job.external_reference,
         "status": state.status,
         "processed_total": state.processed_total,
+        "good_total": job_order_fulfillment_good(job, state),
         "current_planned_quantity": state.current_planned_quantity,
         "current_session": None if session is None else session.id,
         "current_session_status": None if session is None else session.state,

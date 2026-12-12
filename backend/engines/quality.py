@@ -113,6 +113,28 @@ def _ratio(numerator: int, denominator: int, withhold: bool):
     return {"numerator": numerator, "denominator": denominator}
 
 
+def order_fulfillment_quantity(counts: Counts, *, quality_definition: str) -> int:
+    """Units that count toward completing the work order plan (good parts only).
+
+    Scrap and units still awaiting a first disposition do not count. Under Good by
+    Default, recorded output counts as good until it is scrapped.
+    """
+
+    if counts.processed <= 0:
+        return 0
+    summary = summarise(QuantityCounts(
+        processed=counts.processed,
+        first_pass_good=counts.first_pass_good,
+        rework_required=counts.rework_required,
+        first_pass_scrap=counts.first_pass_scrap,
+        rework_accepted=counts.rework_accepted,
+        rework_scrap=counts.rework_scrap,
+    ))
+    if quality_definition == GOOD_BY_DEFAULT_VERSION:
+        return max(0, counts.processed - summary.scrapped)
+    return max(0, summary.final_accepted)
+
+
 def account(counts: Counts) -> dict:
     """The reported figures. Rates are exact ratios, or null when they must not be shown."""
     summary = summarise(QuantityCounts(

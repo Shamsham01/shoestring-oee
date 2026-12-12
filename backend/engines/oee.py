@@ -24,7 +24,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from fractions import Fraction
 
-from engines.quality import GOOD_BY_DEFAULT_VERSION, Counts, account, account_good_by_default
+from engines.quality import (
+    GOOD_BY_DEFAULT_VERSION,
+    Counts,
+    account,
+    account_good_by_default,
+    order_fulfillment_quantity,
+)
 
 DEFINITION = "OEE_V1"
 QUALITY_DEFINITION = "FPY_V1"
@@ -531,7 +537,9 @@ def evaluate(scope: Scope) -> Result:
     qual = quality_factor(scope.quality, quality_definition=scope.quality_definition)
     oee = official_oee(avail, perf, qual)
     pace_seconds = productive_seconds(scope.session_spans, scope.pauses)
-    remaining_qty = sum(max(0, row.quantity) for row in scope.remaining)
+    fulfillment_good = order_fulfillment_quantity(
+        scope.quality, quality_definition=scope.quality_definition)
+    remaining_good = max(0, scope.planned_quantity - fulfillment_good)
     return Result(
         calendar_status=scope.calendar_status if scope.calendar_status in {
             _OK, _MISSING, _CONFLICT} else _MISSING,
@@ -543,8 +551,8 @@ def evaluate(scope: Scope) -> Result:
         eta_at_standard=eta_at_standard(
             scope.as_of, scope.remaining, scope.standards, scope.future_planned),
         eta_at_current_pace=eta_at_current_pace(
-            scope.as_of, remaining_qty, scope.done, pace_seconds, scope.future_planned),
-        progress=Progress(done=scope.done, planned=scope.planned_quantity),
+            scope.as_of, remaining_good, fulfillment_good, pace_seconds, scope.future_planned),
+        progress=Progress(done=fulfillment_good, planned=scope.planned_quantity),
         quality_definition=scope.quality_definition,
     )
 
