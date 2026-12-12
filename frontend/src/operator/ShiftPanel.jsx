@@ -223,7 +223,7 @@ export default function ShiftPanel({
   }
 
   return (
-    <section className="op-shift-bar" aria-labelledby={titleId}>
+    <section className="op-shift-bar" aria-labelledby={titleId} data-testid="shift-command-pill">
       <h2 id={titleId} className="visually-hidden">Shift</h2>
       {suggestionError && <ErrorAlert error={suggestionError} onRetry={onRetrySuggestion} />}
       {coverageError && <ErrorAlert error={coverageError} onRetry={onRetryCoverage} />}

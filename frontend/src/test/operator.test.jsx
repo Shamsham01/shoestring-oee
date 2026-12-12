@@ -908,6 +908,7 @@ describe('operator screen', () => {
     renderScreen()
     const user = await openJob()
     expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
+    expect(screen.getByTestId('shift-command-pill')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Record output' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Report downtime' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Record scrap' })).toBeInTheDocument()
