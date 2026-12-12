@@ -179,20 +179,24 @@ def test_reason_can_be_set_once_even_after_resuming(started):
              "reason_already_set")
 
 
-def test_uncoded_pause_can_be_reasoned_after_session_ended(started):
-    _, state = run(started, Pause("s1", "p1", t(5)), Suspend("s1", t(6), "r1"))
-    _, state = run(state, SetPauseReason("s1", "p1", "R1", "UNPLANNED_DOWNTIME", t(7)))
-    assert state.sessions["s1"].pause("p1").reason_id == "R1"
-
-
 def test_reason_cannot_be_set_after_the_session_ended(started):
+    _, state = run(started, Pause("s1", "p1", t(5)), Suspend("s1", t(6), "r1"))
+    rejected(state, SetPauseReason("s1", "p1", "R1", "TEMPORARY_PAUSE", t(7)), "invalid_state")
+
+
+def test_supervisor_replace_may_use_allow_ended_session(started):
     _, state = run(
         started,
         Pause("s1", "p1", t(5)),
         SetPauseReason("s1", "p1", "R1", "UNPLANNED_DOWNTIME", t(5)),
         Suspend("s1", t(6), "r1"),
     )
-    rejected(state, SetPauseReason("s1", "p1", "R2", "TEMPORARY_PAUSE", t(7)), "invalid_state")
+    _, state = run(
+        state,
+        SetPauseReason("s1", "p1", "R2", "TEMPORARY_PAUSE", t(7),
+                       replace_existing=True, allow_ended_session=True),
+    )
+    assert state.sessions["s1"].pause("p1").reason_id == "R2"
 
 
 def test_reason_for_unknown_pause_or_classification_is_rejected(started):

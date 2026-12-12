@@ -108,6 +108,8 @@ services:
       POSTGRES_PASSWORD: ${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env (scripts/generate-env.sh --upgrade)}
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
       GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
+    volumes:
+      - media:/app/media
     networks: [internal]
     <<: *hardening
 
@@ -132,3 +134,4 @@ networks:
 
 volumes:
   pgdata:
+  media:

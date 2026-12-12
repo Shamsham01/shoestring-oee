@@ -459,9 +459,13 @@ def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_ev
         if reason.site_id != session.job.site_id:
             raise ApiError("The reason is not at this job's site.", code="site_mismatch",
                            status_code=409, details={"field": "reason"})
-        return engine.SetPauseReason(str(session.pk), str(pause_event_id), str(reason.pk),
-                                     classification, moment,
-                                     replace_existing=replace_existing)
+        allow_ended = replace_existing and session.state == "ENDED"
+        return engine.SetPauseReason(
+            str(session.pk), str(pause_event_id), str(reason.pk),
+            classification, moment,
+            replace_existing=replace_existing,
+            allow_ended_session=allow_ended,
+        )
 
     return _run_session(key, fingerprint, session_id, at, late, actor, build,
                         client_occurred_at=_client_time(occurred_at))

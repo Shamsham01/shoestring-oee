@@ -2,13 +2,12 @@
 
 import pytest
 
-pytest_plugins = ["tests.test_production_api"]
-
 from apps.core.errors import ApiError
 from apps.events.models import EventType, ProductionEvent
+from apps.jobs.actor import Actor
 from apps.jobs.models import PauseInterval
 from apps.jobs.services import record_quantity, start_job
-from apps.masterdata.models import ReasonCode
+from apps.masterdata.models import ReasonCode, Station
 from apps.oee.operator import operator_panel
 from apps.quality.services import correct_scrap_reason, record_disposition
 
@@ -16,15 +15,35 @@ from .test_production_api import assert_error, key, login, post
 
 
 @pytest.fixture
-def supervisor_actor(supervisor):
-    from apps.jobs.actor import Actor
-    return Actor(supervisor)
+def station(site):
+    return Station.objects.create(site=site, code="ST-CORR", name="Correction bench")
+
+
+@pytest.fixture
+def pause_reason(site):
+    return ReasonCode.objects.create(
+        site=site, kind="PAUSE", code="P-CORR", name="Waiting for material",
+        classification="UNPLANNED_DOWNTIME", operator_selectable=True)
+
+
+@pytest.fixture
+def operator(make_user):
+    return make_user("op-correction", "operator")
+
+
+@pytest.fixture
+def supervisor(make_user):
+    return make_user("sup-correction", "supervisor")
 
 
 @pytest.fixture
 def operator_actor(operator):
-    from apps.jobs.actor import Actor
     return Actor(operator)
+
+
+@pytest.fixture
+def supervisor_actor(supervisor):
+    return Actor(supervisor)
 
 
 @pytest.mark.django_db
@@ -119,7 +138,7 @@ def test_supervisor_corrects_pause_reason_and_audits_payload(
 
 @pytest.mark.django_db
 def test_operator_scrap_reason_correction_forbidden(
-        api_client, operator, supervisor, job, station, site, operator_actor, supervisor_actor):
+        job, station, site, operator_actor, supervisor_actor):
     scrap = ReasonCode.objects.create(
         site=site, kind="SCRAP", code="DMG2", name="Damaged", description="Damaged.",
         category="Material", operator_selectable=True,
