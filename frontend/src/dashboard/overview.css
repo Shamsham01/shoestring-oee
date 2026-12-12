@@ -4,6 +4,10 @@
   gap: 1.25rem;
 }
 
+.ov-page.screen-fit {
+  gap: 0.75rem;
+}
+
 .ov-top {
   display: flex;
   flex-wrap: wrap;
