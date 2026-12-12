@@ -33,7 +33,12 @@ from apps.oee.costs import NO_COST_SET, downtime_cost, price_lines
 from apps.participation.labour import totals
 from apps.participation.models import DataQuality, ParticipationInterval
 from apps.quality.policy import EXPLICIT, GOOD_BY_DEFAULT
-from engines.quality import Counts, account, account_good_by_default
+from engines.quality import (
+    Counts,
+    account,
+    account_good_by_default,
+    good_by_default_rework_required_from_events,
+)
 
 DEFINITION = "LABOUR_V1"
 _PLACES = Decimal("0.0001")
@@ -160,6 +165,9 @@ def _filled(site, start, end, now, rate_of, rate_configured, *, workstation_id, 
     quantities = list(_quantities(
         site, start, end, now, workstation_id=workstation_id, product_id=product_id,
         product_family_id=product_family_id, operation_id=operation_id, operator_id=operator_id))
+    completed_rework = list(_completed_rework_quantities(
+        site, start, end, now, workstation_id=workstation_id, product_id=product_id,
+        product_family_id=product_family_id, operation_id=operation_id, operator_id=operator_id))
     summary = _Bucket()
     by_station = {}
     by_product = {}
@@ -198,6 +206,21 @@ def _filled(site, start, end, now, rate_of, rate_configured, *, workstation_id, 
         if row["job_id"] is not None:
             _bucket(by_job, row["job_id"]).add_quantity(
                 policy, category, total, row["product_id"], row["station_id"])
+
+    for row in completed_rework:
+        meta.remember_quantity(row)
+        policy = row["job__quality_policy__code"] or EXPLICIT
+        total = row["total"] or 0
+        summary.add_rework_completed(policy, total, row["product_id"], row["station_id"])
+        if row["station_id"] is not None:
+            _bucket(by_station, row["station_id"]).add_rework_completed(
+                policy, total, row["product_id"], row["station_id"])
+        if row["product_id"] is not None and row["operation_id"] is not None:
+            _bucket(by_product, (row["product_id"], row["operation_id"])).add_rework_completed(
+                policy, total, row["product_id"], row["station_id"])
+        if row["job_id"] is not None:
+            _bucket(by_job, row["job_id"]).add_rework_completed(
+                policy, total, row["product_id"], row["station_id"])
 
     return {
         "definition": DEFINITION,
@@ -264,6 +287,15 @@ class _Bucket:
         self.policies[policy][field] += total
         if product_id is not None:
             self.products[product_id][policy][field] += total
+        if station_id is not None:
+            self.stations.add(station_id)
+
+    def add_rework_completed(self, policy, total, product_id, station_id):
+        if total <= 0:
+            return
+        self.policies[policy]["rework_completed"] += total
+        if product_id is not None:
+            self.products[product_id][policy]["rework_completed"] += total
         if station_id is not None:
             self.stations.add(station_id)
 
@@ -400,24 +432,21 @@ def _labour_money(bucket, rate_of, rate_configured):
 
 
 def _read_policy(policy, counts):
+    rework_required = counts["rework_required"]
+    if policy == GOOD_BY_DEFAULT:
+        rework_required = good_by_default_rework_required_from_events(
+            rework_required_events=counts["rework_required"],
+            rework_accepted=counts["rework_accepted"],
+            rework_completed=counts.get("rework_completed", 0),
+        )
     counted = Counts(
         processed=counts["processed"],
         first_pass_good=counts["first_pass_good"],
-        rework_required=counts["rework_required"],
+        rework_required=rework_required,
         first_pass_scrap=counts["first_pass_scrap"],
         rework_accepted=counts["rework_accepted"],
         rework_scrap=counts["rework_scrap"],
     )
-    if (policy == GOOD_BY_DEFAULT and counted.rework_required == 0
-            and counted.rework_accepted):
-        counted = Counts(
-            processed=counted.processed,
-            first_pass_good=counted.first_pass_good,
-            rework_required=counted.rework_accepted,
-            first_pass_scrap=counted.first_pass_scrap,
-            rework_accepted=counted.rework_accepted,
-            rework_scrap=counted.rework_scrap,
-        )
     if policy == GOOD_BY_DEFAULT:
         body = account_good_by_default(counted)
         good = body["final_good"]
@@ -607,6 +636,43 @@ def _quantities(site, start, end, now, *, workstation_id, product_id, product_fa
     ).annotate(total=Sum("quantity"))
 
 
+def _completed_rework_quantities(site, start, end, now, *, workstation_id, product_id,
+                                 product_family_id, operation_id, operator_id):
+    rows = ProductionEvent.objects.filter(
+        quantity_category=QuantityCategory.REWORK_ACCEPTED,
+        payload__quality_command="rework_completed",
+        quantity__isnull=False,
+    )
+    if site is not None:
+        rows = rows.filter(site=site)
+    if start is not None:
+        rows = rows.filter(occurred_at__gte=start)
+    if end is not None:
+        rows = rows.filter(occurred_at__lt=end)
+    if workstation_id is not None:
+        rows = rows.filter(station_id=workstation_id)
+    if product_id is not None:
+        rows = rows.filter(product_id=product_id)
+    if product_family_id is not None:
+        rows = rows.filter(product__family_id=product_family_id)
+    if operation_id is not None:
+        rows = rows.filter(operation_id=operation_id)
+    if operator_id is not None:
+        covered = ParticipationInterval.objects.filter(
+            operator_id=operator_id,
+            job_id=OuterRef("job_id"),
+            started_at__lte=OuterRef("occurred_at"),
+        ).filter(Q(ended_at__gt=OuterRef("occurred_at")) | Q(ended_at__isnull=True))
+        rows = rows.filter(occurred_at__lt=now).filter(Exists(covered))
+    return rows.values(
+        "job_id", "job__job_number", "job__order_id", "job__order__order_number",
+        "job__quality_policy__code",
+        "station_id", "station__code", "station__name",
+        "product_id", "product__code", "product__name", "product__unit_cost",
+        "operation_id", "operation__code", "operation__name",
+    ).annotate(total=Sum("quantity"))
+
+
 def _stations(site):
     if site is None:
         return []
@@ -701,6 +767,7 @@ def _blank_counts():
         "first_pass_scrap": 0,
         "rework_accepted": 0,
         "rework_scrap": 0,
+        "rework_completed": 0,
     }
 
 

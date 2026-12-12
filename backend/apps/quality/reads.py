@@ -14,7 +14,12 @@ from apps.oee.filters import one_uuid, pick_record_bound
 from apps.quality.models import JobQuality
 from apps.quality.policy import EXPLICIT, EXPLICIT_VERSION, GOOD_BY_DEFAULT
 from apps.quality.projector import QUALITY_EVENTS, counts_of
-from engines.quality import Counts, account, account_good_by_default
+from engines.quality import (
+    Counts,
+    account,
+    account_good_by_default,
+    good_by_default_rework_required_from_events,
+)
 
 _FILTERS = (
     "workstation", "job", "product", "operation", "reason", "from", "to",
@@ -149,6 +154,14 @@ def summary(params) -> dict:
         category = row["quantity_category"]
         totals[category] = totals.get(category, 0) + (row["total"] or 0)
 
+    completed_totals = quality_events.filter(
+        quantity_category=QuantityCategory.REWORK_ACCEPTED,
+        payload__quality_command="rework_completed",
+    ).values(*policy_fields).annotate(total=Sum("quantity"))
+    for row in completed_totals:
+        group = bucket(row)
+        group["rework_completed"] = group.get("rework_completed", 0) + (row["total"] or 0)
+
     if not groups:
         body = account(Counts())
         body["quality_policy"] = EXPLICIT
@@ -191,11 +204,15 @@ def _stamp(body: dict, policy) -> None:
 
 def _counts_from_events(code: str, group: dict) -> Counts:
     totals = group["totals"]
-    rework_required = totals.get(QuantityCategory.REWORK_REQUIRED, 0)
     rework_accepted = totals.get(QuantityCategory.REWORK_ACCEPTED, 0)
-    if code == GOOD_BY_DEFAULT and rework_required == 0 and rework_accepted:
-        # One-shot completed rework has no separate REWORK_REQUIRED events.
-        rework_required = rework_accepted
+    if code == GOOD_BY_DEFAULT:
+        rework_required = good_by_default_rework_required_from_events(
+            rework_required_events=totals.get(QuantityCategory.REWORK_REQUIRED, 0),
+            rework_accepted=rework_accepted,
+            rework_completed=group.get("rework_completed", 0),
+        )
+    else:
+        rework_required = totals.get(QuantityCategory.REWORK_REQUIRED, 0)
     return Counts(
         processed=group["processed"],
         first_pass_good=totals.get(QuantityCategory.FIRST_PASS_GOOD, 0),

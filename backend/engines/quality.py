@@ -173,6 +173,24 @@ def account(counts: Counts) -> dict:
     }
 
 
+def good_by_default_rework_required_from_events(
+    *,
+    rework_required_events: int,
+    rework_accepted: int,
+    rework_completed: int = 0,
+) -> int:
+    """Rebuild rework_required when aggregating events for Good by Default.
+
+    One-step ``rework_completed`` records only ``REWORK_ACCEPTED`` events but moves
+    both counters in the projector. Legacy two-step rework still emits
+    ``REWORK_REQUIRED`` events. Mixed histories need both sources summed.
+    """
+    total = rework_required_events + rework_completed
+    if total == 0 and rework_accepted:
+        return rework_accepted
+    return total
+
+
 def allocate_completed_rework(counts: Counts, quantity: int) -> Counts:
     """One completed-rework record under Good by Default.
 

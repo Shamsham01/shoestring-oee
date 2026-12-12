@@ -38,14 +38,13 @@ test('records output as good by default, then scrap and rework from the work scr
   await expect(dialog).toBeHidden()
 
   await recordQuality(page, {
-    button: 'Record rework', heading: 'Rework required', digits: '2', reason: 'Assembly defect',
-    save: 'Save rework required',
+    button: 'Record rework', heading: 'Record rework', digits: '2', reason: 'Assembly defect',
+    save: 'Save rework',
   })
   await recordQuality(page, {
     button: 'Record scrap', heading: 'Scrap', digits: '1', reason: 'Damaged component',
     save: 'Confirm scrap',
   })
-  await recordQuality(page, { button: 'Rework accepted', digits: '2', save: 'Save rework accepted' })
 
   await expect(page.getByTestId('quality-first-pass')).toHaveText('7')
   await expect(page.getByTestId('quality-scrap')).toHaveText('1')
@@ -96,10 +95,26 @@ test('rework scrap is confirmed and does not add processed units', async ({ page
   await findJob(page, 'E2E-QUAL-REWORK')
   await startJob(page)
   await saveQuantity(page, '3')
-  await recordQuality(page, {
-    button: 'Record rework', heading: 'Rework required', digits: '2', reason: 'Failed inspection',
-    save: 'Save rework required',
-  })
+  django(`
+import json, os, uuid
+from django.contrib.auth import get_user_model
+from apps.jobs.actor import Actor
+from apps.jobs.models import ProductionJob
+from apps.masterdata.models import ReasonCode, Station
+from apps.quality.services import record_disposition
+from datetime import datetime, UTC
+job = ProductionJob.objects.get(job_number="E2E-QUAL-REWORK")
+user = get_user_model().objects.get(username="e2e-op")
+station = Station.objects.get(code="ST-01")
+reason = ReasonCode.objects.filter(code="ASM").first()
+record_disposition(
+    actor=Actor(user=user), idempotency_key=uuid.uuid4().hex, job_id=job.pk,
+    station_id=station.pk, command="rework_required", quantity=2, reason_id=reason.pk,
+    now=datetime.now(UTC),
+)
+print(json.dumps({"ok": True}))
+`)
+  await page.reload()
   await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
   await recordQuality(page, {
     button: 'Rework scrap', digits: '1', reason: 'Failed inspection', save: 'Confirm rework scrap',
@@ -131,10 +146,26 @@ test('leaves unaccepted units out of first-pass good until rework is resolved', 
   await findJob(page, 'E2E-QUAL-LEFT')
   await startJob(page)
   await saveQuantity(page, '8')
-  await recordQuality(page, {
-    button: 'Record rework', heading: 'Rework required', digits: '3', reason: 'Assembly defect',
-    save: 'Save rework required',
-  })
+  django(`
+import json, uuid
+from django.contrib.auth import get_user_model
+from apps.jobs.actor import Actor
+from apps.jobs.models import ProductionJob
+from apps.masterdata.models import ReasonCode, Station
+from apps.quality.services import record_disposition
+from datetime import datetime, UTC
+job = ProductionJob.objects.get(job_number="E2E-QUAL-LEFT")
+user = get_user_model().objects.get(username="e2e-op")
+station = Station.objects.get(code="ST-01")
+reason = ReasonCode.objects.filter(code="ASM").first()
+record_disposition(
+    actor=Actor(user=user), idempotency_key=uuid.uuid4().hex, job_id=job.pk,
+    station_id=station.pk, command="rework_required", quantity=3, reason_id=reason.pk,
+    now=datetime.now(UTC),
+)
+print(json.dumps({"ok": True}))
+`)
+  await page.reload()
   await expect(page.getByTestId('quality-first-pass')).toHaveText('5')
   await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
   await expect(page.getByTestId('quality-rates')).toContainText('Not available')
@@ -264,19 +295,15 @@ print(json.dumps({"policy": job.quality_policy.code}))
   const rework = page.locator('dialog')
   await rework.getByRole('button', { name: '1', exact: true }).click()
   await rework.getByLabel('Reason').selectOption({ label: 'Assembly defect' })
-  await rework.getByRole('button', { name: 'Save rework required' }).click()
+  await rework.getByRole('button', { name: 'Save rework' }).click()
   await expect(rework).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Rework accepted', exact: true })).toBeHidden()
   await page.getByRole('button', { name: 'Record scrap', exact: true }).click()
   const scrap = page.locator('dialog')
   await scrap.getByRole('button', { name: '1', exact: true }).click()
   await scrap.getByLabel('Reason').selectOption({ label: 'Damaged component' })
   await scrap.getByRole('button', { name: 'Confirm scrap' }).click()
   await expect(scrap).toBeHidden()
-  await page.getByRole('button', { name: 'Rework accepted', exact: true }).click()
-  const accepted = page.locator('dialog')
-  await accepted.getByRole('button', { name: '1', exact: true }).click()
-  await accepted.getByRole('button', { name: 'Save rework accepted' }).click()
   await expect(page.getByTestId('quality-first-pass')).toHaveText('2')
   await expect(page.getByTestId('quality-final')).toHaveText('3')
   await expect(page.getByTestId('quality-scrap')).toHaveText('1')

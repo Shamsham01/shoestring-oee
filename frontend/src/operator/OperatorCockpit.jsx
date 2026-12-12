@@ -330,7 +330,9 @@ export default function OperatorCockpit({
   const showReworkOutcomes = Boolean(
     quality?.rework_unresolved > 0 && sessionOpen && job.status !== 'COMPLETED',
   )
-  const reworkAction = QUALITY_ACTIONS.rework_required
+  const reworkAction = QUALITY_ACTIONS[
+    quality && goodByDefault(quality) ? 'rework_completed' : 'rework_required'
+  ]
   const performance = performancePanel?.performance
   const bars = performancePanel?.bars
   const pareto = bars?.pareto
