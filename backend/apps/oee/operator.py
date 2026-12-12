@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.core.errors import ApiError
 from apps.oee.assemble import _station, job_parts, job_period_parts, workstation_parts
 from apps.oee.dashboard import current_shift_window
+from apps.oee.hour_by_hour import build_hour_by_hour
 from apps.oee.operator_pareto import job_loss_pareto
 
 _SCOPES = frozenset({"run", "shift"})
@@ -26,9 +27,14 @@ def operator_panel(*, job_id, station_id, scope: str, now=None) -> dict:
                        details={"field": "scope"})
     now = now or timezone.now()
     station = _station(station_id)
+    window, status = current_shift_window(station, now)
     if scope == "shift":
-        return _shift_panel(job_id, station, now)
-    return _run_panel(job_id, station, now)
+        panel = _shift_panel(station, now, window, status)
+    else:
+        panel = _run_panel(job_id, station, now)
+    panel["hour_by_hour"] = build_hour_by_hour(
+        station=station, job_id=job_id, shift_window=window, now=now)
+    return panel
 
 
 def _run_panel(job_id, station, now) -> dict:
@@ -51,8 +57,7 @@ def _run_panel(job_id, station, now) -> dict:
     }
 
 
-def _shift_panel(job_id, station, now) -> dict:
-    window, status = current_shift_window(station, now)
+def _shift_panel(station, now, window, status) -> dict:
     if window is None:
         withheld = workstation_parts(station.id, now, now + timedelta(seconds=1))
         return {

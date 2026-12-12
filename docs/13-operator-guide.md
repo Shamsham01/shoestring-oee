@@ -52,6 +52,8 @@ While a job is running, the screen uses a **single-screen cockpit**: swipe horiz
 
 The large buttons on the work panel are **Record output**, **Report downtime**, **Record scrap** and **Record rework**. **Suspend job** and **Complete job** sit below a line. They are smaller, because they end the work rather than record it. **Switch job** is with them.
 
+Between those buttons and the line, **Hour-by-hour** lists each hour of the current shift. If no shift is open, it lists the hours since this job started. The current hour is at the top, on the same 24-hour clock as the events list. Each row is the good pieces recorded in that hour. When an approved standard exists, the row also shows how many pieces that hour's elapsed time calls for at the standard pace, and the bar is green at or above that pace, amber from about 80 percent, and red below that. With no approved standard the row shows the count only. A small mark appears when that hour has downtime or scrap. The numbers come from the events already recorded.
+
 **Start** begins the job. The screen says Running and shows recorded time for the job: session elapsed, recorded interruption, and net productive time. Suspended time and time when the job is not running are not included. When you pick an operator-selectable **unplanned** downtime reason, the pause counts immediately against Availability and True OEE. Pauses with no reason or that are still unverified are excluded from operating time and are shown separately. They are not treated as 0% Availability.
 
 ![A job that is running](images/operator/m1a-running.png)

@@ -759,7 +759,12 @@ describe('operator screen', () => {
       row.over_produced = row.processed_total > row.planned_quantity
       const ended = sessionFor(row, 'ENDED', world.station.current_session?.id || 'sess-1')
       world.station.current_session = null
-      return { events: [], session: ended, job: row }
+      world.events = [{
+        id: 'ev-complete', event_type: 'JOB_COMPLETED', occurred_at: '2026-12-09T11:00:00.000Z',
+        operator_name: 'Sam Lee', station_name: 'Bench 1', quantity: null,
+        quantity_method: null, quantity_entered: null, reason_name: null,
+      }, ...(world.events || [])]
+      return { events: world.events, session: ended, job: row }
     }
     return { events: [], session: world.station.current_session, job: row }
   }
@@ -1566,6 +1571,35 @@ describe('operator screen', () => {
     expect(productionPosts()[0].body).toMatchObject({ station: 'st-1', job: 'job-2' })
   })
 
+  it('keeps the finished banner after history → work on a job just completed in session', async () => {
+    running({ processed_total: 1, planned_quantity: 3, good_total: 1 })
+    world.quality = {
+      processed: 1, first_pass_good: 1, rework_required: 0, rework_accepted: 0,
+      rework_scrap: 0, first_pass_scrap: 0, scrap: 0, final_good: 1, final_accepted: 1,
+      unclassified: 0, rework_unresolved: 0, unresolved: 0,
+      first_pass_yield: { numerator: 1, denominator: 1 },
+      final_yield: { numerator: 1, denominator: 1 },
+      scrap_rate: { numerator: 0, denominator: 1 },
+      rework_rate: { numerator: 0, denominator: 1 },
+      flags: [], quality_definition: 'GOOD_BY_DEFAULT_V1', quality_policy: 'GOOD_BY_DEFAULT',
+    }
+    renderOnShift()
+    const user = await openJob()
+    await user.click(await screen.findByRole('button', { name: 'Complete job' }))
+    await user.click(screen.getAllByRole('button', { name: 'Complete' }).at(-1))
+    expect(await screen.findByText(/reason to finish below the plan/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Reason for finishing below the plan'), 'Moved on')
+    await user.click(screen.getAllByRole('button', { name: 'Complete' }).at(-1))
+    await waitFor(() => expect(posts.some((row) => String(row.url).endsWith('/complete/'))).toBe(true))
+    expect(await screen.findByTestId('job-finished-banner')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'History' }))
+    expect(await screen.findByText(/Completed by/)).toBeInTheDocument()
+    expect(screen.getByTestId('job-finished-banner')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Work', exact: true }))
+    expect(screen.getByTestId('job-finished-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('quality-summary')).toBeInTheDocument()
+  })
+
   it('selects a completed job by search or scan and keeps it read-only', async () => {
     world.jobs.done = job({
       id: 'done', job_number: 'J-DONE', status: 'COMPLETED', processed_total: 4, short_closed: true,
@@ -1601,7 +1635,11 @@ describe('operator screen', () => {
     expect(screen.getByTestId('quality-first-pass')).toHaveTextContent('4')
     await user.click(screen.getByRole('button', { name: 'History' }))
     expect(await screen.findByText(/Completed by Sam Lee/)).toBeInTheDocument()
+    expect(screen.getByTestId('job-finished-banner')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'First-pass accepted' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Work', exact: true }))
+    expect(screen.getByTestId('job-finished-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('quality-summary')).toBeInTheDocument()
     expect(posts).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'All jobs' }))
     await user.click(screen.getByRole('button', { name: 'Back to jobs' }))

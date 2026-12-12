@@ -358,6 +358,7 @@
   .ss-main:has(> .operator.operator-cockpit-mode),
   .ss-main:has(> .screen-fit) {
     flex: none;
+    width: 100%;
     min-height: auto;
     max-height: none;
     height: auto;
