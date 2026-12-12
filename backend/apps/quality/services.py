@@ -30,6 +30,7 @@ from apps.jobs.services import (
     CommandResult,
     _check_key,
     _client_time,
+    _committed_replay,
     _invalid,
     _prepare,
     _Replay,
@@ -232,7 +233,9 @@ def correct_scrap_reason(*, actor, idempotency_key: str, job_id, event_id, reaso
     if reason is None:
         raise ApiError("Unknown reason.", code="not_found", status_code=404,
                        details={"field": "reason"})
-    target = ProductionEvent.objects.filter(pk=event_id, job_id=job_id).select_related("job").first()
+    target = (
+        ProductionEvent.objects.filter(pk=event_id, job_id=job_id).select_related("job").first()
+    )
     if target is None:
         raise ApiError("Unknown scrap event.", code="not_found", status_code=404,
                        details={"field": "event"})

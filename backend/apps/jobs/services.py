@@ -32,7 +32,13 @@ from apps.events.models import ProductionEvent
 from apps.events.services import IdempotencyConflict, record_event
 from apps.jobs.actor import SESSION_LOGIN, Actor
 from apps.jobs.limits import production_limits
-from apps.jobs.models import JobState, PauseInterval, ProductionJob, ProductionSession, WorkstationState
+from apps.jobs.models import (
+    JobState,
+    PauseInterval,
+    ProductionJob,
+    ProductionSession,
+    WorkstationState,
+)
 from apps.jobs.projector import (
     ProjectionInconsistent,
     bare_production_events,

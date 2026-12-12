@@ -4,7 +4,9 @@ import pytest
 
 from apps.core.errors import ApiError
 from apps.events.models import EventType, ProductionEvent
+from apps.jobs.models import PauseInterval
 from apps.jobs.services import record_quantity, start_job
+from apps.masterdata.models import ReasonCode
 from apps.oee.operator import operator_panel
 from apps.quality.services import correct_scrap_reason, record_disposition
 
@@ -51,7 +53,6 @@ def test_operator_codes_closed_uncoded_pause_after_resume(
 @pytest.mark.django_db
 def test_operator_cannot_overwrite_pause_reason(
         api_client, operator, job, station, pause_reason, site):
-    from apps.masterdata.models import ReasonCode
     other = ReasonCode.objects.create(
         site=site, kind="PAUSE", code="P-ALT", name="Alternate", description="Alt.",
         category="Example", classification="UNPLANNED_DOWNTIME", operator_selectable=True)
@@ -80,9 +81,6 @@ def test_operator_cannot_overwrite_pause_reason(
 @pytest.mark.django_db
 def test_supervisor_corrects_pause_reason_and_audits_payload(
         api_client, supervisor, job, station, pause_reason, site):
-    from apps.jobs.models import PauseInterval
-    from apps.masterdata.models import ReasonCode
-
     other = ReasonCode.objects.create(
         site=site, kind="PAUSE", code="P-SUP", name="Supervisor pick", description="Sup.",
         category="Example", classification="UNPLANNED_DOWNTIME", operator_selectable=True)
@@ -120,9 +118,6 @@ def test_supervisor_corrects_pause_reason_and_audits_payload(
 @pytest.mark.django_db
 def test_operator_scrap_reason_correction_forbidden(
         api_client, operator, supervisor, job, station, site, operator_actor, supervisor_actor):
-    from apps.masterdata.models import ReasonCode
-    from apps.jobs.services import create_job, start_job, record_quantity
-
     scrap = ReasonCode.objects.create(
         site=site, kind="SCRAP", code="DMG2", name="Damaged", description="Damaged.",
         category="Material", operator_selectable=True,
