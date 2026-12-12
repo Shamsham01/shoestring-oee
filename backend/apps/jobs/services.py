@@ -437,6 +437,13 @@ def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_ev
     if pause_row is None:
         raise ApiError("No such pause in this session.", code="not_found", status_code=404,
                        details={"field": "pause_event"})
+    fingerprint = _request_fingerprint("set_pause_reason", actor, {
+        "session_id": str(session_id), "pause_event_id": str(pause_event_id),
+        "reason_id": str(reason.pk), "occurred_at": _client_time(occurred_at),
+    })
+    replay = _committed_replay(key, fingerprint)
+    if replay is not None:
+        return replay
     replace_existing = False
     if pause_row.reason_id is not None:
         if operator_only:
@@ -444,14 +451,6 @@ def set_pause_reason(*, actor: Actor, idempotency_key: str, session_id, pause_ev
                            code="reason_already_set", status_code=403,
                            details={"field": "reason"})
         replace_existing = True
-    fingerprint = _request_fingerprint("set_pause_reason", actor, {
-        "session_id": str(session_id), "pause_event_id": str(pause_event_id),
-        "reason_id": str(reason.pk), "occurred_at": _client_time(occurred_at),
-        "replace_existing": replace_existing,
-    })
-    replay = _committed_replay(key, fingerprint)
-    if replay is not None:
-        return replay
     at, late = _resolve_time(occurred_at, now)
     classification = engine.PauseClassification(reason.classification)
 
