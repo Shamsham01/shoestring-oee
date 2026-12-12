@@ -3,21 +3,23 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 
 from django.db.models import Sum
-from django.utils.dateparse import parse_datetime
 
 from apps.core.errors import ApiError
 from apps.events.models import EventType, ProductionEvent, QuantityCategory
 from apps.jobs.actor import SESSION_LOGIN
 from apps.jobs.models import JobState
+from apps.oee.filters import one_uuid, pick_record_bound
 from apps.quality.models import JobQuality
 from apps.quality.policy import EXPLICIT, EXPLICIT_VERSION, GOOD_BY_DEFAULT
 from apps.quality.projector import QUALITY_EVENTS, counts_of
 from engines.quality import Counts, account, account_good_by_default
 
-_FILTERS = ("workstation", "job", "product", "operation", "reason", "from", "to")
+_FILTERS = (
+    "workstation", "job", "product", "operation", "reason", "from", "to",
+    "product_id", "product_family_id", "operation_id", "date_from", "date_to",
+)
 
 
 def job_account(job_id) -> dict:
@@ -77,11 +79,12 @@ def summary(params) -> dict:
                        details={"fields": sorted(unknown)})
     workstation = _uuid_param(params, "workstation")
     job = _uuid_param(params, "job")
-    product = _uuid_param(params, "product")
-    operation = _uuid_param(params, "operation")
+    product = one_uuid(params, "product", "product_id")
+    operation = one_uuid(params, "operation", "operation_id")
+    family = _uuid_param(params, "product_family_id")
     reason = _uuid_param(params, "reason")
-    start = _time_param(params, "from")
-    end = _time_param(params, "to")
+    start, _start_exclusive = pick_record_bound(params, "from", "date_from", end=False)
+    end, end_exclusive = pick_record_bound(params, "to", "date_to", end=True)
     if start and end and end < start:
         raise ApiError("to is before from.", code="validation_error", status_code=400,
                        details={"field": "to"})
@@ -93,12 +96,17 @@ def summary(params) -> dict:
             events = events.filter(job_id=job)
         if product is not None:
             events = events.filter(product_id=product)
+        if family is not None:
+            events = events.filter(product__family_id=family)
         if operation is not None:
             events = events.filter(operation_id=operation)
         if start is not None:
             events = events.filter(occurred_at__gte=start)
         if end is not None:
-            events = events.filter(occurred_at__lte=end)
+            if end_exclusive:
+                events = events.filter(occurred_at__lt=end)
+            else:
+                events = events.filter(occurred_at__lte=end)
         return events
 
     processed_events = scoped(ProductionEvent.objects.filter(
@@ -221,14 +229,3 @@ def _uuid_param(params, name):
     except (ValueError, TypeError) as exc:
         raise ApiError(f"{name} must be an id.", code="validation_error", status_code=400,
                        details={"field": name}) from exc
-
-
-def _time_param(params, name):
-    raw = params.get(name, "")
-    if raw in ("", None):
-        return None
-    parsed = parse_datetime(raw) if isinstance(raw, str) else None
-    if not isinstance(parsed, datetime) or parsed.tzinfo is None:
-        raise ApiError(f"{name} must be a timezone-aware time.", code="validation_error",
-                       status_code=400, details={"field": name})
-    return parsed

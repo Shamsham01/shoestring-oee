@@ -232,8 +232,14 @@ export const api = {
     query(`/oee/workstations/${id}/`, params), { signal }),
   dashboardHome: (params, signal) => request(query('/dashboards/home/', params), { signal }),
   dashboardCharts: (params, signal) => request(query('/dashboards/charts/', params), { signal }),
-  dashboardLive: (signal) => request('/dashboards/live/', { signal }),
+  dashboardLive: (params, signal) => {
+    if (params && typeof params === 'object' && typeof params.aborted === 'boolean') {
+      return request('/dashboards/live/', { signal: params })
+    }
+    return request(query('/dashboards/live/', params || {}), { signal })
+  },
   dashboardOverview: (params, signal) => request(query('/dashboards/overview/', params), { signal }),
+  dashboardFilterOptions: (signal) => request('/dashboards/filter-options/', { signal }),
   andonViews: (signal) => request('/andon-views/', { signal }),
   andonView: (id, signal) => request(`/andon-views/${id}/`, { signal }),
   andonViewBySlug: (slug, signal) => request(`/andon-views/slug/${slug}/`, { signal }),

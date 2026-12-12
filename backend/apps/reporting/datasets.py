@@ -48,16 +48,23 @@ _COSTS = ("output_value", "scrap_cost", "downtime_cost", "potential_sales")
 _FORMULA = frozenset("=+-@\t\r")
 
 
-def home_dataset(*, period: str | None, department: str | None, area: str | None) -> dict:
-    body = dict(home(period=_period(period), department=department, area=area))
+def home_dataset(*, period: str | None, department: str | None, area: str | None,
+                 scope=None, bounds=None, applied=None, catalogue_reason=None) -> dict:
+    chosen = "custom" if bounds is not None else _period(period)
+    body = dict(home(
+        period=chosen, department=department, area=area, scope=scope, bounds=bounds,
+        applied=applied, catalogue_reason=catalogue_reason))
     body["contract"] = CONTRACT
     return body
 
 
 def charts_dataset(*, period: str | None, department: str | None, area: str | None,
-                   workstation: str | None) -> dict:
+                   workstation: str | None, scope=None, bounds=None, applied=None,
+                   catalogue_reason=None) -> dict:
+    chosen = "custom" if bounds is not None else _period(period)
     body = dict(charts(
-        period=_period(period), department=department, area=area, workstation=workstation))
+        period=chosen, department=department, area=area, workstation=workstation,
+        scope=scope, bounds=bounds, applied=applied, catalogue_reason=catalogue_reason))
     body["contract"] = CONTRACT
     return body
 

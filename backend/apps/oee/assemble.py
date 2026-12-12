@@ -47,11 +47,12 @@ def workstation_period(station_id, start, end) -> dict:
     return workstation_parts(station_id, start, end)["public"]
 
 
-def workstation_parts(station_id, start, end) -> dict:
+def workstation_parts(station_id, start, end, scope=None) -> dict:
     """The public OEE read plus the inputs a dashboard rollup needs.
 
     ``recorded_downtime_seconds`` is the recorded pause time inside the window.
-    It is not the verified Availability loss.
+    It is not the verified Availability loss. ``scope`` keeps only the jobs,
+    sessions, and events for the selected product, family, or operation.
     """
 
     station = _station(station_id)
@@ -63,13 +64,18 @@ def workstation_parts(station_id, start, end) -> dict:
         .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start))
         .select_related("job", "job__quality_policy")
     ]
+    if scope is not None and scope.active:
+        sessions = [session for session in sessions if scope.matches_job(session.job)]
     spans = tuple(
         span for session in sessions
         if (span := _session_span(session, as_of, start, end)) is not None)
     pauses = _pauses(PauseInterval.objects.filter(session__in=sessions).select_related("reason"),
                      as_of)
-    outputs = _outputs(_processed(station_id=station.id, start=start, end=end), _presence(sessions))
-    quality = _quality_in_window(station.id, start, end, sum(row.quantity for row in outputs))
+    outputs = _outputs(
+        _processed(station_id=station.id, start=start, end=end, scope=scope),
+        _presence(sessions))
+    quality = _quality_in_window(
+        station.id, start, end, sum(row.quantity for row in outputs), scope=scope)
     standards = _standards(outputs, sessions)
     remaining = _remaining_jobs(sessions, as_of)
     done = sum(row.quantity for row in outputs)
@@ -323,7 +329,7 @@ def _pauses(rows, as_of) -> tuple[Pause, ...]:
     return tuple(pauses)
 
 
-def _processed(station_id=None, job_id=None, start=None, end=None):
+def _processed(station_id=None, job_id=None, start=None, end=None, scope=None):
     events = ProductionEvent.objects.filter(
         event_type=EventType.QUANTITY_RECORDED,
         quantity_category=QuantityCategory.PROCESSED,
@@ -338,6 +344,8 @@ def _processed(station_id=None, job_id=None, start=None, end=None):
         events = events.filter(occurred_at__gte=start)
     if end is not None:
         events = events.filter(occurred_at__lt=end)
+    if scope is not None and scope.active:
+        events = scope.filter_events(events)
     return events.order_by("occurred_at", "id")
 
 
@@ -389,7 +397,7 @@ def _quality_definition_for_sessions(sessions) -> str:
     return QUALITY_DEFINITION
 
 
-def _quality_in_window(station_id, start, end, processed: int) -> QualityCounts:
+def _quality_in_window(station_id, start, end, processed: int, scope=None) -> QualityCounts:
     totals = {
         QuantityCategory.FIRST_PASS_GOOD: 0,
         QuantityCategory.REWORK_REQUIRED: 0,
@@ -401,6 +409,8 @@ def _quality_in_window(station_id, start, end, processed: int) -> QualityCounts:
         station_id=station_id, event_type__in=QUALITY_EVENTS,
         occurred_at__gte=start, occurred_at__lt=end,
     )
+    if scope is not None and scope.active:
+        events = scope.filter_events(events)
     for event in events:
         if event.quantity_category in totals and event.quantity:
             totals[event.quantity_category] += event.quantity

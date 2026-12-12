@@ -15,6 +15,8 @@ from apps.accounts.permissions import IsDashboardViewer, IsSupervisor
 from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.masterdata.models import Site
+from apps.oee.dashboard import PERIODS, _site
+from apps.oee.filters import CHART_QUERY_FIELDS, HOME_QUERY_FIELDS, prepare_filters
 from apps.reporting.contract import CONTRACT
 from apps.reporting.datasets import (
     CHART_COLUMNS,
@@ -42,9 +44,15 @@ _FORMAT = OpenApiParameter(
     description="json (default) or csv. csv is a download of the same read.")
 _PERIOD = OpenApiParameter(
     name="period", type=str, required=False,
-    description="today, current_shift, or last_7_days. The default is today.")
+    description="today, current_shift, last_7_days, or last_30_days. The default is today. "
+                "A date range (start/end, date_from/date_to, or from/to) selects a custom window.")
 _DEPARTMENT = OpenApiParameter(name="department", type=str, required=False)
 _AREA = OpenApiParameter(name="area", type=str, required=False)
+_PRODUCT = OpenApiParameter(name="product_id", type=str, required=False)
+_FAMILY = OpenApiParameter(name="product_family_id", type=str, required=False)
+_OPERATION = OpenApiParameter(name="operation_id", type=str, required=False)
+_DATE_FROM = OpenApiParameter(name="date_from", type=str, required=False)
+_DATE_TO = OpenApiParameter(name="date_to", type=str, required=False)
 
 
 class _Export(APIView):
@@ -103,14 +111,23 @@ def _optional(request, name):
 class HomeExportView(_Export):
     @extend_schema(
         summary="Export the Home dashboard for the same filters",
-        parameters=[_FORMAT, _PERIOD, _DEPARTMENT, _AREA],
+        parameters=[
+            _FORMAT, _PERIOD, _DEPARTMENT, _AREA, _PRODUCT, _FAMILY, _OPERATION,
+            _DATE_FROM, _DATE_TO,
+        ],
     )
     def get(self, request):
-        _unknown(request, {"period", "department", "area"})
+        _unknown(request, HOME_QUERY_FIELDS)
+        prepared = prepare_filters(
+            request.query_params, site=_site(), periods=PERIODS, default_period="today")
         body = home_dataset(
-            period=_optional(request, "period"),
-            department=_optional(request, "department"),
-            area=_optional(request, "area"),
+            period=prepared.period,
+            department=prepared.department,
+            area=prepared.area,
+            scope=prepared.scope,
+            bounds=prepared.bounds,
+            applied=prepared.applied,
+            catalogue_reason=prepared.catalogue_reason,
         )
         return self._respond(
             body, filename="shoestring-oee-home.csv", columns=HOME_COLUMNS, rows=home_rows(body))
@@ -120,17 +137,24 @@ class ChartsExportView(_Export):
     @extend_schema(
         summary="Export the trend slices for the same filters",
         parameters=[
-            _FORMAT, _PERIOD, _DEPARTMENT, _AREA,
+            _FORMAT, _PERIOD, _DEPARTMENT, _AREA, _PRODUCT, _FAMILY, _OPERATION,
+            _DATE_FROM, _DATE_TO,
             OpenApiParameter(name="workstation", type=str, required=False),
         ],
     )
     def get(self, request):
-        _unknown(request, {"period", "department", "area", "workstation"})
+        _unknown(request, CHART_QUERY_FIELDS)
+        prepared = prepare_filters(
+            request.query_params, site=_site(), periods=PERIODS, default_period="today")
         body = charts_dataset(
-            period=_optional(request, "period"),
-            department=_optional(request, "department"),
-            area=_optional(request, "area"),
-            workstation=_optional(request, "workstation"),
+            period=prepared.period,
+            department=prepared.department,
+            area=prepared.area,
+            workstation=prepared.workstation,
+            scope=prepared.scope,
+            bounds=prepared.bounds,
+            applied=prepared.applied,
+            catalogue_reason=prepared.catalogue_reason,
         )
         return self._respond(
             body, filename="shoestring-oee-charts.csv",
