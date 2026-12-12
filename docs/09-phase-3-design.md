@@ -378,6 +378,20 @@ The live description is the generated OpenAPI document at `/api/v1/schema/` and 
 | `POST /catalogue/import/commit/` | administrator | The same file, plus `Idempotency-Key`. `201` on the first successful commit, `200` with `Idempotent-Replayed: true` when that key is retried with the same bytes. A rejected file is `400` `validation_error` and the details are the same preview body. A different file with the same key is `409` `idempotency_conflict` |
 | `GET /catalogue/imports/` | administrator | History, one page at a time. The file bytes are not included |
 | `GET /catalogue/imports/{id}/` | administrator | One history row, including the stored samples |
+
+### 7.6 Schedule import (supervisor or administrator)
+
+CSV only. Excel is not part of this release. The commit mode is `reject_file` and is not configurable. One invalid row stores a rejected audit row and no orders.
+
+| Method and path | Who | What it does |
+|---|---|---|
+| `GET /orders/schedule/template/` | supervisor or administrator | The CSV template, `text/csv` |
+| `POST /orders/schedule/import/preview/` | supervisor or administrator | Multipart field `file`. Writes nothing. Returns counts, `committable`, `commit_mode`, and samples |
+| `POST /orders/schedule/import/commit/` | supervisor or administrator | The same file, plus `Idempotency-Key`. `201` on the first successful commit, `200` with `Idempotent-Replayed: true` when that key is retried with the same bytes. A rejected file is `400` `validation_error` and the details are the preview body. A different file with the same key is `409` `idempotency_conflict` |
+| `GET /orders/schedule/imports/` | supervisor or administrator | History, one page at a time. The file bytes are not included |
+| `GET /orders/schedule/imports/{id}/` | supervisor or administrator | One history row, including the stored samples |
+
+The natural key is the order number at the site. Re-import updates that order. When both `operation` and `workstation` are set and the order has no job, commit creates one `NOT_STARTED` job and does not start it. A job with a production event is not rewritten. Operators and reporting accounts receive 403. Anonymous requests are 401. The commit takes one transaction and the same site advisory lock as catalogue import.
 | `GET /products/item/?code=` | operator, supervisor, administrator | The product for that item number at this site, plus a page of unfinished jobs. Does not start, merge, or cancel a job. `GET /products/lookup/?code=` is unchanged and is not this lookup |
 
 Preview and commit use the session and CSRF, like every other write. There is no anonymous upload. More than one site returns `409` `multiple_sites`, and no site returns `404`. The commit takes one transaction and a transaction-scoped advisory lock for that site, so two imports cannot create the same product twice. A crash before the transaction commits leaves no history row, and the same key can be sent again.

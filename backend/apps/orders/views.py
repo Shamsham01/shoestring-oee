@@ -87,6 +87,7 @@ def _order_data(order, *, summary=None):
         "source": order.source,
         "external_reference": order.external_reference,
         "due_date": order.due_date,
+        "planned_start": order.planned_start,
         "priority": order.priority,
         "created_at": order.created_at,
         "created_by": order.created_by_id,

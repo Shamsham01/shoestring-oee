@@ -10,6 +10,7 @@ the job plans. The sum of the job plans is allocated quantity.
 from __future__ import annotations
 
 from apps.jobs.models import JobState, ProductionJob
+from apps.orders.models import OrderStatus
 from apps.quality.models import JobQuality
 from apps.quality.policy import GOOD_BY_DEFAULT
 from apps.quality.projector import counts_of
@@ -30,8 +31,13 @@ def quantity_summary(order) -> dict:
         accepted, scrapped = _accepted_and_scrap(job, state)
         final_accepted += accepted
         scrap += scrapped
-    cancelled = 0
     current = order.current_planned_quantity
+    # A cancelled order keeps its jobs. The unfulfilled remainder is cancelled
+    # quantity, so outstanding does not stay open after the import marks it cancelled.
+    if order.status == OrderStatus.CANCELLED:
+        cancelled = max(0, current - final_accepted)
+    else:
+        cancelled = 0
     return {
         "original_ordered": order.planned_quantity,
         "current_ordered": current,
