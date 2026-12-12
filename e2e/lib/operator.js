@@ -120,16 +120,17 @@ export function commandBar(page) {
   return page.getByTestId('cockpit-command-bar')
 }
 
-/** Cockpit shows learning card or em-dash OEE cells while no standard / OEE is unavailable. */
+/** Cockpit shows the learning card, or em-dash OEE cells, while no standard is approved.
+
+Quality can still be a live percentage. First-pass yield does not need a standard,
+and it stays available while rework is open.
+*/
 export async function expectRunOeeNotReady(page) {
   const reason = /Not available|No shift calendar|Learning|No approved standard|—/
   const learningCard = page.getByTestId('target-learning-card')
   if (await learningCard.isVisible().catch(() => false)) {
     await expect(learningCard).toContainText(/Target Learning in Progress/)
     await expect(page.getByTestId('run-oee')).toHaveCount(0)
-    const quality = page.getByTestId('run-quality')
-    await expect(quality).toContainText(reason)
-    await expect(quality).not.toContainText('%')
     return
   }
   for (const id of ['run-oee', 'run-availability', 'run-performance']) {
