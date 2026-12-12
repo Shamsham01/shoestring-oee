@@ -14,6 +14,7 @@ export default function TargetLearningPopover({
   onReworkTimeStart,
   onReworkTimeEnd,
   reworkSeconds,
+  hideLearningPill = false,
 }) {
   const popoverId = useId()
   const triggerRef = useRef(null)
@@ -63,7 +64,7 @@ export default function TargetLearningPopover({
           Rework · {formatMmSs(reworkSeconds)}
         </button>
       )}
-      {learningMode && (
+      {learningMode && !hideLearningPill && (
         <button
           type="button"
           ref={triggerRef}

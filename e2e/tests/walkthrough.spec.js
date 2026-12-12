@@ -25,9 +25,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await expect(page.getByTestId('operator-cockpit')).toBeVisible()
   await expectRunOeeNotReady(page)
   await expect(page.getByTestId('eta-race-track')).toBeVisible()
-  await commandBar(page).getByTestId('target-learning-pill').click()
-  await expect(page.getByRole('dialog')).toContainText('Target learning')
-  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('target-learning-card')).toContainText('Target Learning in Progress')
   await expect(page.getByTestId('shift-command-pill')).toBeVisible()
   await page.screenshot({ path: join(shots, 'm1a-running.png') })
 
