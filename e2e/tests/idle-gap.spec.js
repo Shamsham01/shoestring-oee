@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ensureStation, findJob, password, signIn, startJob } from '../lib/operator.js'
+import { ensureStation, findJob, password, signIn } from '../lib/operator.js'
 import { ensureE2eShiftCalendar } from '../lib/calendar.js'
 import { django, manage } from '../lib/stack.js'
 
@@ -34,6 +34,24 @@ function freshStation(code, jobNumber, username) {
   return 'Gap bench ' + code + ' (' + code + ')'
 }
 
+// The shared startJob helper treats e2e-op's open shift at ST-01 as "on shift",
+// so these fresh users start their own shift here before pressing Start.
+async function startShiftAndJob(page) {
+  const onShift = page.locator('.op-shift-compact')
+    .or(page.getByRole('button', { name: 'End shift / Handover' }))
+  const starters = page.getByRole('button', { name: /^Start shift \(/ })
+    .or(page.getByRole('button', { name: 'Start my shift', exact: true }))
+    .or(page.getByRole('button', { name: 'Start shift', exact: true }))
+    .or(page.getByTestId('shift-command-pill').getByRole('button', { name: /^Start shift$/ }))
+  await expect(onShift.first().or(starters.first())).toBeVisible({ timeout: 30_000 })
+  if (!(await onShift.first().isVisible().catch(() => false))) {
+    await starters.first().click()
+  }
+  const start = page.getByRole('button', { name: 'Start', exact: true })
+  await expect(start).toBeEnabled({ timeout: 20_000 })
+  await start.click()
+}
+
 async function openTimeline(page) {
   await page.getByRole('tab', { name: 'Workstation Analytics' }).click()
   const timeline = page.getByTestId('ws-timeline')
@@ -48,7 +66,7 @@ test('starting a job after an idle gap asks what happened, and the reasons can b
   await signIn(page, 'e2e-gap1')
   await ensureStation(page, label)
   await findJob(page, 'E2E-GAP-1')
-  await startJob(page)
+  await startShiftAndJob(page)
 
   const dialog = page.getByTestId('gap-dialog')
   await expect(dialog).toBeVisible({ timeout: 15_000 })
@@ -75,7 +93,7 @@ test('Declare later leaves the gap unexplained, and the timeline opens the same 
   await signIn(page, 'e2e-gap2')
   await ensureStation(page, label)
   await findJob(page, 'E2E-GAP-2')
-  await startJob(page)
+  await startShiftAndJob(page)
 
   const dialog = page.getByTestId('gap-dialog')
   await expect(dialog).toBeVisible({ timeout: 15_000 })
