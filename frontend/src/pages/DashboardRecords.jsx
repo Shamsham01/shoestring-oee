@@ -11,6 +11,7 @@ import { LossChart, TrendChart } from '../home/Charts'
 import { LivePanel } from '../home/PerformanceHome'
 import '../home/home.css'
 import { dispositionLabel, durationLabel, formatWhen, goodByDefault, ratioLabel } from '../operator/words'
+import { randomId } from '../lib/uuid'
 
 const REVIEWERS = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
 
@@ -331,12 +332,12 @@ function LearningBoard() {
     queryFn: ({ signal }) => api.learningReview(signal),
   })
   const approve = useMutation({
-    mutationFn: (proposalId) => api.approveProposal(proposalId, crypto.randomUUID()),
+    mutationFn: (proposalId) => api.approveProposal(proposalId, randomId()),
     onSuccess: () => client.invalidateQueries({ queryKey: ['learning-review'] }),
   })
   const reviewFlag = useMutation({
     mutationFn: ({ id, flag, decision }) => api.reviewObservation(
-      id, { flag, decision, reason: '' }, crypto.randomUUID()),
+      id, { flag, decision, reason: '' }, randomId()),
     onSuccess: () => client.invalidateQueries({ queryKey: ['learning-review'] }),
   })
   if (review.isPending) return <Loading label="Loading Target Learning" />

@@ -5,6 +5,7 @@ import { api, pageRows } from '../api/client'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import { IconInfo } from '../components/icons'
+import { randomId } from '../lib/uuid'
 
 const COUNTS = [
   ['errors', 'Errors', 'error'],
@@ -511,7 +512,7 @@ export default function CatalogueImport() {
   function keyFor(selected) {
     const identity = fileIdentity(selected)
     if (confirmKey.current.identity !== identity) {
-      confirmKey.current = { identity, key: crypto.randomUUID() }
+      confirmKey.current = { identity, key: randomId() }
     }
     return confirmKey.current.key
   }

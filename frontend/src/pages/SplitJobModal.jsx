@@ -4,6 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { api, pageRows } from '../api/client'
 import Loading from '../components/Loading'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
+import { randomId } from '../lib/uuid'
 
 function whereId(job) {
   return job?.station || job?.workstation || ''
@@ -59,7 +60,7 @@ export default function SplitJobModal({ job, show, onHide, onSplit }) {
 
   const split = useMutation({
     mutationFn: () => {
-      if (!idemKey.current) idemKey.current = crypto.randomUUID()
+      if (!idemKey.current) idemKey.current = randomId()
       const body = {
         reason: reason.trim(),
         split_quantity: splitQuantity,
