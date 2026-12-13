@@ -241,6 +241,7 @@ export const api = {
   workstationTimeline: (workstation, date, signal) => request(
     query(`/oee/workstations/${workstation}/timeline/`, date ? { date } : {}), { signal },
   ),
+  unexplainedIdle: (params, signal) => request(query('/interruptions/unexplained/', params), { signal }),
   dashboardOverview: (params, signal) => request(query('/dashboards/overview/', params), { signal }),
   dashboardFilterOptions: (signal) => request('/dashboards/filter-options/', { signal }),
   andonViews: (signal) => request('/andon-views/', { signal }),

@@ -24,6 +24,7 @@ from apps.oee.filters import (
 from apps.oee.operator import operator_panel
 from apps.oee.overview import OVERVIEW_PERIODS, overview
 from apps.oee.timeline import get_station, parse_day, workstation_timeline
+from apps.oee.unexplained import unexplained_queue
 
 _MAX_INTERVAL = timedelta(days=366)
 
@@ -58,6 +59,22 @@ class WorkstationTimelineView(_Read):
         station = get_station(station_id)
         day = parse_day(request.query_params.get("date"), station)
         return Response(workstation_timeline(station.id, day))
+
+
+class UnexplainedIdleView(_Read):
+    """Idle time above the threshold with no declared reason. Supervisors only."""
+
+    permission_classes = [IsAuthenticated, IsSupervisor]
+
+    def get(self, request):
+        _known(request, {"workstation", "date", "date_from", "date_to"})
+        params = request.query_params
+        return Response(unexplained_queue(
+            station_id=params.get("workstation") or None,
+            day=params.get("date"),
+            date_from=params.get("date_from"),
+            date_to=params.get("date_to"),
+        ))
 
 
 class JobRunView(_Read):
