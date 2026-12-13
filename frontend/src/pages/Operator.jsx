@@ -668,8 +668,10 @@ export default function Operator() {
       const body = await api.workstationTimeline(station.id)
       const gap = promptGap(body, clock.now().getTime())
       if (gap) setGapPrompt(gap)
-    } catch {
-      // The prompt is optional. A failed read must not block production.
+    } catch (error) {
+      // The prompt is optional. A failed read must not block production, but it
+      // must be visible.
+      console.warn('The idle gap prompt could not read the timeline.', error)
     }
   }
 

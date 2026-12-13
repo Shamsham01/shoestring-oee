@@ -109,7 +109,7 @@ def workstation_timeline(station_id, day: date, *, now=None,
     day_end = datetime.combine(day + timedelta(days=1), time(0), tzinfo=zone).astimezone(UTC)
 
     status, calendar = _calendar(station, day_start - _LOOKAHEAD, day_end + _LOOKAHEAD)
-    runs = _shift_runs(calendar)
+    runs = _shift_runs(calendar, zone)
     shifts = [run for run in runs if day_start <= run["start"] < day_end]
     # A shift that started the day before belongs to that day's timeline.
     window_start = max([day_start, *[run["end"] for run in runs
@@ -168,8 +168,13 @@ def _calendar(station, start, end):
     return "ok", rows
 
 
-def _shift_runs(calendar):
-    """Contiguous calendar runs of one shift."""
+def _shift_runs(calendar, zone):
+    """Contiguous calendar runs of one shift, one run per occurrence.
+
+    A shift that runs the whole day (start equals end) is contiguous with the
+    next day's occurrence. A run longer than a site-local day is cut at each
+    local-day length so every occurrence is its own run.
+    """
 
     runs = []
     for row in calendar:
@@ -181,7 +186,17 @@ def _shift_runs(calendar):
             continue
         runs.append({"shift_id": row["shift_id"], "name": row["shift_name"],
                      "start": row["start"], "end": row["end"]})
-    return runs
+    out = []
+    for run in runs:
+        start = run["start"]
+        while True:
+            cut = (start.astimezone(zone) + timedelta(days=1)).astimezone(UTC)
+            if run["end"] <= cut:
+                out.append({**run, "start": start})
+                break
+            out.append({**run, "start": start, "end": cut})
+            start = cut
+    return out
 
 
 def _calendar_at(calendar, moment):

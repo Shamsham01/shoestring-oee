@@ -199,3 +199,27 @@ def test_idle_reason_api_and_replay(api_client, make_user, job, station, reasons
     assert_error(api_client.post(url, {"workstation": str(station.id), "parts": []},
                                  format="json", HTTP_IDEMPOTENCY_KEY="idle-key-0002"),
                  400, "validation_error")
+
+
+def test_all_day_shift_timeline_has_a_day_window_and_the_first_gap(site, job, make_user):
+    """A shift whose start equals its end runs back to back every day.
+
+    Each day is its own occurrence. The day window must stay on that day and the idle
+    time before the first job must be a gap the start prompt can show.
+    """
+
+    station = Station.objects.create(site=site, code="ST-24H", name="All day bench")
+    shift = _shift(site, "All day", time(0, 0), time(0, 0))
+    _assign(site, shift, "All day")
+    operator = Actor(make_user("allday-op", "operator"))
+    now = datetime(2026, 6, 2, 14, 30, tzinfo=UTC)
+    start_job(actor=operator, idempotency_key=key(), job_id=job.id, station_id=station.id,
+              occurred_at=now, now=now)
+    body = workstation_timeline(station.id, DAY, now=now + timedelta(seconds=1))
+    assert body["window"] == {"start": "2026-06-02T00:00:00Z", "end": "2026-06-03T00:00:00Z"}
+    assert len(body["shifts"]) == 1
+    (gap,) = body["gaps"]
+    assert gap["start"] == "2026-06-02T00:00:00Z"
+    assert gap["end"] == "2026-06-02T14:30:00Z"
+    assert gap["above_threshold"] is True
+    assert gap["unexplained_seconds"] == 14 * 3600 + 30 * 60
