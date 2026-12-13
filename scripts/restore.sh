@@ -23,7 +23,7 @@ if [ -f "$dump.sha256" ]; then
 fi
 
 echo "Stopping application containers..."
-docker compose stop frontend backend
+docker compose stop frontend backend alerts
 
 echo "Recreating database..."
 docker compose exec -T db sh -c '

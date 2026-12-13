@@ -1239,6 +1239,10 @@ export default function Operator() {
         gap={gapPrompt}
         workstationId={station?.id}
         operatorOnly={operatorOnly}
+        onDefer={() => {
+          // Tell the area's supervisors now. Alerts are optional and never block production.
+          if (station?.id) api.deferIdleGap(station.id).catch(() => {})
+        }}
         onClose={() => setGapPrompt(null)}
       />
       <LossReasonDialog

@@ -67,14 +67,24 @@ class UnexplainedIdleView(_Read):
     permission_classes = [IsAuthenticated, IsSupervisor]
 
     def get(self, request):
-        _known(request, {"workstation", "date", "date_from", "date_to"})
+        from apps.notifications.scope import queue_scope
+
+        _known(request, {"workstation", "date", "date_from", "date_to", "scope"})
         params = request.query_params
-        return Response(unexplained_queue(
+        scope = params.get("scope") or "mine"
+        if scope not in ("mine", "all"):
+            raise ApiError("scope must be mine or all.", code="validation_error",
+                           status_code=400, details={"field": "scope"})
+        station_ids, info = queue_scope(request.user, scope)
+        body = unexplained_queue(
             station_id=params.get("workstation") or None,
             day=params.get("date"),
             date_from=params.get("date_from"),
             date_to=params.get("date_to"),
-        ))
+            station_ids=station_ids,
+        )
+        body["scope"] = info
+        return Response(body)
 
 
 class JobRunView(_Read):

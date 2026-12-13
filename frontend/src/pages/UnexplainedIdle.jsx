@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Form, Table } from 'react-bootstrap'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, pageRows } from '../api/client'
@@ -17,18 +17,39 @@ function hoursLabel(seconds) {
 /** Supervisor queue: planned idle time above the threshold that nobody has explained. */
 export default function UnexplainedIdle() {
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState({ workstation: '', date_from: '', date_to: '' })
-  const [applied, setApplied] = useState({})
+  const [params] = useSearchParams()
+  const linked = {
+    workstation: params.get('workstation') || '',
+    date_from: params.get('date') || '',
+    date_to: params.get('date') || '',
+  }
+  const [draft, setDraft] = useState(linked)
+  const [applied, setApplied] = useState(() => {
+    const first = {}
+    for (const [key, value] of Object.entries(linked)) if (value) first[key] = value
+    return first
+  })
+  const [scope, setScope] = useState(params.get('scope') === 'all' ? 'all' : 'mine')
   const [open, setOpen] = useState(null)
+  const [focusGap, setFocusGap] = useState(params.get('gap') || '')
 
   const stations = useQuery({
     queryKey: ['stations', 'summary'],
     queryFn: ({ signal }) => api.stations({ page_size: 100 }, signal),
   })
   const queue = useQuery({
-    queryKey: ['unexplained-idle', applied],
-    queryFn: ({ signal }) => api.unexplainedIdle(applied, signal),
+    queryKey: ['unexplained-idle', applied, scope],
+    queryFn: ({ signal }) => api.unexplainedIdle(
+      scope === 'all' ? { ...applied, scope } : applied, signal),
   })
+
+  // A notification links here with ?gap=<start>: open that gap's dialog once.
+  useEffect(() => {
+    if (!focusGap || !queue.data) return
+    const row = (queue.data.results ?? []).find((item) => item.start === focusGap)
+    if (row) setOpen(row)
+    setFocusGap('')
+  }, [focusGap, queue.data])
 
   function apply(event) {
     event.preventDefault()
@@ -79,8 +100,19 @@ export default function UnexplainedIdle() {
             onChange={(event) => setDraft({ ...draft, date_to: event.target.value })}
           />
         </Form.Group>
+        <Form.Check
+          type="switch"
+          id="unexplained-scope"
+          label="Show all areas"
+          checked={scope === 'all'}
+          onChange={(event) => setScope(event.target.checked ? 'all' : 'mine')}
+        />
         <Button type="submit">Apply</Button>
       </Form>
+      {body?.scope?.hint && <p className="text-secondary" data-testid="unexplained-scope-hint">{body.scope.hint}</p>}
+      {body?.scope?.applied === 'mine' && (
+        <p className="text-secondary mb-2">Showing the areas you supervise or manage.</p>
+      )}
       {queue.error && <ErrorAlert error={queue.error} />}
       {queue.isPending && <Loading label="Loading idle time" />}
       {body && (

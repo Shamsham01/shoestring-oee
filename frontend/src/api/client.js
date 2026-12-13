@@ -241,6 +241,20 @@ export const api = {
   workstationTimeline: (workstation, date, signal) => request(
     query(`/oee/workstations/${workstation}/timeline/`, date ? { date } : {}), { signal },
   ),
+  notifications: (signal) => request('/notifications/', { signal }),
+  readNotification: (id) => request(`/notifications/${id}/read/`, { method: 'POST' }),
+  readAllNotifications: () => request('/notifications/read-all/', { method: 'POST' }),
+  notificationAttention: (signal) => request('/notifications/attention/', { signal }),
+  deferIdleGap: (workstation) => request('/production/idle-gap/defer/', {
+    method: 'POST', body: { workstation },
+  }),
+  ownership: (signal) => request('/organisation/ownership/', { signal }),
+  setDepartmentManager: (id, manager) => request(`/organisation/ownership/departments/${id}/`, {
+    method: 'PATCH', body: { manager },
+  }),
+  setAreaSupervisors: (id, supervisors) => request(`/organisation/ownership/areas/${id}/`, {
+    method: 'PATCH', body: { supervisors },
+  }),
   unexplainedIdle: (params, signal) => request(query('/interruptions/unexplained/', params), { signal }),
   dashboardOverview: (params, signal) => request(query('/dashboards/overview/', params), { signal }),
   dashboardFilterOptions: (signal) => request('/dashboards/filter-options/', { signal }),

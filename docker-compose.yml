@@ -113,6 +113,36 @@ services:
     networks: [internal]
     <<: *hardening
 
+  # Idle-gap alerts: detects unexplained idle time every IDLE_ALERT_INTERVAL_SECONDS,
+  # notifies Area Supervisors, escalates to the Department Manager at shift end, and
+  # resolves alerts once a reason is declared. In-app only; it sends no email.
+  alerts:
+    build: ./backend
+    image: shoestring-oee-backend:${IMAGE_TAG:-dev}
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["alerts"]
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+      DJANGO_DEBUG: "false"
+      DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
+      IDLE_ALERT_INTERVAL_SECONDS: ${IDLE_ALERT_INTERVAL_SECONDS:-60}
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${POSTGRES_DB:-shoestring_oee}
+      POSTGRES_USER: ${DB_APP_USER:-shoestring_app}
+      POSTGRES_PASSWORD: ${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env (scripts/generate-env.sh --upgrade)}
+    healthcheck:
+      # The loop touches this file after every successful pass.
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/alerts-heartbeat') < 600 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    networks: [internal]
+    <<: *hardening
+
   frontend:
     build: ./frontend
     image: shoestring-oee-frontend:${IMAGE_TAG:-dev}

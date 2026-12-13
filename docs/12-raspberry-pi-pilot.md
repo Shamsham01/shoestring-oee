@@ -212,3 +212,7 @@ Certificate files and the rest of the steps are in [08 §2.4](08-admin-configura
 ## What was not checked
 
 A physical Raspberry Pi was not used for the checks in this document. Docker Compose v5.8.0 was not the version on the machine that ran the repository checks. Target Learning and OEE were not started. There is still no way to correct a quality record. The site operator later reported a hardware desk test; that report is recorded in [15](15-remaining-development-roadmap.md) and is not a result of these steps or of CI. A physical barcode scanner remains not tested.
+
+## Idle-gap alerts service
+
+From the supervisor-alerts release the stack has one more long-running container, `alerts`. It uses the backend image and the same runtime database role, checks for unexplained idle gaps every 60 seconds, and writes in-app notifications. `docker-compose.pi.yml` caps it at 160 MB. No new `.env` value is needed; `IDLE_ALERT_INTERVAL_SECONDS` is optional (default 60). Update with `git pull && docker compose up -d --build`; check it with `docker compose ps alerts` (healthy) and `docker compose logs --tail 5 alerts`.

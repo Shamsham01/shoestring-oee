@@ -7,6 +7,7 @@ import CalendarAdmin from './pages/CalendarAdmin'
 import Orders from './pages/Orders'
 import UnexplainedIdle from './pages/UnexplainedIdle'
 import SiteSetup from './pages/SiteSetup'
+import Ownership from './pages/Ownership'
 import Dashboard from './pages/Dashboard'
 import DashboardRecords from './pages/DashboardRecords'
 import Home from './pages/Home'
@@ -36,6 +37,7 @@ export default function App() {
         <Route path="admin/orders" element={<RequireAuth roles={AREA_ROLES.production}><Orders /></RequireAuth>} />
         <Route path="admin/calendar" element={<RequireAuth roles={AREA_ROLES.admin}><CalendarAdmin /></RequireAuth>} />
         <Route path="admin" element={<RequireAuth roles={AREA_ROLES.admin}><Admin /></RequireAuth>} />
+        <Route path="admin/ownership" element={<RequireAuth roles={AREA_ROLES.admin}><Ownership /></RequireAuth>} />
         <Route path="admin/setup" element={<RequireAuth roles={AREA_ROLES.admin}><SiteSetup /></RequireAuth>} />
         <Route path="*" element={<NotFound />} />
       </Route>

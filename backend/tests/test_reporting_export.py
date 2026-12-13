@@ -229,4 +229,4 @@ def test_published_compose_has_no_mqtt_or_grafana():
         line[2:-1] for line in pi
         if line.startswith("  ") and not line.startswith("   ") and line.endswith(":")
     ]
-    assert services == ["db", "db-init", "migrate", "backend", "frontend"]
+    assert services == ["db", "db-init", "migrate", "backend", "alerts", "frontend"]

@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { AREA_ROLES, ROLES, adminEntryPath, hasAnyRole } from '../auth/roles'
 import { initials, primaryRole, roleLabels } from '../shell/user'
 import { IconAdmin, IconDashboard, IconMenu, IconOperator, IconSearch, IconTv } from './icons'
+import NotificationBell from './NotificationBell'
 import ThemeToggle from './ThemeToggle'
 import Wordmark from './Wordmark'
 
@@ -103,6 +104,7 @@ export default function AppHeader({
                 <span className="visually-hidden">All roles: {roles.join(', ')}</span>
               )}
             </span>
+            <NotificationBell />
             <ThemeToggle />
             <button type="button" className="ss-logout" onClick={handleLogout} disabled={logout.isPending}>
               Log out

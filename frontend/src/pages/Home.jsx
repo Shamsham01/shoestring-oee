@@ -7,6 +7,7 @@ import { AREA_ROLES, ROLES, hasAnyRole } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
+import NeedsAttention from '../home/NeedsAttention'
 import PerformanceHome from '../home/PerformanceHome'
 
 const AREAS = [
@@ -39,6 +40,7 @@ export default function Home() {
   if (hasAnyRole(user, [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR])) {
     return (
       <div className="screen-fit home-shell" data-testid="screen-fit">
+        <NeedsAttention />
         <PerformanceHome />
         <HealthBadge />
       </div>

@@ -47,5 +47,8 @@ services:
       GUNICORN_WORKERS: "1"
       GUNICORN_THREADS: "2"
 
+  alerts:
+    mem_limit: 160m
+
   frontend:
     mem_limit: 64m
