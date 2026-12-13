@@ -416,6 +416,10 @@ class LocationMessage(models.Model):
     image_width = models.PositiveIntegerField(null=True, blank=True)
     image_height = models.PositiveIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    # Structured @mentions: the users named with @username in the body.
+    mentions = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True,
+                                      related_name="location_mentions")
+    edited_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

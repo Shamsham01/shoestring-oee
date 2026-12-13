@@ -181,3 +181,7 @@ The operator screen does not show labour minutes or costs. It does not turn a mi
 Also not on this screen: changing the planned quantity, sensors, two jobs running at once, or a way to correct a quality record. A scan of a job number selects it and does not start it. A scan of an item or an order can create a job and start it. **My schedule** is not built automatically, and it does not start, suspend, or complete a job by itself.
 
 Supervisors create jobs, products, workstations and pause reasons as described in [08](08-admin-configuration-guide.md).
+
+## Mentioning someone in location chat
+
+In the Chat tab, type @ and the first letters of a person's name, then pick them from the list (or press Enter for the first match). They get a notification in the bell at the top of the screen. Opening it shows that workstation's chat with your message highlighted. Mentioning yourself does nothing, and editing a note never notifies the same person twice.
