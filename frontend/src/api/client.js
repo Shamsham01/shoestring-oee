@@ -238,6 +238,9 @@ export const api = {
     }
     return request(query('/dashboards/live/', params || {}), { signal })
   },
+  workstationTimeline: (workstation, date, signal) => request(
+    query(`/oee/workstations/${workstation}/timeline/`, date ? { date } : {}), { signal },
+  ),
   dashboardOverview: (params, signal) => request(query('/dashboards/overview/', params), { signal }),
   dashboardFilterOptions: (signal) => request('/dashboards/filter-options/', { signal }),
   andonViews: (signal) => request('/andon-views/', { signal }),
