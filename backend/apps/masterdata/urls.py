@@ -16,5 +16,10 @@ urlpatterns = [
     path("organisation/workstations/<uuid:station_id>/",
          views.WorkstationOrganisationDetailView.as_view(),
          name="organisation-workstation-detail"),
+    path("organisation/ownership/", views.OwnershipView.as_view(), name="organisation-ownership"),
+    path("organisation/ownership/departments/<uuid:row_id>/",
+         views.DepartmentOwnershipView.as_view(), name="organisation-ownership-department"),
+    path("organisation/ownership/areas/<uuid:row_id>/",
+         views.AreaOwnershipView.as_view(), name="organisation-ownership-area"),
     path("organisation/tree/", views.OrganisationTreeView.as_view(), name="organisation-tree"),
 ]

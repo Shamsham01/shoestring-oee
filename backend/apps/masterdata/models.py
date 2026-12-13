@@ -8,6 +8,7 @@ so identifiers stay stable across export, restore and future multi-device setups
 import uuid
 import zoneinfo
 
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -108,6 +109,12 @@ class SiteScopedModel(MasterDataModel):
 
 
 class Department(SiteScopedModel):
+    manager = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="managed_departments", verbose_name="department manager",
+        help_text="Gets unexplained idle-time alerts for every area in this department "
+                  "when the area has no supervisor, and escalations at the end of the shift.")
+
     class Meta(SiteScopedModel.Meta):
         verbose_name = "department"
         constraints = [models.UniqueConstraint(fields=["site", "code"],
@@ -116,6 +123,10 @@ class Department(SiteScopedModel):
 
 class AssemblyCell(SiteScopedModel):
     department = models.ForeignKey(Department, on_delete=models.PROTECT, null=True, blank=True)
+    supervisors = models.ManyToManyField(
+        settings.AUTH_USER_MODEL, blank=True, related_name="supervised_areas",
+        verbose_name="area supervisors",
+        help_text="Get in-app alerts for unexplained idle time at this area's workstations.")
 
     class Meta(SiteScopedModel.Meta):
         verbose_name = "assembly area"

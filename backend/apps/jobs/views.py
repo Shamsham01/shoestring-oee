@@ -789,6 +789,9 @@ class StartView(_CommandView):
             actor=_actor(request), idempotency_key=_key(request), job_id=fields["job"],
             station_id=fields["station"], trigger=fields["trigger"],
             occurred_at=fields.get("occurred_at"))
+        from apps.notifications.idle_alerts import refresh_station
+
+        refresh_station(fields["station"])
         return _command_response(result)
 
 
@@ -898,6 +901,9 @@ class IdleReasonView(_CommandView):
         body = declare_idle_reasons(
             actor=_actor(request), idempotency_key=_key(request),
             station_id=data.get("workstation"), parts=data.get("parts"))
+        from apps.notifications.idle_alerts import refresh_station
+
+        refresh_station(body["workstation"])
         response = Response(body, status=201 if body["created"] else 200)
         if not body["created"]:
             response["Idempotent-Replayed"] = "true"

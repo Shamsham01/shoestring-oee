@@ -8,6 +8,7 @@ export const ADMIN_NAV = [
     roles: AREA_ROLES.admin,
     items: [
       { label: 'Site organisation', to: '/admin/setup', icon: 'building' },
+      { label: 'Supervisors and managers', to: '/admin/ownership', icon: 'users' },
       { label: 'Assembly areas', href: '/django-admin/masterdata/assemblycell/', icon: 'grid' },
       { label: 'Departments', href: '/django-admin/masterdata/department/', icon: 'building' },
       { label: 'Operations', href: '/django-admin/masterdata/operation/', icon: 'list' },
@@ -76,6 +77,11 @@ const CRUMB_BY_PATH = {
     { label: 'Administration' },
     { label: 'Product catalogue' },
     { label: 'Shift calendar' },
+  ],
+  '/admin/ownership': [
+    { label: 'Administration' },
+    { label: 'Master data' },
+    { label: 'Supervisors and managers' },
   ],
   '/reporting/labour': [
     { label: 'Reporting' },

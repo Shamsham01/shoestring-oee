@@ -8,6 +8,13 @@ case "${1:-}" in
         python manage.py apply_db_privileges
         exit 0
         ;;
+    alerts)
+        # Idle-gap alert loop (docs/07 R12). Same runtime role as the API.
+        if [ "${DJANGO_ALLOW_PRIVILEGED_DB_ROLE:-false}" != "true" ]; then
+            python manage.py check_db_role
+        fi
+        exec python manage.py detect_idle_alerts --loop "${IDLE_ALERT_INTERVAL_SECONDS:-60}"
+        ;;
     gunicorn)
         if [ "${DJANGO_ALLOW_PRIVILEGED_DB_ROLE:-false}" != "true" ]; then
             python manage.py check_db_role

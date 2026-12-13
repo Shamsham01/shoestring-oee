@@ -13,7 +13,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import IsProduction, IsSupervisor
+from apps.accounts.permissions import IsAdministrator, IsProduction, IsSupervisor
 from apps.catalogue.services import installation_site
 from apps.core.errors import ApiError
 from apps.masterdata.hierarchy import area_payload, workstation_payload
@@ -254,3 +254,101 @@ class OrganisationTreeView(_Hierarchy):
 
 def _ref(row):
     return {"id": row.id, "code": row.code, "name": row.name}
+
+
+def _user_ref(user):
+    if user is None:
+        return None
+    return {"id": user.pk, "username": user.get_username(),
+            "display_name": user.get_full_name() or user.get_username()}
+
+
+def _eligible_map():
+    from apps.notifications.scope import eligible_users
+
+    return {user.pk: user for user in eligible_users()}
+
+
+class _Ownership(APIView):
+    """Administrators assign Department Managers and Area Supervisors."""
+
+    permission_classes = [IsAuthenticated, IsAdministrator]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        installation_site()
+
+
+def _department_owner(row):
+    return {**_ref(row), "is_active": row.is_active, "manager": _user_ref(row.manager)}
+
+
+def _area_owner(row):
+    return {**_ref(row), "is_active": row.is_active, "department": row.department_id,
+            "supervisors": [_user_ref(u) for u in row.supervisors.order_by("username")]}
+
+
+class OwnershipView(_Ownership):
+    @extend_schema(summary="Department Managers and Area Supervisors", responses={200: dict})
+    def get(self, request):
+        site = installation_site()
+        departments = Department.objects.filter(site=site).select_related("manager")
+        areas = (AssemblyCell.objects.filter(site=site).select_related("department")
+                 .prefetch_related("supervisors"))
+        return Response({
+            "departments": [_department_owner(row) for row in departments.order_by("code")],
+            "areas": [_area_owner(row) for row in areas.order_by("code")],
+            "eligible_users": [_user_ref(u) for u in _eligible_map().values()],
+        })
+
+
+class DepartmentOwnershipView(_Ownership):
+    @extend_schema(summary="Set a department's manager", request=None, responses={200: dict})
+    def patch(self, request, row_id):
+        data = _body(request, {"manager"})
+        row = Department.objects.filter(pk=row_id).first()
+        if row is None:
+            raise ApiError("Unknown record.", code="not_found", status_code=404)
+        value = data.get("manager")
+        if value in (None, ""):
+            row.manager = None
+        else:
+            user = _eligible_map().get(_user_id(value))
+            if user is None:
+                raise ApiError("A Department Manager must be an active supervisor or "
+                               "administrator.", code="validation_error", status_code=400,
+                               details={"field": "manager"})
+            row.manager = user
+        row.save(update_fields=["manager", "updated_at"])
+        return Response(_department_owner(row))
+
+
+class AreaOwnershipView(_Ownership):
+    @extend_schema(summary="Set an area's supervisors", request=None, responses={200: dict})
+    def patch(self, request, row_id):
+        data = _body(request, {"supervisors"})
+        row = AssemblyCell.objects.filter(pk=row_id).first()
+        if row is None:
+            raise ApiError("Unknown record.", code="not_found", status_code=404)
+        values = data.get("supervisors")
+        if not isinstance(values, list):
+            raise ApiError("supervisors must be a list of user ids.", code="validation_error",
+                           status_code=400, details={"field": "supervisors"})
+        eligible = _eligible_map()
+        users = []
+        for value in values:
+            user = eligible.get(_user_id(value))
+            if user is None:
+                raise ApiError("An Area Supervisor must be an active supervisor or "
+                               "administrator.", code="validation_error", status_code=400,
+                               details={"field": "supervisors"})
+            users.append(user)
+        row.supervisors.set(users)
+        return Response(_area_owner(row))
+
+
+def _user_id(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None

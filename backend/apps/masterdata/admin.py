@@ -26,14 +26,31 @@ class SiteAdmin(admin.ModelAdmin):
     )
 
 
+def _eligible():
+    from apps.notifications.scope import eligible_users
+
+    return eligible_users()
+
+
 @admin.register(models.Department)
 class DepartmentAdmin(SiteScopedAdmin):
-    pass
+    list_display = ("code", "name", "manager", "site", "is_active")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "manager":
+            kwargs["queryset"] = _eligible()
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 @admin.register(models.AssemblyCell)
 class AssemblyCellAdmin(SiteScopedAdmin):
     list_display = ("code", "name", "department", "site", "is_active")
+    filter_horizontal = ("supervisors",)
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        if db_field.name == "supervisors":
+            kwargs["queryset"] = _eligible()
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
 
 
 for model in (models.ProductFamily, models.Operation):

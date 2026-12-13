@@ -32,7 +32,7 @@ def _day(value, field, default):
 
 
 def unexplained_queue(*, station_id=None, day=None, date_from=None, date_to=None,
-                      now=None) -> dict:
+                      now=None, station_ids=None) -> dict:
     """Unexplained idle gaps, newest first. The day argument is shorthand for one date."""
 
     as_of = now or timezone.now()
@@ -58,6 +58,8 @@ def unexplained_queue(*, station_id=None, day=None, date_from=None, date_to=None
                        details={"field": "date_to"})
 
     stations = Station.objects.filter(site=site, is_active=True).order_by("code")
+    if station_ids is not None:
+        stations = stations.filter(pk__in=list(station_ids))
     if station_id:
         stations = stations.filter(pk=station_id)
         if not stations.exists():

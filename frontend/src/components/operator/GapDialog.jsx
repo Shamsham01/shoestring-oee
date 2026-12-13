@@ -10,7 +10,9 @@ import { freeIntervals, localClock } from './shiftTimelineModel'
 const MINUTE = 60000
 
 /** "What happened in the last 58 min?" One idle gap, split across one or more reasons. */
-export default function GapDialog({ gap, workstationId, operatorOnly = true, past = false, onClose, onSaved }) {
+export default function GapDialog({
+  gap, workstationId, operatorOnly = true, past = false, onClose, onSaved, onDefer,
+}) {
   const titleId = useId()
   const queryClient = useQueryClient()
   const free = useMemo(() => (gap ? freeIntervals(gap) : []), [gap])
@@ -75,6 +77,8 @@ export default function GapDialog({ gap, workstationId, operatorOnly = true, pas
       })
       queryClient.invalidateQueries({ queryKey: ['workstation-analytics'] })
       queryClient.invalidateQueries({ queryKey: ['unexplained-idle'] })
+      queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      queryClient.invalidateQueries({ queryKey: ['notifications-attention'] })
       onSaved?.()
       onClose?.()
     } catch (failure) {
@@ -122,7 +126,7 @@ export default function GapDialog({ gap, workstationId, operatorOnly = true, pas
         {error && <ErrorAlert error={error} />}
         <div className="ws-gap-actions">
           <Button variant="outline-secondary" onClick={split} disabled={busy}>Split time</Button>
-          <Button variant="outline-secondary" onClick={onClose} disabled={busy}>Declare later</Button>
+          <Button variant="outline-secondary" onClick={() => { onDefer?.(); onClose?.() }} disabled={busy}>Declare later</Button>
           <Button variant="primary" onClick={save} disabled={busy || !target}>Save reasons</Button>
         </div>
       </div>
