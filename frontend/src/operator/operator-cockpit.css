@@ -1745,3 +1745,38 @@
     min-block-size: 48px;
   }
 }
+/* Phones (~400px Android): four OEE tiles side by side leave each tile too
+   narrow, so the figures (e.g. 146.4%) and labels (PERFORMANCE) spill past
+   the tile edges. Use a 2x2 grid and let labels and captions wrap. Desktop
+   and tablet layouts above 480px are unchanged. */
+@media (max-width: 480px) {
+  .op-cockpit-oee {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .op-cockpit-oee-cell {
+    min-width: 0;
+  }
+
+  .op-cockpit-oee-label {
+    font-size: clamp(9px, 2.8vw, 11px);
+    letter-spacing: 0.03em;
+    overflow-wrap: anywhere;
+  }
+
+  .op-cockpit-oee-value {
+    font-size: clamp(16px, 5.4vw, var(--ss-kpi-secondary));
+    font-variant-numeric: tabular-nums;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .op-cockpit-oee-cell.is-oee .op-cockpit-oee-value {
+    font-size: clamp(18px, 6vw, var(--ss-kpi-size));
+  }
+
+  .op-cockpit-oee-caption {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
