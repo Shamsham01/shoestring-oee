@@ -250,7 +250,19 @@ export async function startJob(page) {
   if (await dialog.isVisible()) {
     await page.locator('dialog').getByRole('button', { name: /^Start / }).click()
   }
+  await declareGapLater(page)
   await expect(pause).toBeEnabled()
+}
+
+// Starting after more than the idle threshold asks what happened (GapDialog). The
+// prompt is part of the product, and it covers the screen, so the shared helper
+// answers "Declare later" when it appears. The idle-gap spec covers the prompt itself.
+export async function declareGapLater(page) {
+  const dialog = page.getByTestId('gap-dialog')
+  const shown = await dialog.waitFor({ state: 'visible', timeout: 2_500 }).then(() => true, () => false)
+  if (!shown) return
+  await dialog.getByRole('button', { name: 'Declare later' }).click()
+  await expect(dialog).toBeHidden()
 }
 
 export async function saveQuantity(page, digits, { method = 'ADDITIONAL', confirm = false } = {}) {
