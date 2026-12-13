@@ -23,6 +23,7 @@ from apps.oee.filters import (
 )
 from apps.oee.operator import operator_panel
 from apps.oee.overview import OVERVIEW_PERIODS, overview
+from apps.oee.timeline import get_station, parse_day, workstation_timeline
 
 _MAX_INTERVAL = timedelta(days=366)
 
@@ -47,6 +48,16 @@ class WorkstationPeriodView(_Read):
             raise ApiError("The period is longer than 366 days.", code="validation_error",
                            status_code=400, details={"field": "end"})
         return Response(workstation_period(station_id, start, end))
+
+
+class WorkstationTimelineView(_Read):
+    """One site-local day at one workstation, split by shift. Idle gaps are derived."""
+
+    def get(self, request, station_id):
+        _known(request, {"date"})
+        station = get_station(station_id)
+        day = parse_day(request.query_params.get("date"), station)
+        return Response(workstation_timeline(station.id, day))
 
 
 class JobRunView(_Read):
