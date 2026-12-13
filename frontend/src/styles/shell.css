@@ -333,7 +333,7 @@
 @media (min-width: 1100px) and (min-height: 700px) {
   .ss-main:has(> .operator.operator-cockpit-mode),
   .ss-main:has(> .operator.operator-anchored),
-  .ss-main:has(> .screen-fit) {
+  .ss-main:has(> .screen-fit:not(.ov-page):not(.home-shell)) {
     overflow: hidden;
   }
 }

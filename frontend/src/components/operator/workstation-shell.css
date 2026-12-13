@@ -899,12 +899,24 @@
     gap: 0.75rem;
   }
 
+  .ov-page.screen-fit,
+  .home-shell.screen-fit {
+    flex: none;
+    min-height: auto;
+    height: auto;
+  }
+
   .ov-fit-body {
     flex: 1;
     min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(18rem, 0.9fr);
     gap: 0.75rem;
+  }
+
+  .ov-page.screen-fit .ov-fit-body {
+    flex: none;
+    min-height: auto;
   }
 
   .records-scroll,
@@ -934,11 +946,21 @@
     gap: var(--ss-gap);
   }
 
+  .home-shell.screen-fit .home-page {
+    flex: none;
+    min-height: auto;
+  }
+
   .home-fit-body {
     flex: 1;
     display: grid;
     align-content: start;
     gap: 0.75rem;
+  }
+
+  .home-shell.screen-fit .home-fit-body {
+    flex: none;
+    min-height: auto;
   }
 
   .home-shell .home-table-wrap {
