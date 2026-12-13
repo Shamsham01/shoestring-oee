@@ -10,6 +10,7 @@ import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { quantityWithUnit, unitLabel } from '../lib/uom'
+import { randomId } from '../lib/uuid'
 import ScheduleImport from './ScheduleImport'
 import SplitJobModal from './SplitJobModal'
 import TransferJobModal from './TransferJobModal'
@@ -54,7 +55,7 @@ function CreateOrderModal({ show, onHide, products, onCreated }) {
 
   const create = useMutation({
     mutationFn: () => {
-      if (!idemKey.current) idemKey.current = crypto.randomUUID()
+      if (!idemKey.current) idemKey.current = randomId()
       const planned = Number.parseInt(form.planned_quantity, 10)
       const priority = Number.parseInt(form.priority, 10)
       return api.createOrder({
@@ -200,7 +201,7 @@ function RevisePlanForm({ order, onRevised }) {
 
   const revise = useMutation({
     mutationFn: () => {
-      if (!idemKey.current) idemKey.current = crypto.randomUUID()
+      if (!idemKey.current) idemKey.current = randomId()
       return api.reviseOrderPlan(order.id, {
         quantity: Number.parseInt(quantity, 10),
         reason: reason.trim(),

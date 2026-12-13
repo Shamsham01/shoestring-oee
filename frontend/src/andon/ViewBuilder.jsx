@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import ErrorAlert from '../components/ErrorAlert'
+import { copyText } from '../lib/clipboard'
 
 const DEFAULT_OPTIONS = {
   show_oee_breakdown: true,
@@ -105,10 +106,10 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
     const slug = form.slug || initial?.slug
     if (!slug) return
     const url = `${window.location.origin}/tv/${slug}?kiosk=1`
-    try {
-      await navigator.clipboard.writeText(url)
+    if (await copyText(url)) {
       setCopyNote('Kiosk URL copied')
-    } catch {
+    } else {
+      // Copying is blocked; show the URL so it can be copied by hand.
       setCopyNote(url)
     }
   }
