@@ -43,6 +43,8 @@ urlpatterns = [
     path("production/pause/", views.PauseView.as_view(), name="production-pause"),
     path("production/pause-reason/", views.PauseReasonView.as_view(),
          name="production-pause-reason"),
+    path("production/idle-reason/", views.IdleReasonView.as_view(),
+         name="production-idle-reason"),
     path("production/resume/", views.ResumeView.as_view(), name="production-resume"),
     path("production/suspend/", views.SuspendView.as_view(), name="production-suspend"),
     path("production/quantity/", views.QuantityView.as_view(), name="production-quantity"),

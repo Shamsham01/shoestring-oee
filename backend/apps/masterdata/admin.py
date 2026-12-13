@@ -21,6 +21,7 @@ class SiteAdmin(admin.ModelAdmin):
     search_fields = ("code", "name")
     fieldsets = (
         (None, {"fields": ("code", "name", "time_zone", "is_active")}),
+        ("Idle gaps", {"fields": ("idle_gap_threshold_minutes",)}),
         ("Labour cost", {"description": _COST_HELP, "fields": ("labour_cost_per_hour",)}),
     )
 
@@ -61,6 +62,10 @@ class StationAdmin(SiteScopedAdmin):
             "is not known. Do not enter 0. Use 0.5 when one person tends more than one "
             "machine.",
             "fields": ("standard_manning",),
+        }),
+        ("Idle gaps", {
+            "description": "Blank uses the site threshold (5 minutes by default).",
+            "fields": ("idle_gap_threshold_minutes",),
         }),
     )
 

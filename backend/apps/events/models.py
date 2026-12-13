@@ -76,6 +76,9 @@ class EventType(models.TextChoices):
     # the row has no production session id.
     REWORK_TIME_STARTED = "REWORK_TIME_STARTED"
     REWORK_TIME_ENDED = "REWORK_TIME_ENDED"
+    # Reasons for idle time: planned production with no session at a workstation.
+    # No job and no session. The parts are in payload.parts and in GapDeclaration.
+    IDLE_REASON_SET = "IDLE_REASON_SET"
 
 
 class EventSource(models.TextChoices):

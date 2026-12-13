@@ -129,3 +129,47 @@ export function timelineLanes(body) {
     }
   }).filter(Boolean)
 }
+
+function localIso(time, offsetMinutes) {
+  return new Date(time + offsetMinutes * 60000).toISOString().slice(0, 16)
+}
+
+/** The parts of an idle gap that nobody has declared yet, in milliseconds. */
+export function freeIntervals(gap) {
+  const start = ms(gap?.start)
+  const end = ms(gap?.end)
+  if (start == null || end == null || end <= start) return []
+  const offset = offsetOf(gap.local_start)
+  const taken = (gap.declarations || [])
+    .map((row) => [ms(row.start), ms(row.end)])
+    .filter(([a, b]) => a != null && b != null)
+    .sort((left, right) => left[0] - right[0])
+  const out = []
+  let cursor = start
+  for (const [a, b] of taken) {
+    if (b <= cursor || a >= end) continue
+    if (a > cursor) out.push([cursor, a])
+    cursor = Math.max(cursor, b)
+  }
+  if (cursor < end) out.push([cursor, end])
+  return out
+    .filter(([a, b]) => b - a >= 60000)
+    .map(([a, b]) => ({ start: a, end: b, ms: b - a, localStart: localIso(a, offset), localEnd: localIso(b, offset) }))
+}
+
+/** The unexplained gap above the threshold that ended just now, if any. */
+export function promptGap(body, nowMs, withinMs = 10 * 60000) {
+  const gaps = (body?.gaps || []).filter(
+    (gap) => gap.above_threshold && gap.unexplained_seconds >= 60,
+  )
+  const last = gaps[gaps.length - 1]
+  if (!last) return null
+  const end = ms(last.end)
+  if (end == null || Math.abs(nowMs - end) > withinMs) return null
+  return last
+}
+
+export function gapFor(body, segment) {
+  const at = ms(segment?.start)
+  return (body?.gaps || []).find((gap) => ms(gap.start) <= at && at < ms(gap.end)) || null
+}

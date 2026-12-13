@@ -19,6 +19,7 @@ from apps.jobs.interruptions import counts_as_immediate_availability_loss
 from apps.jobs.models import JobState, PauseInterval, ProductionJob, ProductionSession
 from apps.jobs.projector import SERVICE_ACTOR
 from apps.masterdata.models import Station
+from apps.oee.idle import idle_loss_pauses
 from apps.participation.models import ParticipationInterval
 from apps.quality.models import JobQuality
 from apps.quality.projector import QUALITY_EVENTS
@@ -82,11 +83,15 @@ def workstation_parts(station_id, start, end, scope=None) -> dict:
     done = sum(row.quantity for row in outputs)
     planned_qty = _planned_quantity(sessions)
     future = _future(station, as_of)
+    # Idle gaps belong to the workstation, not to a product or operation, so a
+    # scoped read (product, family, operation) leaves them out.
+    idle = () if (scope is not None and scope.active) else idle_loss_pauses(
+        station, start, end, as_of)
     result = evaluate(Scope(
         calendar_status=calendar["status"],
         planned_production=calendar["spans"],
         bounds=Span(start, end),
-        pauses=pauses,
+        pauses=pauses + idle,
         outputs=outputs,
         standards=standards,
         quality=quality,
@@ -104,6 +109,7 @@ def workstation_parts(station_id, start, end, scope=None) -> dict:
         "quality": quality,
         "outputs": outputs,
         "recorded_downtime_seconds": _recorded_seconds(pauses, start, end),
+        "idle_loss_seconds": _recorded_seconds(idle, start, end),
         "station": station,
     }
 

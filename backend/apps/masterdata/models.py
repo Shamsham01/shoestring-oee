@@ -63,6 +63,11 @@ def reject_non_positive_manning(instance):
 class Site(MasterDataModel):
     code = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=120)
+    idle_gap_threshold_minutes = models.PositiveSmallIntegerField(
+        default=5, db_default=5,
+        help_text="Planned time with no job open for longer than this many minutes is an "
+                  "idle gap. It counts against Availability and the operator is asked "
+                  "for a reason. A workstation may override it.")
     time_zone = models.CharField(max_length=64, default="UTC", validators=[validate_time_zone],
                                  help_text="IANA time zone used for shifts and local dates.")
     labour_cost_per_hour = models.DecimalField(
@@ -128,6 +133,10 @@ class Station(SiteScopedModel):
     """A workstation (or shared tablet) where production is recorded. It is the unit of
     concurrency: at most one current production session at a time (Decision 4)."""
 
+    idle_gap_threshold_minutes = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        help_text="Idle-gap threshold in minutes for this workstation. Blank uses the "
+                  "site value.")
     cell = models.ForeignKey(
         AssemblyCell, on_delete=models.PROTECT, null=True, blank=True,
         verbose_name="assembly area",
