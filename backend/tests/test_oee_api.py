@@ -314,7 +314,9 @@ def test_cross_midnight_period_uses_the_calendar_minutes(api_client, operator, s
     assert calendar["status"] == "ok"
     assert calendar["planned_minutes"] == 480
     assert body["availability"]["planned_minutes"] == 480
-    assert body["availability"]["operating_minutes"] == 480
+    # No job ran all night: the whole planned night is one idle gap, so a loss.
+    assert body["availability"]["operating_minutes"] == 0
+    assert body["availability"]["verified_loss_minutes"] == 480
 
 
 @pytest.mark.django_db

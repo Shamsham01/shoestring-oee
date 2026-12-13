@@ -281,7 +281,7 @@ export default function WorkstationAnalytics({
         })}
       </div>
       <TimeBreakdown split={split} />
-      <ShiftTimeline workstationId={workstationId} />
+      <ShiftTimeline workstationId={workstationId} operatorOnly={!canReview} />
       <HourChart chart={hours} />
       <div className="ws-analytics-grid">
         <ParetoList

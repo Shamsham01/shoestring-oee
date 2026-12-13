@@ -4,9 +4,11 @@ import { Button } from 'react-bootstrap'
 import { api } from '../../api/client'
 import ErrorAlert from '../ErrorAlert'
 import Loading from '../Loading'
+import GapDialog from './GapDialog'
 import {
   MARKER_LABELS,
   STATE_LABELS,
+  gapFor,
   isNotRunning,
   shiftDate,
   timelineLanes,
@@ -29,7 +31,7 @@ function segmentTitle(row) {
   return row.clipStart + '–' + row.clipEnd + ' ' + what + job + ' (' + row.minutes + ' min)'
 }
 
-function Lane({ lane, showAll }) {
+function Lane({ lane, showAll, onGap }) {
   return (
     <section className="ws-tl-lane" data-testid="ws-timeline-lane" aria-label={lane.name + ' ' + lane.startClock + '–' + lane.endClock}>
       <header className="ws-tl-lane-head">
@@ -52,13 +54,14 @@ function Lane({ lane, showAll }) {
           >{markerGlyph(marker.type)}</span>
         ))}
       </div>
-      <div className="ws-tl-track" aria-hidden="true">
+      <div className="ws-tl-track">
         {lane.segments.map((row) => (
           <span
             key={row.key}
-            className={'ws-tl-seg ws-tl-' + row.state}
+            className={'ws-tl-seg ws-tl-' + row.state + (row.loss ? ' ws-tl-loss' : '') + (row.reason?.declared ? ' ws-tl-declared' : '')}
             style={{ left: row.left + '%', width: row.width + '%' }}
             title={segmentTitle(row)}
+            onClick={row.state === 'idle' && row.loss && !row.declaration_id ? () => onGap?.(row) : undefined}
           />
         ))}
       </div>
@@ -90,7 +93,12 @@ function Lane({ lane, showAll }) {
                   <td className="tabular-nums">{row.clipStart}</td>
                   <td className="tabular-nums">{row.clipEnd}</td>
                   <td>{STATE_LABELS[row.state]}{row.reason?.name ? ': ' + row.reason.name : ''}</td>
-                  <td>{row.job?.job_number || '—'}</td>
+                  <td>
+                    {row.job?.job_number || '—'}
+                    {row.state === 'idle' && row.loss && !row.declaration_id && onGap && (
+                      <Button size="sm" variant="link" className="ws-tl-declare" onClick={() => onGap(row)}>Declare reason</Button>
+                    )}
+                  </td>
                   <td className="ws-num tabular-nums">{row.minutes}</td>
                 </tr>
               ))}
@@ -111,7 +119,8 @@ function Lane({ lane, showAll }) {
   )
 }
 
-export default function ShiftTimeline({ workstationId, initialDate = null }) {
+export default function ShiftTimeline({ workstationId, initialDate = null, operatorOnly = true }) {
+  const [gap, setGap] = useState(null)
   const [day, setDay] = useState(initialDate)
   const [shiftId, setShiftId] = useState('all')
   const timeline = useQuery({
@@ -151,7 +160,8 @@ export default function ShiftTimeline({ workstationId, initialDate = null }) {
         <p className="ws-empty">No shift calendar for this day, so idle time is not shown.</p>
       )}
       {body && visible.length === 0 && <p className="ws-empty">Nothing to show for this day.</p>}
-      {visible.map((lane) => <Lane key={lane.id} lane={lane} showAll={false} />)}
+      {visible.map((lane) => <Lane key={lane.id} lane={lane} showAll={false} onGap={(row) => setGap(gapFor(body, row))} />)}
+      <GapDialog gap={gap} workstationId={workstationId} operatorOnly={operatorOnly} onClose={() => setGap(null)} />
       {body && (
         <ul className="ws-tl-legend" aria-label="Legend">
           {LEGEND.map((state) => (

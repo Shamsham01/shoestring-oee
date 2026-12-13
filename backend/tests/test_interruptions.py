@@ -32,7 +32,8 @@ def test_operator_unplanned_reason_counts_in_availability():
         PauseClassification.UNPLANNED_DOWNTIME) == "OPERATOR_RECORDED"
     assert counts_as_immediate_availability_loss(
         reason_id=1, classification=PauseClassification.UNPLANNED_DOWNTIME)
-    assert not counts_as_immediate_availability_loss(
+    # R12: a pause with no reason is a loss during planned production.
+    assert counts_as_immediate_availability_loss(
         reason_id=None, classification=PauseClassification.UNKNOWN_INTERRUPTION)
     assert not counts_as_immediate_availability_loss(
         reason_id=1, classification=PauseClassification.PLANNED_NON_PRODUCTION)

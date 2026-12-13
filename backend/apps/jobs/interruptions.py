@@ -47,7 +47,8 @@ def counts_as_immediate_availability_loss(*, reason_id, classification: str) -> 
     """Whether a pause reduces operating time in the OEE engine now."""
 
     if reason_id is None:
-        return False
+        # R12: a pause with no reason during planned production is a loss.
+        return True
     if classification == PauseClassification.PLANNED_NON_PRODUCTION:
         return False
     return True

@@ -428,3 +428,43 @@ class LocationMessage(models.Model):
 
     def __str__(self):
         return f"{self.workstation_id} @ {self.created_at:%Y-%m-%d %H:%M}"
+
+
+class GapDeclaration(models.Model):
+    """The reason for one part of an idle gap at a workstation.
+
+    An idle gap is planned production with no production session. Gaps are
+    derived on every read and are not stored. Only the operator's or
+    supervisor's declaration is stored, one row per part, with the
+    IDLE_REASON_SET event that recorded it. A declaration does not change
+    Availability: idle time above the threshold is a loss whether or not it has
+    a reason.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    station = models.ForeignKey(Station, on_delete=models.PROTECT,
+                                related_name="gap_declarations")
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField()
+    reason = models.ForeignKey("masterdata.ReasonCode", on_delete=models.PROTECT,
+                               related_name="+")
+    classification = models.CharField(max_length=32, choices=PauseClassification.choices)
+    event = models.ForeignKey("events.ProductionEvent", on_delete=models.PROTECT,
+                              related_name="+")
+    declared_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                    null=True, blank=True, related_name="+")
+    declared_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["station", "started_at"]
+        constraints = [
+            models.CheckConstraint(condition=Q(ended_at__gt=F("started_at")),
+                                   name="gap_declaration_ends_after_start"),
+            models.CheckConstraint(condition=Q(classification__in=PauseClassification.values),
+                                   name="gap_declaration_classification_valid"),
+        ]
+        indexes = [models.Index(fields=["station", "started_at"],
+                                name="gap_declaration_station_time")]
+
+    def __str__(self):
+        return f"{self.station_id} {self.started_at}-{self.ended_at}"

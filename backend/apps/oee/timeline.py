@@ -38,8 +38,9 @@ from apps.calendar.services import (
 )
 from apps.core.errors import ApiError
 from apps.events.models import EventType, ProductionEvent
-from apps.jobs.models import PauseInterval, ProductionSession
+from apps.jobs.models import GapDeclaration, PauseInterval, ProductionSession
 from apps.masterdata.models import PauseClassification, Station
+from apps.oee.idle import threshold_minutes
 
 DEFAULT_IDLE_THRESHOLD_MINUTES = 5
 
@@ -102,13 +103,13 @@ def workstation_timeline(station_id, day: date, *, now=None,
     station = get_station(station_id)
     as_of = now or timezone.now()
     zone = ZoneInfo(station.site.time_zone)
-    threshold = (DEFAULT_IDLE_THRESHOLD_MINUTES if idle_threshold_minutes is None
+    threshold = (threshold_minutes(station) if idle_threshold_minutes is None
                  else int(idle_threshold_minutes))
     day_start = datetime.combine(day, time(0), tzinfo=zone).astimezone(UTC)
     day_end = datetime.combine(day + timedelta(days=1), time(0), tzinfo=zone).astimezone(UTC)
 
     status, calendar = _calendar(station, day_start - _LOOKAHEAD, day_end + _LOOKAHEAD)
-    runs = _shift_runs(calendar)
+    runs = _shift_runs(calendar, zone)
     shifts = [run for run in runs if day_start <= run["start"] < day_end]
     # A shift that started the day before belongs to that day's timeline.
     window_start = max([day_start, *[run["end"] for run in runs
@@ -123,9 +124,13 @@ def workstation_timeline(station_id, day: date, *, now=None,
         .select_related("job"))
     pauses = list(PauseInterval.objects.filter(session__in=sessions).select_related("reason"))
 
-    pieces = _pieces(window_start, window_end, as_of, calendar, sessions, pauses, shifts)
+    declarations = list(
+        GapDeclaration.objects.filter(station=station, started_at__lt=window_end,
+                                      ended_at__gt=window_start).select_related("reason"))
+    pieces = _pieces(window_start, window_end, as_of, calendar, sessions, pauses, shifts,
+                     declarations)
     segments = _merge(pieces)
-    gaps = _gaps(segments, threshold)
+    gaps = _gaps(segments, threshold, declarations)
     markers = _markers(station, window_start, window_end)
     return {
         "workstation": {"id": str(station.id), "code": station.code, "name": station.name},
@@ -163,8 +168,13 @@ def _calendar(station, start, end):
     return "ok", rows
 
 
-def _shift_runs(calendar):
-    """Contiguous calendar runs of one shift."""
+def _shift_runs(calendar, zone):
+    """Contiguous calendar runs of one shift, one run per occurrence.
+
+    A shift that runs the whole day (start equals end) is contiguous with the
+    next day's occurrence. A run longer than a site-local day is cut at each
+    local-day length so every occurrence is its own run.
+    """
 
     runs = []
     for row in calendar:
@@ -176,7 +186,17 @@ def _shift_runs(calendar):
             continue
         runs.append({"shift_id": row["shift_id"], "name": row["shift_name"],
                      "start": row["start"], "end": row["end"]})
-    return runs
+    out = []
+    for run in runs:
+        start = run["start"]
+        while True:
+            cut = (start.astimezone(zone) + timedelta(days=1)).astimezone(UTC)
+            if run["end"] <= cut:
+                out.append({**run, "start": start})
+                break
+            out.append({**run, "start": start, "end": cut})
+            start = cut
+    return out
 
 
 def _calendar_at(calendar, moment):
@@ -196,8 +216,10 @@ def _shift_at(shifts, moment):
     return None
 
 
-def _pieces(start, end, as_of, calendar, sessions, pauses, shifts):
+def _pieces(start, end, as_of, calendar, sessions, pauses, shifts, declarations=()):
     cuts = {start, end}
+    for row in declarations:
+        cuts.update((row.started_at, row.ended_at))
     if start < as_of < end:
         cuts.add(as_of)
     for row in calendar:
@@ -215,7 +237,17 @@ def _pieces(start, end, as_of, calendar, sessions, pauses, shifts):
     for left, right in zip(points, points[1:], strict=False):
         if right <= left:
             continue
-        pieces.append(_classify(left, right, as_of, calendar, sessions, pauses, shifts))
+        piece = _classify(left, right, as_of, calendar, sessions, pauses, shifts)
+        if piece["state"] == IDLE:
+            declared = next((row for row in declarations
+                             if row.started_at <= left < row.ended_at), None)
+            if declared is not None:
+                piece["declaration_id"] = str(declared.id)
+                piece["reason"] = {"id": str(declared.reason_id), "code": declared.reason.code,
+                                   "name": declared.reason.name,
+                                   "classification": declared.classification,
+                                   "declared": True}
+        pieces.append(piece)
     return pieces
 
 
@@ -224,7 +256,7 @@ def _classify(left, right, as_of, calendar, sessions, pauses, shifts):
     kind = cal["kind"] if cal else None
     piece = {"start": left, "end": right, "state": None, "calendar_kind": kind,
              "shift_id": _shift_at(shifts, left), "job": None, "session_id": None,
-             "reason": None, "pause_event_id": None}
+             "reason": None, "pause_event_id": None, "declaration_id": None, "loss": False}
     if left >= as_of:
         piece["state"] = FUTURE
         return piece
@@ -257,7 +289,7 @@ def _classify(left, right, as_of, calendar, sessions, pauses, shifts):
     return piece
 
 
-_SAME = ("state", "calendar_kind", "shift_id", "session_id", "pause_event_id")
+_SAME = ("state", "calendar_kind", "shift_id", "session_id", "pause_event_id", "declaration_id")
 
 
 def _merge(pieces):
@@ -272,8 +304,12 @@ def _merge(pieces):
     return merged
 
 
-def _gaps(segments, threshold_minutes):
-    """Runs of idle time. A break or any other state ends a run."""
+def _gaps(segments, threshold_minutes, declarations=()):
+    """Runs of idle time. A break or any other state ends a run.
+
+    A run longer than the threshold is an Availability loss for its whole
+    length, declared or not. Its idle segments are marked loss=True.
+    """
 
     gaps = []
     for segment in segments:
@@ -282,13 +318,24 @@ def _gaps(segments, threshold_minutes):
         last = gaps[-1] if gaps else None
         if last and last["end"] == segment["start"]:
             last["end"] = segment["end"]
+            last["segments"].append(segment)
             continue
         gaps.append({"start": segment["start"], "end": segment["end"],
-                     "shift_id": segment["shift_id"]})
+                     "shift_id": segment["shift_id"], "segments": [segment]})
     for gap in gaps:
         seconds = int((gap["end"] - gap["start"]).total_seconds())
         gap["seconds"] = seconds
         gap["above_threshold"] = seconds > threshold_minutes * 60
+        declared = 0
+        for segment in gap["segments"]:
+            segment["loss"] = gap["above_threshold"]
+            if segment["declaration_id"]:
+                declared += _seconds(segment)
+        gap["declared_seconds"] = declared
+        gap["unexplained_seconds"] = seconds - declared
+        gap["declarations"] = [
+            row for row in declarations
+            if row.started_at < gap["end"] and row.ended_at > gap["start"]]
     return gaps
 
 
@@ -333,6 +380,11 @@ def _totals(segments):
             planned += seconds
     body = {f"{state}_seconds": value for state, value in totals.items()}
     body["planned_elapsed_seconds"] = planned
+    body["idle_loss_seconds"] = sum(
+        _seconds(row) for row in segments if row["state"] == IDLE and row.get("loss"))
+    body["idle_unexplained_seconds"] = sum(
+        _seconds(row) for row in segments
+        if row["state"] == IDLE and row.get("loss") and not row.get("declaration_id"))
     body["not_running_planned_seconds"] = sum(
         _seconds(row) for row in segments
         if row["state"] in NOT_RUNNING_PLANNED and row["calendar_kind"] in _PLANNED_KINDS)
@@ -368,6 +420,8 @@ def _segment_payload(segment, zone):
         "session_id": segment["session_id"],
         "pause_event_id": segment["pause_event_id"],
         "reason": segment["reason"],
+        "declaration_id": segment["declaration_id"],
+        "loss": segment["loss"],
     }
 
 
@@ -381,7 +435,16 @@ def _gap_payload(gap, zone):
         "minutes": gap["seconds"] // 60,
         "shift_id": gap["shift_id"],
         "above_threshold": gap["above_threshold"],
+        "declared_seconds": gap["declared_seconds"],
+        "unexplained_seconds": gap["unexplained_seconds"],
+        "declarations": [declaration_payload(row) for row in gap["declarations"]],
     }
+
+
+def declaration_payload(row):
+    from apps.jobs.idle_reasons import declaration_payload as payload
+
+    return payload(row)
 
 
 def _iso(value):

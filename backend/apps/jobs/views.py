@@ -884,3 +884,21 @@ class CompleteView(_CommandView):
             confirm_over_production=fields["confirm_over_production"],
             occurred_at=fields.get("occurred_at"))
         return _command_response(result)
+
+
+class IdleReasonView(_CommandView):
+    """Declare reasons for idle time at a workstation. One gap may be split."""
+
+    @extend_schema(summary="Declare reasons for idle time at a workstation",
+                   request=None, responses={201: None, 200: None})
+    def post(self, request):
+        from apps.jobs.idle_reasons import declare_idle_reasons
+
+        data = _object(request, {"workstation", "parts"})
+        body = declare_idle_reasons(
+            actor=_actor(request), idempotency_key=_key(request),
+            station_id=data.get("workstation"), parts=data.get("parts"))
+        response = Response(body, status=201 if body["created"] else 200)
+        if not body["created"]:
+            response["Idempotent-Replayed"] = "true"
+        return response

@@ -24,6 +24,8 @@ import RunPerformancePanel from '../operator/RunPerformancePanel'
 import { QualityDialog, QualityHistory, QualitySummary } from '../operator/QualityPanel'
 import Modal from '../operator/Modal'
 import LossReasonDialog from '../operator/LossReasonDialog'
+import GapDialog from '../components/operator/GapDialog'
+import { promptGap } from '../components/operator/shiftTimelineModel'
 import ShiftPanel, { openIntervalFor } from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
@@ -114,6 +116,7 @@ export default function Operator() {
   const linkPending = Boolean(requestedId) && station?.id !== requestedId && requestedStation.isPending
   const showPicker = !linkPending && (picking || (canConfigure && !station))
   const [selectedId, setSelectedId] = useState(null)
+  const [gapPrompt, setGapPrompt] = useState(null)
   const [performanceScope, setPerformanceScope] = useState('run')
   const [tab, setTab] = useState('work')
   const [panelIndex, setPanelIndex] = useState(0)
@@ -501,7 +504,10 @@ export default function Operator() {
     try {
       const result = await api.createFromScan({ ...body, station: station.id })
       applyResult(queryClient, stationRef.current, result)
-      if (result.started && result.job) await ensureParticipationForJob(result.job)
+      if (result.started && result.job) {
+        await ensureParticipationForJob(result.job)
+        askAboutGap()
+      }
       selectJob(result.job, result.outcome === 'already_open' ? result.message : '')
     } catch (error) {
       setCreateError(error.message || 'The job was not created.')
@@ -649,7 +655,23 @@ export default function Operator() {
     if (outcome.ok) {
       setDialog(null)
       await ensureParticipationForJob(target)
+      askAboutGap()
       if (openAfter && outcome.result?.job) selectJob(outcome.result.job)
+    }
+  }
+
+  // After a start, ask what happened in an unexplained idle gap that has just ended.
+  // "Declare later" leaves it unexplained for the supervisor.
+  async function askAboutGap() {
+    if (!station?.id) return
+    try {
+      const body = await api.workstationTimeline(station.id)
+      const gap = promptGap(body, clock.now().getTime())
+      if (gap) setGapPrompt(gap)
+    } catch (error) {
+      // The prompt is optional. A failed read must not block production, but it
+      // must be visible.
+      console.warn('The idle gap prompt could not read the timeline.', error)
     }
   }
 
@@ -1212,6 +1234,12 @@ export default function Operator() {
           })
           if (outcome.ok) setDialog(null)
         }}
+      />
+      <GapDialog
+        gap={gapPrompt}
+        workstationId={station?.id}
+        operatorOnly={operatorOnly}
+        onClose={() => setGapPrompt(null)}
       />
       <LossReasonDialog
         dialog={dialog?.type === 'loss-downtime' || dialog?.type === 'loss-scrap' ? dialog : null}
