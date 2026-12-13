@@ -10,7 +10,7 @@ import { freeIntervals, localClock } from './shiftTimelineModel'
 const MINUTE = 60000
 
 /** "What happened in the last 58 min?" One idle gap, split across one or more reasons. */
-export default function GapDialog({ gap, workstationId, operatorOnly = true, onClose, onSaved }) {
+export default function GapDialog({ gap, workstationId, operatorOnly = true, past = false, onClose, onSaved }) {
   const titleId = useId()
   const queryClient = useQueryClient()
   const free = useMemo(() => (gap ? freeIntervals(gap) : []), [gap])
@@ -74,6 +74,7 @@ export default function GapDialog({ gap, workstationId, operatorOnly = true, onC
         headers: { 'Idempotency-Key': clock.key() },
       })
       queryClient.invalidateQueries({ queryKey: ['workstation-analytics'] })
+      queryClient.invalidateQueries({ queryKey: ['unexplained-idle'] })
       onSaved?.()
       onClose?.()
     } catch (failure) {
@@ -88,8 +89,10 @@ export default function GapDialog({ gap, workstationId, operatorOnly = true, onC
   return (
     <Modal open={Boolean(gap)} labelledBy={titleId} onDismiss={onClose} className="op-dialog ws-gap-dialog">
       <div data-testid="gap-dialog">
-        <h2 id={titleId} className="h5">What happened in the last {totalMinutes} min?</h2>
-        <p>The workstation had no job open from {range}. Choose what stopped it. You can split the time across reasons.</p>
+        <h2 id={titleId} className="h5">
+          {past ? 'What happened during these ' + totalMinutes + ' min?' : 'What happened in the last ' + totalMinutes + ' min?'}
+        </h2>
+        <p>The workstation had no job open{past && target ? ' on ' + target.localStart.slice(0, 10) : ''} from {range}. Choose what stopped it. You can split the time across reasons.</p>
         {reasonsQuery.error && <ErrorAlert error={reasonsQuery.error} />}
         {rows.map((row, index) => (
           <div className="ws-gap-row" key={index}>

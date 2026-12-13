@@ -92,7 +92,10 @@ export default function DashboardRecords() {
 
   return (
     <div className="screen-fit records-page" data-testid="screen-fit">
-      <p className="mb-0"><Link to="/dashboard">Live overview</Link></p>
+      <p className="mb-0">
+        <Link to="/dashboard">Live overview</Link>
+        {canReview && <> · <Link to="/interruptions/unexplained">Unexplained idle time</Link></>}
+      </p>
       <div className="d-flex gap-2 mb-3" role="tablist" aria-label="Dashboard">
         <Button
           type="button"

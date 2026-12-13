@@ -7,6 +7,8 @@ urlpatterns = [
          name="oee-workstation"),
     path("oee/workstations/<uuid:station_id>/timeline/",
          views.WorkstationTimelineView.as_view(), name="oee-workstation-timeline"),
+    path("interruptions/unexplained/", views.UnexplainedIdleView.as_view(),
+         name="interruptions-unexplained"),
     path("oee/jobs/<uuid:job_id>/", views.JobRunView.as_view(), name="oee-job"),
     path("oee/operator-panel/", views.OperatorPanelView.as_view(), name="oee-operator-panel"),
     path("dashboards/home/", views.HomeView.as_view(), name="dashboard-home"),
