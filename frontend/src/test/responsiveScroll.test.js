@@ -46,6 +46,15 @@ describe('operator responsive scroll CSS', () => {
 
     const shellFit = mediaBlocks(shellCss, DESKTOP_FIT).join('\n')
     expect(shellFit).toMatch(/\.ss-main:has\(> \.operator\.operator-anchored\)[\s\S]*overflow:\s*hidden/)
+    expect(shellFit).toMatch(/screen-fit:not\(\.ov-page\):not\(\.home-shell\)/)
+    expect(shellFit).not.toMatch(/\.ss-main:has\(> \.screen-fit\) \{[\s\S]*overflow:\s*hidden/)
+  })
+
+  it('lets dashboard and home overview grow vertically so ss-main can scroll', () => {
+    const workstationFit = mediaBlocks(workstationCss, DESKTOP_FIT).join('\n')
+    expect(workstationFit).toMatch(/\.ov-page\.screen-fit[\s\S]*flex:\s*none/)
+    expect(workstationFit).toMatch(/\.ov-page\.screen-fit \.ov-fit-body[\s\S]*flex:\s*none/)
+    expect(workstationFit).toMatch(/\.home-shell\.screen-fit[\s\S]*flex:\s*none/)
   })
 
   it('allows vertical page scroll on tablet, mobile, and short desktop windows', () => {
