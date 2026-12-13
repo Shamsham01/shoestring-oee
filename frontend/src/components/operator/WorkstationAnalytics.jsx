@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import ErrorAlert from '../ErrorAlert'
 import Loading from '../Loading'
 import StatusBadge from '../StatusBadge'
+import ShiftTimeline from './ShiftTimeline'
 import { factorPercent, factorTone, percentLabel } from '../../dashboard/metrics'
 import { jobPlannedQuantity } from '../../lib/jobProgress'
 import { statusLabel } from '../../operator/words'
@@ -280,6 +281,7 @@ export default function WorkstationAnalytics({
         })}
       </div>
       <TimeBreakdown split={split} />
+      <ShiftTimeline workstationId={workstationId} />
       <HourChart chart={hours} />
       <div className="ws-analytics-grid">
         <ParetoList
