@@ -17,6 +17,7 @@ import NotFound from './pages/NotFound'
 import Operator from './pages/Operator'
 import OperatorHistory from './pages/OperatorHistory'
 import AndonTv from './pages/AndonTv'
+import LocationChatPage from './pages/LocationChatPage'
 
 export default function App() {
   return (
@@ -27,6 +28,7 @@ export default function App() {
         <Route index element={<Home />} />
         <Route path="login" element={<Login />} />
         <Route path="operator/history" element={<RequireAuth roles={AREA_ROLES.operator}><OperatorHistory /></RequireAuth>} />
+        <Route path="chat/:workstationId" element={<RequireAuth roles={AREA_ROLES.operator}><LocationChatPage /></RequireAuth>} />
         <Route path="operator" element={<RequireAuth roles={AREA_ROLES.operator}><Operator /></RequireAuth>} />
         <Route path="dashboard" element={<RequireAuth roles={AREA_ROLES.dashboard}><Dashboard /></RequireAuth>} />
         <Route path="dashboard/departments/:departmentId" element={<RequireAuth roles={AREA_ROLES.dashboard}><Dashboard /></RequireAuth>} />

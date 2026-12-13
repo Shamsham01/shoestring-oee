@@ -1780,3 +1780,15 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* @mentions in location chat */
+.op-chat-mention { background: rgba(13, 110, 253, 0.15); color: inherit; padding: 0 2px; border-radius: 3px; font-weight: 600; }
+.op-location-chat-message.is-focused { outline: 2px solid #0d6efd; border-radius: 6px; }
+.op-location-chat-compose-stack { position: relative; }
+.op-chat-mention-list {
+  position: absolute; bottom: 100%; left: 0; z-index: 20; list-style: none; margin: 0 0 4px; padding: 4px 0;
+  min-width: 220px; background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #ccc);
+  border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15);
+}
+.op-chat-mention-list button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 10px; color: inherit; }
+.op-chat-mention-list button:hover { background: rgba(0, 0, 0, 0.05); }

@@ -6,6 +6,7 @@ import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
 import { describeEvent, formatWhen } from './words'
 import { resizeImageFile } from './locationChatImage'
+import { MentionText, insertMention, mentionQuery } from './mentions'
 
 function eventDot(type) {
   if (type === 'JOB_PAUSED') return 'warn'
@@ -102,6 +103,7 @@ function quantityCopy(row) {
 
 export default function LocationChat({
   workstationId, jobId, events, eventsLoading, onRefresh, onCodeEvent,
+  initialTab = 'events', focusMessageId = '',
 }) {
   const queryClient = useQueryClient()
   const listRef = useRef(null)
@@ -111,7 +113,33 @@ export default function LocationChat({
   const [previewUrl, setPreviewUrl] = useState('')
   const [lightbox, setLightbox] = useState('')
   const [composeError, setComposeError] = useState('')
-  const [tab, setTab] = useState('events')
+  const [tab, setTab] = useState(initialTab)
+  const inputRef = useRef(null)
+  const [mention, setMention] = useState(null)
+  const mentionable = useQuery({
+    queryKey: ['chat-mentionable', workstationId, mention],
+    queryFn: ({ signal }) => api.chatMentionable(workstationId, mention, signal),
+    enabled: Boolean(workstationId) && mention !== null,
+    staleTime: 30_000,
+  })
+  const suggestions = mention !== null ? (mentionable.data?.results ?? []) : []
+
+  function onType(event) {
+    setText(event.target.value)
+    setMention(mentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length))
+  }
+
+  function pickMention(user) {
+    const input = inputRef.current
+    const caret = input?.selectionStart ?? text.length
+    const next = insertMention(text, caret, user.username)
+    setText(next.text)
+    setMention(null)
+    requestAnimationFrame(() => {
+      input?.focus()
+      input?.setSelectionRange?.(next.caret, next.caret)
+    })
+  }
 
   const chatQuery = useQuery({
     queryKey: ['location-chat', workstationId],
@@ -125,8 +153,8 @@ export default function LocationChat({
     setPreviewUrl('')
     setComposeError('')
     setLightbox('')
-    setTab('events')
-  }, [workstationId])
+    setTab(initialTab)
+  }, [workstationId, initialTab])
 
   useEffect(() => {
     if (!attachment) {
@@ -154,8 +182,14 @@ export default function LocationChat({
 
   useEffect(() => {
     const list = listRef.current
-    if (list) list.scrollTop = list.scrollHeight
-  }, [feed.length, workstationId])
+    if (!list) return
+    const target = focusMessageId && list.querySelector('[data-message-id="' + focusMessageId + '"]')
+    if (target) {
+      target.scrollIntoView?.({ block: 'center' })
+      return
+    }
+    list.scrollTop = list.scrollHeight
+  }, [feed.length, workstationId, focusMessageId])
 
   useEffect(() => {
     if (!lightbox) return undefined
@@ -272,7 +306,12 @@ export default function LocationChat({
             const { message } = item
             const pill = roleLabel(message.author_role)
             return (
-              <li key={item.id} className="op-location-chat-message">
+              <li
+                key={item.id}
+                className={'op-location-chat-message' + (message.id === focusMessageId ? ' is-focused' : '')}
+                data-message-id={message.id}
+                data-testid={message.id === focusMessageId ? 'chat-focused-message' : undefined}
+              >
                 <header className="op-location-chat-meta">
                   <span className="op-location-chat-author">{message.author_name}</span>
                   {pill && <span className="op-location-chat-role">{pill}</span>}
@@ -283,7 +322,11 @@ export default function LocationChat({
                 {message.job_number && (
                   <span className="op-location-chat-job ss-mono">{message.job_number}</span>
                 )}
-                {message.body && <p className="op-location-chat-body">{message.body}</p>}
+                {message.body && (
+                  <p className="op-location-chat-body">
+                    <MentionText body={message.body} mentions={message.mentions} />
+                  </p>
+                )}
                 {message.image_url && (
                   <button
                     type="button"
@@ -326,12 +369,31 @@ export default function LocationChat({
           </div>
         )}
         <div className="op-location-chat-compose-stack">
+          {suggestions.length > 0 && (
+            <ul className="op-chat-mention-list" role="listbox" aria-label="People to mention" data-testid="mention-suggestions">
+              {suggestions.map((user) => (
+                <li key={user.id} role="option" aria-selected="false">
+                  <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => pickMention(user)}>
+                    <strong>@{user.username}</strong> {user.display_name !== user.username && user.display_name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <textarea
+            ref={inputRef}
             className="op-location-chat-input"
             rows={2}
-            placeholder="Drop a shift note or handover…"
+            placeholder="Drop a shift note or handover… Type @ to mention someone"
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={onType}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setMention(null)
+              if (event.key === 'Enter' && suggestions.length > 0 && !event.shiftKey) {
+                event.preventDefault()
+                pickMention(suggestions[0])
+              }
+            }}
             disabled={!workstationId || busy}
             aria-label="Location chat message"
           />

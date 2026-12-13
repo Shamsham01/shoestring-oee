@@ -166,6 +166,7 @@ export const api = {
       signal,
     })
   },
+  chatMentionable: (id, q, signal) => request(query(`/workstations/${id}/chat/mentionable/`, { q: q || '' }), { signal }),
   departments: (params, signal) => request(query('/departments/', params), { signal }),
   areas: (params, signal) => request(query('/areas/', params), { signal }),
   organisationTree: (params, signal) => request(query('/organisation/tree/', params), { signal }),
