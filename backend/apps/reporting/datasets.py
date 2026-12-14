@@ -72,22 +72,25 @@ _FORMULA = frozenset("=+-@\t\r")
 
 
 def home_dataset(*, period: str | None, department: str | None, area: str | None,
-                 scope=None, bounds=None, applied=None, catalogue_reason=None) -> dict:
+                 scope=None, bounds=None, applied=None, catalogue_reason=None,
+                 zones=None, zone_reason=None) -> dict:
     chosen = "custom" if bounds is not None else _period(period)
     body = dict(home(
         period=chosen, department=department, area=area, scope=scope, bounds=bounds,
-        applied=applied, catalogue_reason=catalogue_reason))
+        applied=applied, catalogue_reason=catalogue_reason,
+        zones=zones, zone_reason=zone_reason))
     body["contract"] = CONTRACT
     return body
 
 
 def charts_dataset(*, period: str | None, department: str | None, area: str | None,
                    workstation: str | None, scope=None, bounds=None, applied=None,
-                   catalogue_reason=None) -> dict:
+                   catalogue_reason=None, zones=None, zone_reason=None) -> dict:
     chosen = "custom" if bounds is not None else _period(period)
     body = dict(charts(
         period=chosen, department=department, area=area, workstation=workstation,
-        scope=scope, bounds=bounds, applied=applied, catalogue_reason=catalogue_reason))
+        scope=scope, bounds=bounds, applied=applied, catalogue_reason=catalogue_reason,
+        zones=zones, zone_reason=zone_reason))
     body["contract"] = CONTRACT
     return body
 

@@ -77,12 +77,15 @@ _LABELS = {
 
 
 def home(*, period: str, department: str | None, area: str | None, now=None,
-         scope=None, bounds=None, applied=None, catalogue_reason=None) -> dict:
+         scope=None, bounds=None, applied=None, catalogue_reason=None,
+         zones=None, zone_reason=None) -> dict:
     now = now or timezone.now()
     site = _site()
     stations = _stations(site)
+    if zones and not zone_reason:
+        stations = [station for station in stations if station_selected(station, zones)]
     dept, area_row, empty_reason = _drill(department, area)
-    empty_reason = empty_reason or catalogue_reason
+    empty_reason = empty_reason or catalogue_reason or zone_reason
     window = period
     if bounds is not None:
         window = "custom"
@@ -121,20 +124,28 @@ def _with_board(payload, site, facts, now):
 
 def charts(*, period: str, department: str | None, area: str | None,
            workstation: str | None, now=None, scope=None, bounds=None, applied=None,
-           catalogue_reason=None) -> dict:
+           catalogue_reason=None, zones=None, zone_reason=None) -> dict:
     now = now or timezone.now()
     site = _site()
-    stations = _stations(site)
+    all_stations = _stations(site)
+    stations = all_stations
+    if zones and not zone_reason:
+        stations = [station for station in all_stations if station_selected(station, zones)]
     dept, area_row, empty_reason = _drill(department, area)
     station = None
     if empty_reason is None and workstation:
-        station, empty_reason = _workstation(workstation, stations)
-    empty_reason = empty_reason or catalogue_reason
+        station, empty_reason = _workstation(workstation, all_stations)
+    empty_reason = empty_reason or catalogue_reason or zone_reason
     window = "custom" if bounds is not None else period
     if empty_reason:
         scoped = []
     else:
-        chosen = [station] if station is not None else stations
+        if station is not None and not station_selected(station, zones):
+            chosen = []
+        elif station is not None:
+            chosen = [station]
+        else:
+            chosen = stations
         if bounds is not None:
             evaluated = (
                 _window_fact(row, bounds[0], bounds[1], scope) for row in chosen)
@@ -386,6 +397,19 @@ def _lookup(model, value):
     except (ValueError, TypeError, AttributeError):
         return None
     return model.objects.filter(pk=pk).first()
+
+
+def station_selected(station, zones) -> bool:
+    """True when ``zones`` is unset or this workstation's area is one of the chosen ids.
+
+    ``none`` selects workstations that have no assembly area.
+    """
+
+    if not zones:
+        return True
+    if station.cell_id is None:
+        return "none" in zones
+    return str(station.cell_id) in zones
 
 
 def _in_scope(fact, dept, area_row, department_raw, area_raw) -> bool:

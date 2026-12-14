@@ -131,6 +131,8 @@ class HomeView(_SupervisorRead):
             bounds=prepared.bounds,
             applied=prepared.applied,
             catalogue_reason=prepared.catalogue_reason,
+            zones=prepared.zones,
+            zone_reason=prepared.zone_reason,
         ))
 
 
@@ -148,6 +150,8 @@ class ChartsView(_SupervisorRead):
             bounds=prepared.bounds,
             applied=prepared.applied,
             catalogue_reason=prepared.catalogue_reason,
+            zones=prepared.zones,
+            zone_reason=prepared.zone_reason,
         ))
 
 
@@ -189,6 +193,8 @@ class OverviewView(_OverviewRead):
             scope=prepared.scope,
             applied=prepared.applied,
             catalogue_reason=prepared.catalogue_reason,
+            zones=prepared.zones,
+            zone_reason=prepared.zone_reason,
         ))
 
 

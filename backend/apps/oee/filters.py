@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from django.utils.dateparse import parse_datetime
 
 from apps.core.errors import ApiError
-from apps.masterdata.models import Operation, Product, ProductFamily, Site
+from apps.masterdata.models import AssemblyCell, Operation, Product, ProductFamily, Site
 
 _MAX_INTERVAL = timedelta(days=366)
 _RANGE_PAIRS = (
@@ -25,10 +25,11 @@ _RANGE_PAIRS = (
 )
 
 HOME_QUERY_FIELDS = frozenset({
-    "period", "department", "area",
+    "period", "department", "area", "zones",
     "product_id", "product_family_id", "operation_id",
     "date_from", "date_to", "start", "end", "from", "to",
 })
+_MAX_ZONES = 40
 CHART_QUERY_FIELDS = HOME_QUERY_FIELDS | {"workstation"}
 OVERVIEW_QUERY_FIELDS = HOME_QUERY_FIELDS
 LIVE_QUERY_FIELDS = frozenset({"product_id", "product_family_id", "operation_id"})
@@ -79,6 +80,8 @@ class PreparedFilters:
     bounds: tuple[datetime, datetime] | None
     applied: dict
     catalogue_reason: str | None
+    zones: tuple[str, ...] | None = None
+    zone_reason: str | None = None
 
 
 def blank_filters() -> dict:
@@ -88,17 +91,68 @@ def blank_filters() -> dict:
         "operation_id": None,
         "date_from": None,
         "date_to": None,
+        "zones": None,
     }
 
 
-def applied_filters(product_id, family_id, operation_id, bounds) -> dict:
+def applied_filters(product_id, family_id, operation_id, bounds, zones=None) -> dict:
     return {
         "product_id": None if product_id is None else str(product_id),
         "product_family_id": None if family_id is None else str(family_id),
         "operation_id": None if operation_id is None else str(operation_id),
         "date_from": None if bounds is None else bounds[0].isoformat(),
         "date_to": None if bounds is None else bounds[1].isoformat(),
+        "zones": None if not zones else list(zones),
     }
+
+
+def parse_zones(params) -> tuple[str, ...] | None:
+    """Comma-separated area ids, plus ``none`` for workstations with no area.
+
+    Duplicates collapse. A token that is not an id is a validation error.
+    ``None`` means every zone.
+    """
+
+    raw = params.get("zones")
+    if raw in (None, ""):
+        return None
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for part in str(raw).split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if token != "none":
+            try:
+                token = str(uuid.UUID(token))
+            except (ValueError, TypeError) as exc:
+                raise ApiError(
+                    "zones must be ids.", code="validation_error", status_code=400,
+                    details={"field": "zones"}) from exc
+        if token in seen:
+            continue
+        seen.add(token)
+        tokens.append(token)
+    if len(tokens) > _MAX_ZONES:
+        raise ApiError(
+            "zones must be ids.", code="validation_error", status_code=400,
+            details={"field": "zones"})
+    return tuple(tokens) or None
+
+
+def zone_reason_for(site, zones) -> str | None:
+    """An id that is not an active area on this site. ``none`` is always a real choice."""
+
+    if not zones or site is None:
+        return None
+    wanted = [uuid.UUID(token) for token in zones if token != "none"]
+    if not wanted:
+        return None
+    found = AssemblyCell.objects.filter(
+        site=site, is_active=True, pk__in=wanted).values_list("pk", flat=True)
+    if len(set(found)) != len(wanted):
+        return "unknown_area"
+    return None
 
 
 def optional_uuid(params, name):
@@ -248,6 +302,7 @@ def prepare_filters(params, *, site, periods, default_period: str) -> PreparedFi
     family_id = optional_uuid(params, "product_family_id")
     operation_id = optional_uuid(params, "operation_id")
     scope, reason = catalogue_scope(product_id, family_id, operation_id)
+    zones = parse_zones(params)
     return PreparedFilters(
         period=period,
         department=params.get("department") or None,
@@ -255,8 +310,10 @@ def prepare_filters(params, *, site, periods, default_period: str) -> PreparedFi
         workstation=params.get("workstation") or None,
         scope=None if reason else scope,
         bounds=bounds,
-        applied=applied_filters(product_id, family_id, operation_id, bounds),
+        applied=applied_filters(product_id, family_id, operation_id, bounds, zones),
         catalogue_reason=reason,
+        zones=zones,
+        zone_reason=zone_reason_for(site, zones),
     )
 
 

@@ -356,9 +356,16 @@
   color: var(--ss-text-secondary);
 }
 
+.ov-switch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+}
+
 .ov-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11.5rem), 1fr));
   gap: 0.75rem;
 }
 
@@ -500,9 +507,38 @@
 
 .ov-losses {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   gap: 1rem;
 }
+
+.ov-pareto-unit,
+.ov-pareto-empty {
+  margin: 0 0 0.5rem;
+  color: var(--ss-text-secondary);
+}
+
+.ov-pareto-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.ov-pareto-line {
+  fill: none;
+  stroke: var(--ss-text);
+  stroke-width: 2;
+}
+
+.ov-pareto-dot { fill: var(--ss-text); }
+
+.ov-pareto-ref {
+  stroke: var(--ss-text-secondary);
+  stroke-dasharray: 4 3;
+}
+
+.ov-chart-bar.is-scrap,
+.ov-chart-bar.is-downtime { fill: var(--ss-error, var(--ss-bad, #b42318)); }
+.ov-chart-bar.is-rework { fill: var(--ss-warning, var(--ss-warn, #b54708)); }
 
 .ov-losses h3 { margin: 0 0 0.5rem; font-size: 1rem; }
 
