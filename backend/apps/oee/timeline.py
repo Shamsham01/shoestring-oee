@@ -43,6 +43,7 @@ from apps.masterdata.models import PauseClassification, Station
 from apps.oee.idle import threshold_minutes
 
 DEFAULT_IDLE_THRESHOLD_MINUTES = 5
+OVERTIME_LANE = "overtime"
 
 RUNNING = "running"
 DOWNTIME = "downtime"
@@ -108,7 +109,8 @@ def workstation_timeline(station_id, day: date, *, now=None,
     day_start = datetime.combine(day, time(0), tzinfo=zone).astimezone(UTC)
     day_end = datetime.combine(day + timedelta(days=1), time(0), tzinfo=zone).astimezone(UTC)
 
-    status, calendar = _calendar(station, day_start - _LOOKAHEAD, day_end + _LOOKAHEAD)
+    status, calendar = _calendar(station, day_start, day_end, day_start - _LOOKAHEAD,
+                                 day_end + _LOOKAHEAD)
     runs = _shift_runs(calendar, zone)
     shifts = [run for run in runs if day_start <= run["start"] < day_end]
     # A shift that started the day before belongs to that day's timeline.
@@ -121,7 +123,7 @@ def workstation_timeline(station_id, day: date, *, now=None,
     sessions = list(
         ProductionSession.objects.filter(station=station, started_at__lt=window_end)
         .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=window_start))
-        .select_related("job"))
+        .select_related("job", "job__product"))
     pauses = list(PauseInterval.objects.filter(session__in=sessions).select_related("reason"))
 
     declarations = list(
@@ -148,13 +150,31 @@ def workstation_timeline(station_id, day: date, *, now=None,
     }
 
 
-def _calendar(station, start, end):
+def _calendar(station, day_start, day_end, wide_start, wide_end):
+    """Calendar status and rows for the day.
+
+    The status is the one Availability uses for the same day: it comes from the
+    site-local day alone. The wider window only finds shifts that cross the day
+    boundary. A conflict or gap that exists only on a neighbouring day must not
+    blank today, so the day's own rows are used when the wider read is not ok.
+    """
+
+    day = _planned(station, day_start, day_end)
+    if day["status"] != "ok":
+        return day["status"], []
+    wide = _planned(station, wide_start, wide_end)
+    result = wide if wide["status"] == "ok" else day
+    return "ok", _calendar_rows(result)
+
+
+def _planned(station, start, end):
     try:
-        result = planned_time(workstation=station, start=start, end=end)
+        return planned_time(workstation=station, start=start, end=end)
     except CalendarError:
-        return "missing", []
-    if result["status"] != "ok":
-        return result["status"], []
+        return {"status": "missing", "segments": []}
+
+
+def _calendar_rows(result):
     rows = []
     for segment in result["segments"]:
         seg_start = parse_datetime(segment["start"])
@@ -162,10 +182,15 @@ def _calendar(station, start, end):
         if seg_start is None or seg_end is None or seg_end <= seg_start:
             continue
         shift = segment.get("shift") or {}
+        shift_id, shift_name = shift.get("id"), shift.get("name")
+        if shift_id is None and segment["kind"] == KIND_OVERTIME:
+            # Overtime with no shift still counts as planned production in
+            # Availability, so it gets a lane of its own instead of vanishing.
+            shift_id, shift_name = OVERTIME_LANE, "Overtime"
         rows.append({"kind": segment["kind"], "start": seg_start, "end": seg_end,
-                     "shift_id": shift.get("id"), "shift_name": shift.get("name")})
+                     "shift_id": shift_id, "shift_name": shift_name})
     rows.sort(key=lambda row: row["start"])
-    return "ok", rows
+    return rows
 
 
 def _shift_runs(calendar, zone):
@@ -263,7 +288,9 @@ def _classify(left, right, as_of, calendar, sessions, pauses, shifts):
     session = next((row for row in sessions if row.started_at <= left
                     and (row.ended_at or as_of) > left), None)
     if session is not None:
-        piece["job"] = {"id": str(session.job_id), "job_number": session.job.job_number}
+        product = session.job.product
+        piece["job"] = {"id": str(session.job_id), "job_number": session.job.job_number,
+                        "product": {"code": product.code, "name": product.name}}
         piece["session_id"] = str(session.id)
         pause = next((row for row in pauses if row.session_id == session.id
                       and row.started_at <= left and (row.ended_at or as_of) > left), None)

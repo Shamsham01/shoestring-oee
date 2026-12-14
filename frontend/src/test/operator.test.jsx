@@ -1927,6 +1927,11 @@ describe('operator screen', () => {
       expect(screen.queryByRole('button', { name: 'Start my shift' })).not.toBeInTheDocument()
       view.unmount()
     }
+
+    world.suggestion = { status: 'none', shift: null, conflicts: [], planned_without_shift: true }
+    const overtime = renderScreen()
+    expect(await screen.findByText('Overtime is planned now but no shift is attached to it. A shift was not chosen.')).toBeInTheDocument()
+    overtime.unmount()
   })
 
   it('starts the shift, joins the selected job, and hands the job over without ending it', async () => {

@@ -802,6 +802,7 @@ export default function Operator() {
             <ShiftGatePrompt
               shiftReady={shiftClaimable}
               shiftName={suggestionQuery.data?.shift?.name || ''}
+              suggestion={suggestionQuery.data}
               busy={shiftBusy}
               onStart={confirmShift}
             />
@@ -1368,7 +1369,20 @@ function WorkstationPicker({ search, onSearch, rows, loading, error, onChoose, o
   )
 }
 
-function ShiftGatePrompt({ shiftReady, shiftName, busy, onStart }) {
+const SHIFT_GATE_NOTE = {
+  missing: 'This workstation has no shift calendar — assign a shift in Administration → Calendar before starting a job.',
+  conflict: 'Two shifts overlap at this workstation right now — fix the overlap in Administration → Calendar before starting a job.',
+}
+
+function shiftGateNote(suggestion) {
+  if (suggestion?.planned_without_shift) {
+    return 'Overtime is planned right now but no shift is attached to it — attach a shift in Administration → Calendar before starting a job.'
+  }
+  return SHIFT_GATE_NOTE[suggestion?.status]
+    || 'No shift is scheduled right now — configure a shift in Administration → Calendar before starting a job.'
+}
+
+function ShiftGatePrompt({ shiftReady, shiftName, suggestion, busy, onStart }) {
   return (
     <Alert variant="info" className="op-shift-gate" role="status">
       {shiftReady ? (
@@ -1385,9 +1399,7 @@ function ShiftGatePrompt({ shiftReady, shiftName, busy, onStart }) {
           </Button>
         </div>
       ) : (
-        <p className="mb-0">
-          No shift is scheduled right now — configure a shift in Administration → Calendar before starting a job.
-        </p>
+        <p className="mb-0">{shiftGateNote(suggestion)}</p>
       )}
     </Alert>
   )

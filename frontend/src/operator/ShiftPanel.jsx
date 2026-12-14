@@ -21,6 +21,9 @@ export function openIntervalFor(coverage, username, jobId) {
 
 function suggestionText(suggestion) {
   if (!suggestion) return ''
+  if (suggestion.status === 'none' && suggestion.planned_without_shift) {
+    return 'Overtime is planned now but no shift is attached to it. A shift was not chosen.'
+  }
   if (suggestion.status === 'ok' && suggestion.shift?.name) {
     return `Suggested: ${suggestion.shift.name}.`
   }
