@@ -202,6 +202,10 @@ def _env_optional_decimal(name):
     return number
 
 
+# In-app notifications that were read, resolved or closed as stale are deleted once
+# they are older than this many days (0 keeps them forever). Unread open alerts stay.
+NOTIFICATION_RETENTION_DAYS = _env_non_negative_int("NOTIFICATION_RETENTION_DAYS", 90)
+
 # 0 means no day limit. The rolling sample size still limits the statistic.
 LEARNING_WINDOW_DAYS = _env_non_negative_int("LEARNING_WINDOW_DAYS", 0)
 # 0 means any unassigned pause in the window flags the observation.

@@ -213,6 +213,32 @@ Certificate files and the rest of the steps are in [08 §2.4](08-admin-configura
 
 A physical Raspberry Pi was not used for the checks in this document. Docker Compose v5.8.0 was not the version on the machine that ran the repository checks. Target Learning and OEE were not started. There is still no way to correct a quality record. The site operator later reported a hardware desk test; that report is recorded in [15](15-remaining-development-roadmap.md) and is not a result of these steps or of CI. A physical barcode scanner remains not tested.
 
+## Protecting the SD card
+
+An SD card wears out with writes, so the Pi profile keeps routine writes down. Nothing
+here turns off PostgreSQL durability: `fsync` and `synchronous_commit` stay on.
+
+| Area | What the Pi profile does |
+|---|---|
+| Idle-gap alerts | The `alerts` loop updates an alert only when its values changed. A pass where nothing changed writes no rows. |
+| Old alerts | Idle-gap alerts whose shift ended more than about 48 hours ago (gap day 4 or more days back) are closed once as stale and no longer rescanned. They leave the bell and the Home card, but the gap stays unexplained and visible in the supervisor queue. |
+| Retention | Once a day the same loop deletes notifications that are read, resolved or stale and older than `NOTIFICATION_RETENTION_DAYS` (default 90, `0` keeps them). Unread alerts that are still open are kept. |
+| Alerts log | The loop writes to stdout only when it created, resolved, closed or purged something, and the heartbeat file is in `/tmp`, which is tmpfs. |
+| Container logs | Every service uses the `local` log driver, capped at 3 files of 5 MB. |
+| PostgreSQL | `wal_compression=on`, `checkpoint_timeout=15min`, `checkpoint_completion_target=0.9`, `max_wal_size=1GB`, `min_wal_size=256MB`, no statement logging, `log_min_messages=warning`. |
+| API access log | The backend runs `gunicorn-quiet`, so there is no per-request access log line. Errors still go to stderr. |
+| Polling | Bell, Home card, operator live view, dashboards and Andon polling only read. Sessions are stored in the database but saved only when they change (`SESSION_SAVE_EVERY_REQUEST` is off), and there is no last-seen update per request. |
+
+Still written on every request: the nginx access log, one line per request to stdout,
+which Docker stores under its capped log. Turn it off only if you do not need it.
+
+On the Pi host, these help as well:
+
+- Mount the root filesystem with `noatime` (or `relatime`) in `/etc/fstab`, so reads do not write access times.
+- Put `/var/log` in RAM with `log2ram`, or mount it as `tmpfs`. Logs are then lost on reboot, so keep anything you need for diagnosis elsewhere.
+- Prefer a high-endurance (industrial) SD card, or boot from a USB SSD, which lasts much longer under database writes.
+- Keep regular backups (`scripts/backup.sh`) on another device, whatever storage you use.
+
 ## Idle-gap alerts service
 
 From the supervisor-alerts release the stack has one more long-running container, `alerts`. It uses the backend image and the same runtime database role, checks for unexplained idle gaps every 60 seconds, and writes in-app notifications. `docker-compose.pi.yml` caps it at 160 MB. No new `.env` value is needed; `IDLE_ALERT_INTERVAL_SECONDS` is optional (default 60). Update with `git pull && docker compose up -d --build`; check it with `docker compose ps alerts` (healthy) and `docker compose logs --tail 5 alerts`.

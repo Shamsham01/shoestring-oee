@@ -14,4 +14,5 @@ def notification_payload(row) -> dict:
         "created_at": row.created_at,
         "read_at": row.read_at,
         "resolved_at": row.resolved_at,
+        "stale_at": row.stale_at,
     }

@@ -34,6 +34,10 @@ class Notification(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     read_at = models.DateTimeField(null=True, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+    # Set when the detector stops tracking an idle-gap alert because its shift ended
+    # more than about 48 hours ago and the gap is still unexplained. The alert leaves
+    # the bell and the Home card; the gap itself stays unexplained in the queue.
+    stale_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

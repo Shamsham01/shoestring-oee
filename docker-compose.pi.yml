@@ -15,6 +15,10 @@
 # See docs/12-raspberry-pi-pilot.md. This file was not validated on the Pi.
 name: shoestring-oee-pi
 
+# Container logs are kept on the SD card by Docker. The local driver compresses
+# them and keeps at most 3 files of 5 MB per container (15 MB each).
+x-sd-logging: &sd-logging {driver: local, options: {max-size: 5m, max-file: "3"}}
+
 services:
   db:
     # Cap this stack so the machine's other containers keep room in 2 GB.
@@ -32,15 +36,41 @@ services:
       - maintenance_work_mem=32MB
       - -c
       - effective_cache_size=128MB
+      # Fewer, smaller writes to the SD card. Durability is unchanged: fsync and
+      # synchronous_commit stay at their safe defaults (on).
+      - -c
+      - wal_compression=on
+      - -c
+      - checkpoint_timeout=15min
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - max_wal_size=1GB
+      - -c
+      - min_wal_size=256MB
+      - -c
+      - log_min_duration_statement=-1
+      - -c
+      - log_statement=none
+      - -c
+      - log_checkpoints=off
+      - -c
+      - log_min_messages=warning
+    logging: *sd-logging
 
   db-init:
+    logging: *sd-logging
     mem_limit: 64m
 
   migrate:
+    logging: *sd-logging
     mem_limit: 256m
 
   backend:
+    logging: *sd-logging
     mem_limit: 320m
+    # No per-request access log line on the SD card; errors still go to stderr.
+    command: ["gunicorn-quiet"]
     volumes:
       - media:/app/media
     environment:
@@ -48,7 +78,9 @@ services:
       GUNICORN_THREADS: "2"
 
   alerts:
+    logging: *sd-logging
     mem_limit: 160m
 
   frontend:
+    logging: *sd-logging
     mem_limit: 64m

@@ -9,6 +9,13 @@ described below.
 
 ## [Unreleased]
 
+### Changed
+
+- Fewer SD-card writes on the Pi profile: change-only idle-gap alert updates, alerts
+  closed as stale after about 48 hours, daily notification retention
+  (`NOTIFICATION_RETENTION_DAYS`, default 90), capped `local` container logs,
+  SD-friendly PostgreSQL settings and no gunicorn access log.
+
 ## [0.1.0] - 2026-12-12
 
 Community release snapshot of everything currently on `main`: Phase 3 production

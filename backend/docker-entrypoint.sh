@@ -15,7 +15,13 @@ case "${1:-}" in
         fi
         exec python manage.py detect_idle_alerts --loop "${IDLE_ALERT_INTERVAL_SECONDS:-60}"
         ;;
-    gunicorn)
+    gunicorn|gunicorn-quiet)
+        # gunicorn-quiet (Pi overlay) leaves out the per-request access log.
+        if [ "$1" = "gunicorn-quiet" ]; then
+            set --
+        else
+            set -- --access-logfile -
+        fi
         if [ "${DJANGO_ALLOW_PRIVILEGED_DB_ROLE:-false}" != "true" ]; then
             python manage.py check_db_role
         fi
@@ -25,7 +31,7 @@ case "${1:-}" in
             --threads "${GUNICORN_THREADS:-4}" \
             --worker-class gthread \
             --timeout "${GUNICORN_TIMEOUT:-30}" \
-            --access-logfile - \
+            "$@" \
             --forwarded-allow-ips "*" \
             --no-control-socket
         ;;

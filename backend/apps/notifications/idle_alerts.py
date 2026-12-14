@@ -16,7 +16,6 @@ from datetime import timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -29,6 +28,10 @@ from .scope import can_supervise
 
 log = logging.getLogger(__name__)
 LOOKBACK_DAYS = 31
+# Stop tracking idle-gap alerts whose gap_date is this many days or more in the past.
+# A shift belongs to its start day and lasts at most about 24 h, so it ends before the
+# start of day + 2; four days on it has been over for more than 48 h in every case.
+STALE_AFTER_DAYS = 4
 
 
 def _key(station_id, start_iso):
@@ -78,55 +81,105 @@ def _recipients(station, ended):
     return [tuple(row) for row in targets.values()]
 
 
-def _upsert(user, station, day, gap, escalated, as_of):
-    key = _key(station.id, gap["start"])
-    title, body = _copy(station, gap, escalated)
-    with transaction.atomic():
-        row, created = Notification.objects.select_for_update().get_or_create(
-            recipient=user, dedupe_key=key,
-            defaults={"kind": Notification.Kind.IDLE_GAP, "title": title, "body": body,
-                      "link": _link(station, day, gap), "workstation": station,
-                      "gap_start": parse_datetime(gap["start"]),
-                      "gap_end": parse_datetime(gap["end"]), "gap_date": day,
-                      "unexplained_seconds": gap["unexplained_seconds"],
-                      "escalated": escalated})
-        if created:
-            return True
-        changed = {"gap_end": parse_datetime(gap["end"]),
-                   "unexplained_seconds": gap["unexplained_seconds"]}
-        if escalated and not row.escalated:
-            changed.update(escalated=True, read_at=None)
-        if row.resolved_at is not None:
-            changed["resolved_at"] = None
-        title, body = _copy(station, gap, row.escalated or escalated)
-        changed.update(title=title, body=body)
-        Notification.objects.filter(pk=row.pk).update(**changed)
-    return False
+TRACKED_FIELDS = ("gap_end", "unexplained_seconds", "escalated", "read_at", "resolved_at",
+                  "title", "body")
 
 
-def detect(*, now=None, station_ids=None) -> dict:
+def _desired(user, station, day, gap, escalated, existing):
+    """Field values one recipient's alert for this gap should have now."""
+
+    is_escalated = escalated or (existing is not None and existing.escalated)
+    title, body = _copy(station, gap, is_escalated)
+    values = {"gap_end": parse_datetime(gap["end"]),
+              "unexplained_seconds": gap["unexplained_seconds"],
+              "escalated": is_escalated,
+              "read_at": existing.read_at if existing is not None else None,
+              "resolved_at": None, "title": title, "body": body}
+    if escalated and existing is not None and not existing.escalated:
+        values["read_at"] = None  # an escalation shows up as unread again
+    return values
+
+
+def _reconcile(station, wanted, stats):
+    """Create missing alerts and update only the rows whose values changed.
+
+    wanted: {(recipient_id, dedupe_key): (user, day, gap, escalated)} for one station.
+    """
+
+    if not wanted:
+        return
+    keys = {key for _, key in wanted}
+    existing = {(row.recipient_id, row.dedupe_key): row for row in Notification.objects.filter(
+        kind=Notification.Kind.IDLE_GAP, workstation=station, dedupe_key__in=keys)}
+    creates, updates = [], []
+    for ident, (user, day, gap, escalated) in wanted.items():
+        row = existing.get(ident)
+        if row is None:
+            values = _desired(user, station, day, gap, escalated, None)
+            creates.append(Notification(
+                recipient=user, dedupe_key=ident[1], kind=Notification.Kind.IDLE_GAP,
+                link=_link(station, day, gap), workstation=station,
+                gap_start=parse_datetime(gap["start"]), gap_date=day, **values))
+            continue
+        if row.stale_at is not None:
+            continue  # closed as stale: never rewritten or reopened by detection
+        values = _desired(user, station, day, gap, escalated, row)
+        if any(getattr(row, field) != values[field] for field in TRACKED_FIELDS):
+            for field in TRACKED_FIELDS:
+                setattr(row, field, values[field])
+            updates.append(row)
+    if creates:
+        # ignore_conflicts: a concurrent pass (loop and a job start) may have inserted it.
+        Notification.objects.bulk_create(creates, ignore_conflicts=True)
+        stats["created"] += len(creates)
+    if updates:
+        Notification.objects.bulk_update(updates, list(TRACKED_FIELDS))
+        stats["updated"] += len(updates)
+
+
+def _stale_before(today):
+    """Latest gap_date that is certainly past the cutoff (returned value is inclusive)."""
+
+    return today - timedelta(days=STALE_AFTER_DAYS)
+
+
+def detect(*, now=None, station_ids=None, close_stale=True) -> dict:
     as_of = now or timezone.now()
-    stats = {"created": 0, "resolved": 0, "gaps": 0}
+    stats = {"created": 0, "updated": 0, "resolved": 0, "stale": 0, "gaps": 0}
     site = Site.objects.order_by("code").first()
     if site is None:
         return stats
     zone = ZoneInfo(site.time_zone)
     today = as_of.astimezone(zone).date()
+    stale_before = _stale_before(today)
     stations = (Station.objects.filter(site=site, is_active=True)
                 .select_related("site", "cell", "cell__department__manager")
                 .prefetch_related("cell__supervisors__groups"))
     if station_ids is not None:
         stations = stations.filter(pk__in=list(station_ids))
     stations = list(stations)
+
+    # Alerts whose shift ended more than about 48 h ago stop being rescanned. They are
+    # closed once as stale (still unresolved: no reason was declared).
+    stale = Notification.objects.filter(
+        kind=Notification.Kind.IDLE_GAP, workstation__in=stations, resolved_at__isnull=True,
+        stale_at__isnull=True, gap_date__lte=stale_before)
+    # The EXISTS check is read-only, so a pass with nothing to close writes nothing.
+    if close_stale and stale.exists():
+        stats["stale"] += stale.update(stale_at=as_of)
+
     open_rows = list(Notification.objects.filter(
-        kind=Notification.Kind.IDLE_GAP, resolved_at__isnull=True,
-        workstation__in=stations, gap_date__gte=today - timedelta(days=LOOKBACK_DAYS)))
+        kind=Notification.Kind.IDLE_GAP, resolved_at__isnull=True, stale_at__isnull=True,
+        workstation__in=stations, gap_date__gt=stale_before,
+        gap_date__gte=today - timedelta(days=LOOKBACK_DAYS)))
     extra = {}
     for row in open_rows:
         extra.setdefault(row.workstation_id, set()).add(row.gap_date)
     for station in stations:
-        days = {today, today - timedelta(days=1)} | extra.get(station.id, set())
-        seen, cleared, scanned = set(), set(), set()
+        days = {d for d in {today, today - timedelta(days=1)} | extra.get(station.id, set())
+                if d > stale_before}
+        seen, scanned = set(), set()
+        wanted = {}
         for day in sorted(days):
             scanned.add(day)
             body = workstation_timeline(station.id, day, now=as_of)
@@ -135,26 +188,54 @@ def detect(*, now=None, station_ids=None) -> dict:
                     continue
                 key = _key(station.id, gap["start"])
                 if gap["unexplained_seconds"] < MIN_UNEXPLAINED_SECONDS:
-                    cleared.add(key)
                     continue
                 seen.add(key)
                 stats["gaps"] += 1
                 ended = as_of >= _shift_end(body, gap)
                 for user, escalated in _recipients(station, ended):
-                    if _upsert(user, station, day, gap, escalated, as_of):
-                        stats["created"] += 1
-        stale = Notification.objects.filter(
+                    ident = (user.pk, key)
+                    previous = wanted.get(ident)
+                    wanted[ident] = (user, day, gap,
+                                     escalated or (previous[3] if previous else False))
+        _reconcile(station, wanted, stats)
+        gone = Notification.objects.filter(
             kind=Notification.Kind.IDLE_GAP, workstation=station, resolved_at__isnull=True,
-            gap_date__in=scanned).exclude(dedupe_key__in=seen)
-        stats["resolved"] += stale.update(resolved_at=as_of)
+            stale_at__isnull=True, gap_date__in=scanned).exclude(dedupe_key__in=seen)
+        if gone.exists():  # read-only check: no UPDATE statement when nothing is resolved
+            stats["resolved"] += gone.update(resolved_at=as_of)
     return stats
+
+
+def retention_days() -> int:
+    from django.conf import settings
+
+    return int(getattr(settings, "NOTIFICATION_RETENTION_DAYS", 90))
+
+
+def purge_notifications(*, now=None, days=None) -> int:
+    """Delete read, resolved or stale notifications older than the retention period.
+
+    Unread alerts that are still open are kept however old they are. 0 disables it.
+    """
+
+    from django.db.models import Q
+
+    days = retention_days() if days is None else int(days)
+    if days <= 0:
+        return 0
+    cutoff = (now or timezone.now()) - timedelta(days=days)
+    done = Q(read_at__isnull=False) | Q(resolved_at__isnull=False) | Q(stale_at__isnull=False)
+    _, per_model = Notification.objects.filter(done, created_at__lt=cutoff).delete()
+    return per_model.get(Notification._meta.label, 0)
 
 
 def refresh_station(station_id) -> dict | None:
     """Run detection for one workstation. Never raises: alerts must not block production."""
 
     try:
-        return detect(station_ids=[station_id])
+        # Only the periodic loop closes old alerts as stale. A request (job start,
+        # declaration) uses the wall clock, and closing is not urgent there.
+        return detect(station_ids=[station_id], close_stale=False)
     except Exception:  # noqa: BLE001
         log.exception("Idle alert detection failed for workstation %s", station_id)
         return None

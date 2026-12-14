@@ -113,8 +113,8 @@ export default function NotificationBell() {
                 <li key={row.id}>
                   <button
                     type="button"
-                    className={'ss-bell-item' + (row.read_at ? '' : ' is-unread')
-                      + (row.resolved_at ? ' is-resolved' : '')}
+                    className={'ss-bell-item' + (row.read_at || row.stale_at ? '' : ' is-unread')
+                      + (row.resolved_at || row.stale_at ? ' is-resolved' : '')}
                     onClick={() => choose(row)}
                   >
                     <span className="ss-bell-title">{row.title}</span>
@@ -123,6 +123,7 @@ export default function NotificationBell() {
                       {when(row.created_at)}
                       {row.escalated && ' · Escalated'}
                       {row.resolved_at && ' · Explained'}
+                      {!row.resolved_at && row.stale_at && ' · Closed (older than 48 h)'}
                     </span>
                   </button>
                 </li>
