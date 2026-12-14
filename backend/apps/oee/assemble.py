@@ -6,6 +6,7 @@ store a period cache and it has no command that sets an OEE figure.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 
 from django.db.models import Q
@@ -22,10 +23,11 @@ from apps.masterdata.models import Station
 from apps.oee.idle import idle_loss_pauses
 from apps.participation.models import ParticipationInterval
 from apps.quality.models import JobQuality
-from apps.quality.projector import QUALITY_EVENTS
+from apps.quality.projector import QUALITY_EVENTS, counts_of
 from apps.standards.models import StandardVersion
 from engines.oee import (
     QUALITY_DEFINITION,
+    QUALITY_INVALID,
     Output,
     Pause,
     Remaining,
@@ -33,10 +35,17 @@ from engines.oee import (
     Span,
     Standard,
     evaluate,
+    official_oee,
     to_public_dict,
 )
 from engines.quality import Counts as QualityCounts
-from engines.quality import order_fulfillment_quantity
+from engines.quality import (
+    WindowQuantity,
+    attribute_job_window,
+    counts_for_definition,
+    order_fulfillment_quantity,
+    quality_record_problem,
+)
 
 _HORIZON = timedelta(days=14)
 _PLANNED_KINDS = {KIND_PRODUCTION, KIND_OVERTIME}
@@ -76,8 +85,10 @@ def workstation_parts(station_id, start, end, scope=None) -> dict:
     outputs = _outputs(
         _processed(station_id=station.id, start=start, end=end, scope=scope),
         _presence(sessions))
-    quality = _quality_in_window(
-        station.id, start, end, sum(row.quantity for row in outputs), scope=scope)
+    definition = _quality_definition_for_sessions(sessions)
+    quality, problems = _window_quality(
+        station_id=station.id, job=None, start=start, end=end, scope=scope,
+        definition=definition)
     standards = _standards(outputs, sessions)
     remaining = _remaining_jobs(sessions, as_of)
     done = sum(row.quantity for row in outputs)
@@ -101,8 +112,9 @@ def workstation_parts(station_id, start, end, scope=None) -> dict:
         remaining=remaining,
         as_of=as_of,
         future_planned=future,
-        quality_definition=_quality_definition_for_sessions(sessions),
+        quality_definition=definition,
     ))
+    result = _apply_quality_problems(result, problems)
     return {
         "public": _envelope("workstation_period", station, None, Span(start, end), as_of, result),
         "result": result,
@@ -182,12 +194,15 @@ def _job_parts_for_window(
     outputs = _outputs(event_query, _presence(sessions))
     if windowed:
         done = sum(row.quantity for row in outputs)
-        quality = _job_quality_window(job, window_start, window_end, done)
+        quality, problems = _window_quality(
+            station_id=None, job=job, start=window_start, end=window_end, scope=None,
+            definition=job.quality_policy.version)
         planned_quantity = state.current_planned_quantity
         remaining = ()
     else:
         done = state.processed_total
         quality = _job_quality(job, state)
+        problems = _problems_for_counts(job, quality)
         planned_quantity = state.current_planned_quantity
         cell_id, staffing = _run_context(job, sessions, as_of)
         fulfillment = order_fulfillment_quantity(
@@ -221,6 +236,7 @@ def _job_parts_for_window(
         future_planned=_future(station, as_of) if station is not None else (),
         quality_definition=job.quality_policy.version,
     ))
+    result = _apply_quality_problems(result, problems)
     clip_start = window_start if windowed else bounds.start
     clip_end = window_end if windowed else bounds.end
     recorded = _recorded_seconds(pauses, clip_start, clip_end)
@@ -408,55 +424,108 @@ def _quality_definition_for_sessions(sessions) -> str:
     return QUALITY_DEFINITION
 
 
-def _quality_in_window(station_id, start, end, processed: int, scope=None) -> QualityCounts:
-    totals = {
-        QuantityCategory.FIRST_PASS_GOOD: 0,
-        QuantityCategory.REWORK_REQUIRED: 0,
-        QuantityCategory.FIRST_PASS_SCRAP: 0,
-        QuantityCategory.REWORK_ACCEPTED: 0,
-        QuantityCategory.REWORK_SCRAP: 0,
-    }
-    events = ProductionEvent.objects.filter(
-        station_id=station_id, event_type__in=QUALITY_EVENTS,
-        occurred_at__gte=start, occurred_at__lt=end,
+def _window_quality(*, station_id, job, start, end, scope, definition):
+    """Quality for the window, plus any job whose lifetime records cannot be used.
+
+    Dispositions are walked in time order against units already processed, including
+    units processed before ``start``. A scrap entry for earlier output does not by
+    itself make this window's quality unavailable.
+    """
+
+    processed_q = Q(
+        event_type=EventType.QUANTITY_RECORDED,
+        quantity_category=QuantityCategory.PROCESSED,
+        session_id__isnull=False,
+        payload__actor_method=SERVICE_ACTOR,
     )
-    if scope is not None and scope.active:
-        events = scope.filter_events(events)
+    recorded = ProductionEvent.objects.filter(occurred_at__lt=end).filter(
+        processed_q | Q(event_type__in=QUALITY_EVENTS))
+    if job is not None:
+        recorded = recorded.filter(job_id=job.id)
+    else:
+        touched = ProductionEvent.objects.filter(
+            station_id=station_id, occurred_at__gte=start, occurred_at__lt=end,
+        ).filter(processed_q | Q(event_type__in=QUALITY_EVENTS))
+        if scope is not None and scope.active:
+            touched = scope.filter_events(touched)
+        job_ids = list(touched.values_list("job_id", flat=True).distinct())
+        if not job_ids:
+            return QualityCounts(), []
+        recorded = recorded.filter(job_id__in=job_ids)
+    events = list(recorded.select_related("job", "job__quality_policy"))
+    events.sort(key=_quality_event_key)
+    by_job: dict = {}
     for event in events:
-        if event.quantity_category in totals and event.quantity:
-            totals[event.quantity_category] += event.quantity
-    return QualityCounts(
-        processed=processed,
-        first_pass_good=totals[QuantityCategory.FIRST_PASS_GOOD],
-        rework_required=totals[QuantityCategory.REWORK_REQUIRED],
-        first_pass_scrap=totals[QuantityCategory.FIRST_PASS_SCRAP],
-        rework_accepted=totals[QuantityCategory.REWORK_ACCEPTED],
-        rework_scrap=totals[QuantityCategory.REWORK_SCRAP],
-    )
+        in_window = start <= event.occurred_at < end
+        if in_window and station_id is not None and event.station_id != station_id:
+            continue
+        if not event.quantity:
+            continue
+        by_job.setdefault(event.job_id, []).append((event, in_window))
+    if not by_job:
+        return QualityCounts(), []
+    projections = {
+        row.job_id: row for row in JobQuality.objects.filter(job_id__in=by_job)
+    }
+    slices = []
+    problems = []
+    for job_id, rows in by_job.items():
+        job_row = rows[0][0].job
+        quantities = tuple(
+            WindowQuantity(
+                kind=_quantity_kind(event),
+                quantity=event.quantity,
+                in_window=in_window,
+                rework_completed=(event.payload or {}).get("quality_command") == "rework_completed",
+            )
+            for event, in_window in rows
+        )
+        slices.append((
+            job_row.quality_policy.code,
+            attribute_job_window(job_row.quality_policy.code, quantities),
+        ))
+        projection = projections.get(job_id)
+        if projection is not None:
+            problems.extend(_problems_for_counts(job_row, counts_of(projection)))
+    return counts_for_definition(definition, tuple(slices)), problems
 
 
-def _job_quality_window(job, start, end, processed: int) -> QualityCounts:
-    totals = {
-        QuantityCategory.FIRST_PASS_GOOD: 0,
-        QuantityCategory.REWORK_REQUIRED: 0,
-        QuantityCategory.FIRST_PASS_SCRAP: 0,
-        QuantityCategory.REWORK_ACCEPTED: 0,
-        QuantityCategory.REWORK_SCRAP: 0,
-    }
-    events = ProductionEvent.objects.filter(
-        job_id=job.id, event_type__in=QUALITY_EVENTS,
-        occurred_at__gte=start, occurred_at__lt=end,
+def _quality_event_key(event):
+    processed = (
+        event.event_type == EventType.QUANTITY_RECORDED
+        and event.quantity_category == QuantityCategory.PROCESSED
     )
-    for event in events:
-        if event.quantity_category in totals and event.quantity:
-            totals[event.quantity_category] += event.quantity
-    return QualityCounts(
-        processed=processed,
-        first_pass_good=totals[QuantityCategory.FIRST_PASS_GOOD],
-        rework_required=totals[QuantityCategory.REWORK_REQUIRED],
-        first_pass_scrap=totals[QuantityCategory.FIRST_PASS_SCRAP],
-        rework_accepted=totals[QuantityCategory.REWORK_ACCEPTED],
-        rework_scrap=totals[QuantityCategory.REWORK_SCRAP],
+    return (event.occurred_at, 0 if processed else 1, event.pk)
+
+
+def _quantity_kind(event) -> str:
+    if (event.event_type == EventType.QUANTITY_RECORDED
+            and event.quantity_category == QuantityCategory.PROCESSED):
+        return "PROCESSED"
+    return event.quantity_category
+
+
+def _problems_for_counts(job, counts) -> list[str]:
+    text = quality_record_problem(
+        job.job_number, counts, policy_code=job.quality_policy.code)
+    return [text] if text else []
+
+
+def _apply_quality_problems(result, problems: list[str]):
+    if not problems:
+        return result
+    quality = replace(
+        result.quality,
+        available=False,
+        value=None,
+        reason=QUALITY_INVALID,
+        detail=" ".join(problems),
+        final_yield=None,
+    )
+    return replace(
+        result,
+        quality=quality,
+        oee=official_oee(result.availability, result.performance, quality),
     )
 
 

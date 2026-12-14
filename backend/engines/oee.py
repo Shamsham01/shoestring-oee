@@ -136,6 +136,7 @@ class Factor:
     coverage_numerator: int | None = None
     coverage_denominator: int | None = None
     final_yield: Fraction | None = None
+    detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -297,11 +298,11 @@ def official_oee(availability_factor: Factor, performance_factor: Factor,
 
     factors = (availability_factor, performance_factor, quality)
     if any(not factor.available or factor.value is None for factor in factors):
-        reasons = []
-        for factor in factors:
-            if not factor.available and factor.reason and factor.reason not in reasons:
-                reasons.append(factor.reason)
-        return _unavailable(reasons[0] if reasons else NO_OPERATING_TIME)
+        missing = next(
+            (factor for factor in factors if not factor.available and factor.reason), None)
+        if missing is None:
+            return _unavailable(NO_OPERATING_TIME)
+        return _unavailable(missing.reason, detail=missing.detail)
     value = Fraction(1)
     for factor in factors:
         value *= factor.value
@@ -420,7 +421,8 @@ def _rollup_quality(
         return _unavailable(NO_PROCESSED_QUANTITY)
     missing = [factor for factor in factors if not factor.available or factor.value is None]
     if missing:
-        return _unavailable(missing[0].reason or QUALITY_INVALID)
+        return _unavailable(
+            missing[0].reason or QUALITY_INVALID, detail=missing[0].detail)
     return quality_factor(
         _sum_counts(qualities), quality_definition=quality_definition)
 
@@ -611,10 +613,12 @@ def _missing_yield_reason(reported: dict) -> str:
     return QUALITY_INVALID
 
 
-def _unavailable(reason: str, unverified_downtime_seconds: int = 0) -> Factor:
+def _unavailable(reason: str, unverified_downtime_seconds: int = 0,
+                 detail: str | None = None) -> Factor:
     return Factor(
         available=False, value=None, reason=reason,
-        unverified_downtime_seconds=unverified_downtime_seconds)
+        unverified_downtime_seconds=unverified_downtime_seconds,
+        detail=detail)
 
 
 def _narrow(candidates: list[Standard], wanted: str | None, field: str) -> list[Standard]:
@@ -721,13 +725,18 @@ def _duration_ms(start: datetime, end: datetime) -> int:
 
 def _ratio_dict(factor: Factor) -> dict:
     if not factor.available or factor.value is None:
-        return {"available": False, "numerator": None, "denominator": None, "reason": factor.reason}
-    return {
-        "available": True,
-        "numerator": factor.value.numerator,
-        "denominator": factor.value.denominator,
-        "reason": None,
-    }
+        body = {
+            "available": False, "numerator": None, "denominator": None, "reason": factor.reason}
+    else:
+        body = {
+            "available": True,
+            "numerator": factor.value.numerator,
+            "denominator": factor.value.denominator,
+            "reason": None,
+        }
+    if factor.detail:
+        body["detail"] = factor.detail
+    return body
 
 
 def _minutes(seconds: int | None) -> int | None:

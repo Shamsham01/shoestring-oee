@@ -155,5 +155,17 @@ describe('workstation analytics figures', () => {
       planned_minutes: 90,
     })).toBe('72 of 90 min planned')
     expect(factorContext('quality', { available: true, numerator: 9, denominator: 10 })).toBe('9 / 10')
+    const detail = 'Job J1: 10 processed, 12 first-pass good, 0 first-pass scrap, 0 rework required (0 rework accepted, 0 rework scrap). Those quality records do not add up. Fix the quality records on job J1.'
+    expect(factorContext('quality', {
+      available: false,
+      reason: 'quality_invalid',
+      reason_label: 'Quality records do not add up.',
+      detail,
+    })).toBe(detail)
+    expect(factorContext('oee', {
+      available: false,
+      reason: 'quality_invalid',
+      reason_label: detail,
+    })).toBe(detail)
   })
 })

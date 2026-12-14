@@ -399,6 +399,14 @@
   gap: 0.12rem;
 }
 
+.ws-kpi-copy,
+.ws-kpi-copy strong,
+.ws-kpi-note {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: break-word;
+}
+
 .ws-kpi-cell span {
   color: var(--ss-text-secondary);
   font-size: 0.75rem;
@@ -425,6 +433,7 @@
   letter-spacing: 0;
   text-transform: none;
   line-height: 1.3;
+  text-wrap: pretty;
 }
 
 .ws-gauge {
@@ -770,7 +779,6 @@
   }
 
   .op-jobs-main,
-  .ws-kpi,
   .ws-analytics-grid {
     grid-template-columns: 1fr;
   }
@@ -972,13 +980,10 @@
   }
 }
 
-@media (min-width: 720px) and (max-width: 1099px) {
+/* Four KPI cards on a laptop, two by two below 900px, one column only on a phone. */
+@media (max-width: 899px) {
   .ws-kpi {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ws-jobs {
-    grid-column: 1 / -1;
   }
 }
 
@@ -992,9 +997,9 @@
   }
 }
 
-@media (max-width: 719px) {
+@media (max-width: 559px) {
   .ws-kpi {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
