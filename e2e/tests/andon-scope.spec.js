@@ -94,8 +94,6 @@ test('andon view scoped to a department and a zone, with locations per carousel 
     if (await pause.isVisible()) await pause.click()
     await expect(grid).toHaveAttribute('data-per-page', '4')
     await expect(grid.locator('.andon-tile')).toHaveCount(4)
-    await expect(page.getByTestId('andon-tv').getByText('Andon finishing bench')).toHaveCount(1)
-    await expect(page.getByTestId('andon-tv').getByText('Line A2 bench')).toHaveCount(0)
     const fits = await page.evaluate(() => ({
       scroll: document.documentElement.scrollHeight,
       inner: window.innerHeight,
@@ -107,14 +105,15 @@ test('andon view scoped to a department and a zone, with locations per carousel 
       '/api/v1/andon-views/slug/' + view.slug + '/live/',
     )).json()
     const codes = live.tiles.map((tile) => tile.workstation.code)
+    // Assembly department (A1 and A2, including ST-02) plus finishing zone F1.
     expect(codes).toContain('ANDF1')
-    expect(codes).not.toContain('ST-02')
+    expect(codes).toContain('ST-01')
+    expect(codes).toContain('ST-02')
+    expect(codes).not.toContain('ST-03')
+    await expect(page.getByTestId('andon-screen-head')).toContainText(codes.length + ' locations')
     const status = live.summary.status
     const counted = Object.values(status).reduce((sum, value) => sum + value, 0)
     expect(counted).toBe(live.tiles.length)
-    await expect(page.getByTestId('andon-screen-head')).toContainText(
-      live.tiles.length + ' locations',
-    )
 
     // Change to 6 per page from the panel.
     await page.mouse.move(10, 10)
