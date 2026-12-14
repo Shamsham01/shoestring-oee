@@ -11,6 +11,16 @@ described below.
 
 ### Added
 
+- Andon TV department and zone views. A saved view can now cover any mix of whole
+  departments and single zones (assembly areas), filtered on the server, so a
+  shop-floor screen can show one department or zone from its own kiosk URL
+  (`/tv/<slug>?kiosk=1`). The screen header shows the view name and its scope, and
+  the summary strip counts only the workstations in scope. Manage views lists every
+  saved view with New view, Open and Edit, and shows each kiosk URL. Older single
+  department or zone views keep working and open with that item ticked.
+- Andon TV carousel locations per page. Focus carousel views can show 4, 6, 8 or 12
+  locations per page, or a custom number from 1 to 24, laid out to fill the screen.
+  Before, the carousel always showed at most 2.
 - Live overview zone filter. Choose one or more zones, or All zones, beside the
   workstation status chips. The choice is stored in the address bar as
   `?zones=` (area ids, plus `none` for workstations with no area) so an Andon
@@ -20,6 +30,9 @@ described below.
 
 ### Changed
 
+- The department and zone line on Live overview location cards and Andon TV tiles is
+  smaller and stays on one line, with the full text as a tooltip, so cards in a row
+  line up.
 - Fewer SD-card writes on the Pi profile: change-only idle-gap alert updates, alerts
   closed as stale after about 48 hours, daily notification retention
   (`NOTIFICATION_RETENTION_DAYS`, default 90), capped `local` container logs,

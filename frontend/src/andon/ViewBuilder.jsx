@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import ErrorAlert from '../components/ErrorAlert'
 import { copyText } from '../lib/clipboard'
+import { MAX_CARDS_PER_PAGE, MIN_CARDS_PER_PAGE } from './gridLayout'
 
 const DEFAULT_OPTIONS = {
   show_oee_breakdown: true,
@@ -12,6 +13,8 @@ const DEFAULT_OPTIONS = {
   cards_per_page: 6,
 }
 
+const PER_PAGE_PRESETS = [4, 6, 8, 12]
+
 const EMPTY_FORM = {
   id: null,
   name: '',
@@ -20,6 +23,8 @@ const EMPTY_FORM = {
   department: '',
   zone: '',
   workstation_ids: [],
+  scope_department_ids: [],
+  scope_zone_ids: [],
   layout_mode: 'SUMMARY_AND_GRID',
   theme: 'dark',
   rotate_seconds: 0,
@@ -28,18 +33,24 @@ const EMPTY_FORM = {
   is_default: false,
 }
 
+const SINGLE_SCOPES = ['DEPARTMENT', 'ZONE']
+
+function toggleId(list, id, on) {
+  const next = new Set(list)
+  if (on) next.add(id)
+  else next.delete(id)
+  return [...next]
+}
+
 export default function ViewBuilder({ open, onClose, initial, canWrite }) {
   const client = useQueryClient()
   const [form, setForm] = useState(EMPTY_FORM)
   const [copyNote, setCopyNote] = useState('')
-  const departments = useQuery({
-    queryKey: ['andon-departments'],
-    queryFn: ({ signal }) => api.departments({}, signal),
-    enabled: open,
-  })
-  const areas = useQuery({
-    queryKey: ['andon-areas'],
-    queryFn: ({ signal }) => api.areas({}, signal),
+  const [scopeError, setScopeError] = useState('')
+  const [customPerPage, setCustomPerPage] = useState(false)
+  const tree = useQuery({
+    queryKey: ['andon-organisation-tree'],
+    queryFn: ({ signal }) => api.organisationTree({}, signal),
     enabled: open,
   })
   const stations = useQuery({
@@ -49,17 +60,31 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
   })
   useEffect(() => {
     if (!open) return
+    setScopeError('')
     if (initial) {
+      // Older single department / zone views open in the multi-select scope with that
+      // one item ticked, so they can be widened without re-creating the view.
+      const legacyDepartment = initial.scope_type === 'DEPARTMENT' && initial.department?.id
+      const legacyZone = initial.scope_type === 'ZONE' && initial.zone?.id
+      const multi = SINGLE_SCOPES.includes(initial.scope_type) || initial.scope_type === 'SELECTION'
       setForm({
         ...EMPTY_FORM,
         ...initial,
+        scope_type: multi ? 'SELECTION' : (initial.scope_type || 'SITE'),
         department: initial.department?.id || '',
         zone: initial.zone?.id || '',
         workstation_ids: initial.workstation_ids || [],
+        scope_department_ids: legacyDepartment
+          ? [initial.department.id]
+          : (initial.scope_department_ids || []),
+        scope_zone_ids: legacyZone ? [initial.zone.id] : (initial.scope_zone_ids || []),
         display_options: { ...DEFAULT_OPTIONS, ...(initial.display_options || {}) },
       })
+      const perPage = Number(initial.display_options?.cards_per_page ?? DEFAULT_OPTIONS.cards_per_page)
+      setCustomPerPage(!PER_PAGE_PRESETS.includes(perPage))
     } else {
       setForm(EMPTY_FORM)
+      setCustomPerPage(false)
     }
     setCopyNote('')
   }, [open, initial])
@@ -69,11 +94,18 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
       : api.createAndonView(body)),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ['andon-views'] })
+      client.invalidateQueries({ queryKey: ['andon-live'] })
       onClose()
     },
   })
   if (!open) return null
   const stationRows = stations.data?.results || []
+  const departments = (tree.data?.departments || []).map((row) => ({
+    id: row.id,
+    name: row.name,
+    areas: row.areas || [],
+  }))
+  const unassignedAreas = tree.data?.unassigned_areas || []
   function patch(field, value) {
     setForm((prev) => ({ ...prev, [field]: value }))
   }
@@ -86,6 +118,15 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
   function submit(event) {
     event.preventDefault()
     if (!canWrite) return
+    const selection = form.scope_type === 'SELECTION'
+    if (selection && form.scope_department_ids.length === 0 && form.scope_zone_ids.length === 0) {
+      setScopeError('Tick at least one department or zone.')
+      return
+    }
+    setScopeError('')
+    const perPage = Math.min(MAX_CARDS_PER_PAGE, Math.max(
+      MIN_CARDS_PER_PAGE, Math.round(Number(form.display_options.cards_per_page)) || 6,
+    ))
     const body = {
       name: form.name.trim(),
       description: form.description,
@@ -94,18 +135,20 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
       theme: form.theme,
       rotate_seconds: Number(form.rotate_seconds) || 0,
       refresh_seconds: Number(form.refresh_seconds) || 10,
-      display_options: form.display_options,
+      display_options: { ...form.display_options, cards_per_page: perPage },
       is_default: form.is_default,
-      department: form.scope_type === 'DEPARTMENT' ? form.department : null,
-      zone: form.scope_type === 'ZONE' ? form.zone : null,
+      department: null,
+      zone: null,
       workstation_ids: form.scope_type === 'WORKSTATIONS' ? form.workstation_ids : [],
+      scope_department_ids: selection ? form.scope_department_ids : [],
+      scope_zone_ids: selection ? form.scope_zone_ids : [],
     }
     save.mutate(body)
   }
   async function copyKioskUrl() {
     const slug = form.slug || initial?.slug
     if (!slug) return
-    const url = `${window.location.origin}/tv/${slug}?kiosk=1`
+    const url = window.location.origin + '/tv/' + slug + '?kiosk=1'
     if (await copyText(url)) {
       setCopyNote('Kiosk URL copied')
     } else {
@@ -113,6 +156,11 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
       setCopyNote(url)
     }
   }
+  const perPageValue = Number(form.display_options.cards_per_page ?? DEFAULT_OPTIONS.cards_per_page)
+  const perPageChoice = !customPerPage && PER_PAGE_PRESETS.includes(perPageValue)
+    ? String(perPageValue)
+    : 'custom'
+  const kioskPath = (form.slug || initial?.slug) ? '/tv/' + (form.slug || initial?.slug) + '?kiosk=1' : ''
   return (
     <div className="andon-drawer-backdrop" role="presentation" onClick={onClose}>
       <div
@@ -139,37 +187,71 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
           </label>
           <label className="andon-field">
             Scope
-            <select value={form.scope_type} disabled={!canWrite}
-              onChange={(e) => patch('scope_type', e.target.value)}>
-              <option value="SITE">Site</option>
-              <option value="DEPARTMENT">Department</option>
-              <option value="ZONE">Zone</option>
-              <option value="WORKSTATIONS">Workstations</option>
+            <select value={form.scope_type} disabled={!canWrite} data-testid="andon-scope-type"
+              onChange={(e) => { patch('scope_type', e.target.value); setScopeError('') }}>
+              <option value="SITE">Whole site</option>
+              <option value="SELECTION">Departments and/or zones</option>
+              <option value="WORKSTATIONS">Selected workstations</option>
             </select>
           </label>
-          {form.scope_type === 'DEPARTMENT' && (
-            <label className="andon-field">
-              Department
-              <select value={form.department} disabled={!canWrite}
-                onChange={(e) => patch('department', e.target.value)}>
-                <option value="">Choose…</option>
-                {(departments.data?.results || []).map((row) => (
-                  <option key={row.id} value={row.id}>{row.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          {form.scope_type === 'ZONE' && (
-            <label className="andon-field">
-              Zone
-              <select value={form.zone} disabled={!canWrite}
-                onChange={(e) => patch('zone', e.target.value)}>
-                <option value="">Choose…</option>
-                {(areas.data?.results || []).map((row) => (
-                  <option key={row.id} value={row.id}>{row.name}</option>
-                ))}
-              </select>
-            </label>
+          {form.scope_type === 'SELECTION' && (
+            <fieldset className="andon-field andon-scope-picker" data-testid="andon-scope-picker">
+              <legend>Departments and zones</legend>
+              <p className="andon-hint">
+                Tick whole departments, single zones, or both. A screen shows every
+                workstation in the ticked departments and zones.
+              </p>
+              {tree.isLoading && <p className="andon-hint">Loading departments and zones…</p>}
+              {tree.error && <ErrorAlert error={tree.error} />}
+              {departments.map((department) => (
+                <div key={department.id} className="andon-scope-group">
+                  <label className="andon-scope-dept">
+                    <input
+                      type="checkbox"
+                      disabled={!canWrite}
+                      checked={form.scope_department_ids.includes(department.id)}
+                      onChange={(e) => patch('scope_department_ids', toggleId(
+                        form.scope_department_ids, department.id, e.target.checked,
+                      ))}
+                    />
+                    <strong>{department.name}</strong>
+                    <span className="andon-hint">whole department</span>
+                  </label>
+                  {department.areas.map((area) => (
+                    <label key={area.id} className="andon-scope-zone">
+                      <input
+                        type="checkbox"
+                        disabled={!canWrite}
+                        checked={form.scope_zone_ids.includes(area.id)}
+                        onChange={(e) => patch('scope_zone_ids', toggleId(
+                          form.scope_zone_ids, area.id, e.target.checked,
+                        ))}
+                      />
+                      {area.name}
+                    </label>
+                  ))}
+                </div>
+              ))}
+              {unassignedAreas.length > 0 && (
+                <div className="andon-scope-group">
+                  <span className="andon-hint">Zones without a department</span>
+                  {unassignedAreas.map((area) => (
+                    <label key={area.id} className="andon-scope-zone">
+                      <input
+                        type="checkbox"
+                        disabled={!canWrite}
+                        checked={form.scope_zone_ids.includes(area.id)}
+                        onChange={(e) => patch('scope_zone_ids', toggleId(
+                          form.scope_zone_ids, area.id, e.target.checked,
+                        ))}
+                      />
+                      {area.name}
+                    </label>
+                  ))}
+                </div>
+              )}
+              {scopeError && <p className="andon-error" role="alert">{scopeError}</p>}
+            </fieldset>
           )}
           {form.scope_type === 'WORKSTATIONS' && (
             <fieldset className="andon-field andon-checkboxes">
@@ -180,12 +262,9 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
                     type="checkbox"
                     disabled={!canWrite}
                     checked={form.workstation_ids.includes(row.id)}
-                    onChange={(e) => {
-                      const next = new Set(form.workstation_ids)
-                      if (e.target.checked) next.add(row.id)
-                      else next.delete(row.id)
-                      patch('workstation_ids', [...next])
-                    }}
+                    onChange={(e) => patch('workstation_ids', toggleId(
+                      form.workstation_ids, row.id, e.target.checked,
+                    ))}
                   />
                   {row.name} ({row.code})
                 </label>
@@ -201,6 +280,46 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
               <option value="FOCUS_CAROUSEL">Focus carousel</option>
             </select>
           </label>
+          {form.layout_mode === 'FOCUS_CAROUSEL' && (
+            <>
+              <label className="andon-field">
+                Locations per carousel page
+                <select
+                  value={perPageChoice}
+                  disabled={!canWrite}
+                  data-testid="andon-per-page"
+                  onChange={(e) => {
+                    if (e.target.value === 'custom') {
+                      setCustomPerPage(true)
+                    } else {
+                      setCustomPerPage(false)
+                      patchOption('cards_per_page', Number(e.target.value))
+                    }
+                  }}
+                >
+                  {PER_PAGE_PRESETS.map((value) => (
+                    <option key={value} value={String(value)}>{value}</option>
+                  ))}
+                  <option value="custom">Custom…</option>
+                </select>
+              </label>
+              {perPageChoice === 'custom' && (
+                <label className="andon-field">
+                  Custom locations per page ({MIN_CARDS_PER_PAGE}–{MAX_CARDS_PER_PAGE})
+                  <input
+                    type="number"
+                    min={MIN_CARDS_PER_PAGE}
+                    max={MAX_CARDS_PER_PAGE}
+                    step="1"
+                    disabled={!canWrite}
+                    data-testid="andon-per-page-custom"
+                    value={form.display_options.cards_per_page ?? ''}
+                    onChange={(e) => patchOption('cards_per_page', e.target.value)}
+                  />
+                </label>
+              )}
+            </>
+          )}
           <label className="andon-field">
             Theme
             <select value={form.theme} disabled={!canWrite}
@@ -238,6 +357,11 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
               onChange={(e) => patch('is_default', e.target.checked)} />
             Default view for this site
           </label>
+          {kioskPath && (
+            <p className="andon-hint" data-testid="andon-kiosk-path">
+              Kiosk URL for a dedicated screen: <code>{kioskPath}</code>
+            </p>
+          )}
           {save.error && <ErrorAlert error={save.error} />}
           <footer className="andon-drawer-foot">
             {form.slug && (

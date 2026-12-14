@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import AndonSummary from './AndonSummary'
 import AndonTile from './AndonTile'
-import { carouselPages, gridColumns } from './gridLayout'
+import { cardsPerPage, carouselGrid, carouselPages, gridColumns } from './gridLayout'
 
 export function SummaryAndGrid({ tiles, summary, options, kiosk }) {
   const cols = gridColumns(tiles.length)
@@ -23,7 +23,7 @@ export function GridOnly({ tiles, options, kiosk }) {
 }
 
 export function FocusCarousel({ tiles, summary, options, kiosk, rotateSeconds }) {
-  const perPage = Math.min(2, Math.max(1, options.cards_per_page || 1))
+  const perPage = cardsPerPage(options.cards_per_page)
   const pages = carouselPages(tiles, perPage)
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
@@ -39,6 +39,7 @@ export function FocusCarousel({ tiles, summary, options, kiosk, rotateSeconds })
     return () => window.clearInterval(id)
   }, [paused, pages.length, interval])
   const page = pages[index] || []
+  const { cols, rows } = carouselGrid(perPage, page.length)
   const progress = pages.length <= 1 ? 100 : ((index + 1) / pages.length) * 100
   return (
     <div className="andon-layout andon-layout-carousel">
@@ -48,7 +49,12 @@ export function FocusCarousel({ tiles, summary, options, kiosk, rotateSeconds })
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
       >
-        <div className="andon-carousel-grid">
+        <div
+          className="andon-carousel-grid"
+          data-testid="andon-carousel-grid"
+          data-per-page={perPage}
+          style={{ '--andon-cols': cols, '--andon-rows': rows }}
+        >
           {page.map((tile) => (
             <AndonTile key={tile.workstation.id} tile={tile} options={options} kiosk={kiosk} spotlight />
           ))}

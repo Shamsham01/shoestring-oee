@@ -571,3 +571,13 @@
 @media (prefers-reduced-motion: reduce) {
   .ov-live-dot { animation: none; }
 }
+
+/* Department · zone line on location cards: small, always one line, so cards in a row align. */
+.ov-tile .ov-place {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-inline-size: 0;
+}

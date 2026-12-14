@@ -13,12 +13,29 @@ import Wordmark from '../components/Wordmark'
 
 const QUICK_ID = '__quick__'
 
-function scopeSubtitle(view, live) {
-  if (!view) return 'All site (quick)'
-  if (view.scope_type === 'DEPARTMENT' && view.department) return view.department.name
-  if (view.scope_type === 'ZONE' && view.zone) return view.zone.name
-  if (view.scope_type === 'WORKSTATIONS') return 'Custom workstations'
-  return live?.view?.name || view.name || 'Site'
+export function scopeSubtitle(view, live) {
+  if (live?.view?.scope_label) return live.view.scope_label
+  if (!view) return 'Whole site'
+  if (view.scope_type === 'DEPARTMENT' && view.department) {
+    return 'Department: ' + view.department.name
+  }
+  if (view.scope_type === 'ZONE' && view.zone) return 'Zone: ' + view.zone.name
+  if (view.scope_type === 'WORKSTATIONS') return 'Selected workstations'
+  if (view.scope_type === 'SELECTION') {
+    const parts = []
+    const departments = view.scope_departments || []
+    const zones = view.scope_zones || []
+    if (departments.length) {
+      parts.push((departments.length === 1 ? 'Department: ' : 'Departments: ')
+        + departments.map((row) => row.name).join(', '))
+    }
+    if (zones.length) {
+      parts.push((zones.length === 1 ? 'Zone: ' : 'Zones: ')
+        + zones.map((row) => row.name).join(', '))
+    }
+    return parts.join(' · ') || 'Departments and zones'
+  }
+  return 'Whole site'
 }
 
 function formatClock(now, zone) {
@@ -44,6 +61,7 @@ export default function AndonTv() {
   const [toolbarVisible, setToolbarVisible] = useState(true)
   const [builderOpen, setBuilderOpen] = useState(false)
   const [editView, setEditView] = useState(null)
+  const [viewsOpen, setViewsOpen] = useState(false)
   const [clockNow, setClockNow] = useState(() => new Date())
   const hideTimer = useRef(null)
   useEffect(() => {
@@ -100,6 +118,8 @@ export default function AndonTv() {
       : false),
   })
   const viewRecord = views.data?.find((row) => row.slug === slug)
+  // Ignore a kept-previous payload that belongs to another view while switching.
+  const liveView = live.data && (live.data.view?.slug || null) === (slug || null) ? live.data : null
   const layoutMode = viewRecord?.layout_mode
     || live.data?.view?.layout_mode
     || 'SUMMARY_AND_GRID'
@@ -140,8 +160,8 @@ export default function AndonTv() {
     },
   })
   if (!user) return <Loading label="Checking your session" />
-  const tiles = live.data?.tiles || []
-  const summary = live.data?.summary
+  const tiles = (slug ? liveView?.tiles : live.data?.tiles) || []
+  const summary = slug ? liveView?.summary : live.data?.summary
   const zone = live.data?.shift?.time_zone
   const layoutProps = {
     tiles,
@@ -151,9 +171,19 @@ export default function AndonTv() {
     rotateSeconds,
   }
   let body = null
-  if (layoutMode === 'GRID') body = <GridOnly {...layoutProps} />
+  const noMatches = Boolean(liveView) && tiles.length === 0 && Boolean(slug)
+  if (noMatches) {
+    body = (
+      <div className="andon-empty" data-testid="andon-empty">
+        <p>No active workstations in this view&apos;s scope.</p>
+        <p className="andon-hint">Check the departments and zones chosen in Manage views.</p>
+      </div>
+    )
+  } else if (layoutMode === 'GRID') body = <GridOnly {...layoutProps} />
   else if (layoutMode === 'FOCUS_CAROUSEL') body = <FocusCarousel {...layoutProps} />
   else body = <SummaryAndGrid {...layoutProps} />
+  const scopeText = scopeSubtitle(viewRecord, liveView)
+  const viewTitle = viewRecord?.name || liveView?.view?.name || 'All site (quick)'
   return (
     <div className={`andon-shell theme-${theme}${kiosk ? ' is-kiosk' : ''}`} data-testid="andon-tv">
       <header
@@ -175,7 +205,7 @@ export default function AndonTv() {
               ))}
             </select>
           </label>
-          <p className="andon-scope">{scopeSubtitle(viewRecord, live.data)}</p>
+          {!kiosk && <p className="andon-scope" data-testid="andon-scope">{scopeText}</p>}
         </div>
         <div className="andon-toolbar-meta">
           <span className="andon-shift-pill">Shift live</span>
@@ -195,21 +225,91 @@ export default function AndonTv() {
             <button
               type="button"
               data-testid="andon-customize"
-              onClick={() => {
-                setEditView(viewRecord || null)
-                setBuilderOpen(true)
-              }}
+              onClick={() => setViewsOpen(true)}
             >
               Manage views
             </button>
           )}
         </div>
       </header>
+      <div className="andon-screen-head" data-testid="andon-screen-head">
+        <h1 className="andon-screen-title">{viewTitle}</h1>
+        <p className="andon-screen-scope" data-testid="andon-screen-scope">{scopeText}</p>
+        <span className="andon-screen-count">
+          {tiles.length} location{tiles.length === 1 ? '' : 's'}
+        </span>
+      </div>
       <main className="andon-main">
         {live.error && <ErrorAlert error={live.error} />}
         {live.isLoading && !live.data && <Loading label="Loading live Andon data" />}
         {body}
       </main>
+      {viewsOpen && (
+        <div className="andon-drawer-backdrop" role="presentation" onClick={() => setViewsOpen(false)}>
+          <div
+            className="andon-drawer"
+            role="dialog"
+            aria-labelledby="andon-views-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="andon-drawer-head">
+              <h2 id="andon-views-title">Manage views</h2>
+              <button type="button" className="andon-drawer-close" onClick={() => setViewsOpen(false)}>
+                Close
+              </button>
+            </header>
+            <p className="andon-hint">
+              Each saved view has its own kiosk URL, so a shop-floor screen can show one
+              department or zone permanently.
+            </p>
+            <button
+              type="button"
+              className="andon-primary"
+              data-testid="andon-new-view"
+              onClick={() => {
+                setEditView(null)
+                setViewsOpen(false)
+                setBuilderOpen(true)
+              }}
+            >
+              + New view
+            </button>
+            <ul className="andon-views-list" data-testid="andon-views-list">
+              {(views.data || []).map((row) => (
+                <li key={row.id}>
+                  <div>
+                    <strong>{row.name}</strong>
+                    <span className="andon-hint">{scopeSubtitle(row, null)}</span>
+                    <code className="andon-hint">/tv/{row.slug}?kiosk=1</code>
+                  </div>
+                  <div className="andon-views-actions">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewsOpen(false)
+                        navigate('/tv/' + row.slug + (kiosk ? '?kiosk=1' : ''))
+                      }}
+                    >
+                      Open
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={'andon-edit-' + row.slug}
+                      onClick={() => {
+                        setEditView(row)
+                        setViewsOpen(false)
+                        setBuilderOpen(true)
+                      }}
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
       <ViewBuilder
         open={builderOpen}
         initial={editView}

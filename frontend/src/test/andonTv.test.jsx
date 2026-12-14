@@ -117,6 +117,7 @@ describe('Andon TV', () => {
     renderPage()
     await waitFor(() => expect(screen.getByTestId('andon-customize')).toBeInTheDocument())
     await user.click(screen.getByTestId('andon-customize'))
+    await user.click(screen.getByTestId('andon-new-view'))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByLabelText(/Name/i)).toBeInTheDocument()
   })
