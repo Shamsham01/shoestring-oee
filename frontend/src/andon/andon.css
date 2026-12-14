@@ -502,3 +502,66 @@
     overflow: visible;
   }
 }
+
+/* Optional SLT TV view surfaces. No animation when reduced motion is requested. */
+.andon-tile.is-demo-down {
+  border-color: #f87171;
+  background: #5a1721;
+  color: #fff;
+}
+
+.andon-tile.is-demo-down :is(.andon-tile-code, .andon-tile-place) { color: #fff; }
+.andon-tile.is-reason-needed { animation: andon-reason-pulse 2.6s ease-in-out infinite; }
+
+@keyframes andon-reason-pulse {
+  50% { box-shadow: inset 0 0 0 3px #fbbf24; }
+}
+
+.andon-ticker {
+  display: grid;
+  flex: 0 0 auto;
+  padding: .45rem 1rem;
+  border-top: 2px solid currentColor;
+  font-size: clamp(1rem, 1.5vw, 1.75rem);
+  min-height: 2.5em;
+}
+
+.andon-ticker > div {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .2em 1.3em;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .45s ease;
+}
+.andon-ticker > .is-ticker-active { opacity: 1; visibility: visible; }
+
+.andon-demo-pages { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: .5rem; }
+.andon-demo-stage { display: flex; flex: 1; min-height: 0; overflow: auto; }
+.andon-demo-stage > .andon-carousel-grid { flex: 1; }
+.andon-demo-controls { position: static; display: flex; align-items: center; justify-content: center; gap: .6rem; }
+.andon-demo-empty { margin: auto; font-size: clamp(1.2rem, 2vw, 2rem); }
+.andon-demo-charts { display: flex; flex: 1; gap: 1.5rem; padding: 1.2rem; }
+.andon-demo-charts > section { flex: 1; min-width: 0; font-size: clamp(1rem, 1.4vw, 1.5rem); }
+.andon-demo-pareto, .andon-trend { list-style: none; padding: 0; margin: 0; }
+.andon-demo-pareto li { margin-block: .4rem; }
+.andon-demo-pareto li > div { display: flex; justify-content: space-between; gap: .5rem; }
+.andon-demo-pareto li strong { flex: 0 0 auto; }
+.andon-demo-pareto progress { width: 100%; height: .65rem; accent-color: #0d9488; display: block; }
+.andon-trend { display: flex; gap: .5rem; overflow: auto; }
+.andon-trend li { text-align: center; flex: 1 0 3rem; }
+.andon-trend-axis { display: flex; align-items: flex-end; height: min(34dvh, 22rem); margin: .2rem; border-bottom: 1px solid; }
+.andon-trend-axis > div { width: 100%; background: #0d9488; }
+
+@media (prefers-reduced-motion: reduce) {
+  .andon-tile.is-reason-needed { animation: none; }
+  .andon-ticker { gap: .25rem; }
+  .andon-ticker > div { grid-area: auto; opacity: 1; visibility: visible; transition: none; }
+}
+.andon-target { font-size: clamp(.8rem, 1.15vw, 1.3rem); margin-block: .3rem; }
+.andon-target strong { display: inline-block; border-radius: .35rem; padding: 0 .35em; }
+.andon-target-ahead { background: #bbf7d0; color: #14532d; }
+.andon-target-behind { background: #fecaca; color: #7f1d1d; }
+.andon-target-on { background: #e2e8f0; color: #0f172a; }

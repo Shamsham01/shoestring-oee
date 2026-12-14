@@ -32,6 +32,16 @@ _DEFAULT_DISPLAY_OPTIONS = {
     "show_downtime_timer": True,
     "show_kiosk_clock": True,
     "cards_per_page": 6,
+    "show_reason_needed": True,
+    "show_loss_ticker": True,
+    "show_shift_target": True,
+    "rotate_tv_pages": True,
+    "page_cells": True,
+    "page_oee": True,
+    "page_pareto": True,
+    "cells_dwell": 15,
+    "oee_dwell": 15,
+    "pareto_dwell": 15,
 }
 
 

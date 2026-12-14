@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import timedelta
+from fractions import Fraction
 
 from django.db.models import Q
 from django.utils import timezone
@@ -58,7 +59,7 @@ def workstation_period(station_id, start, end) -> dict:
     return workstation_parts(station_id, start, end)["public"]
 
 
-def workstation_parts(station_id, start, end, scope=None) -> dict:
+def workstation_parts(station_id, start, end, scope=None, *, shift_target=False) -> dict:
     """The public OEE read plus the inputs a dashboard rollup needs.
 
     ``recorded_downtime_seconds`` is the recorded pause time inside the window.
@@ -73,7 +74,7 @@ def workstation_parts(station_id, start, end, scope=None) -> dict:
         session for session in ProductionSession.objects.filter(station=station)
         .filter(started_at__lt=end)
         .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start))
-        .select_related("job", "job__quality_policy")
+        .select_related("job", "job__quality_policy", "job__product")
     ]
     if scope is not None and scope.active:
         sessions = [session for session in sessions if scope.matches_job(session.job)]
@@ -82,9 +83,10 @@ def workstation_parts(station_id, start, end, scope=None) -> dict:
         if (span := _session_span(session, as_of, start, end)) is not None)
     pauses = _pauses(PauseInterval.objects.filter(session__in=sessions).select_related("reason"),
                      as_of)
+    presence = _presence(sessions)
     outputs = _outputs(
         _processed(station_id=station.id, start=start, end=end, scope=scope),
-        _presence(sessions))
+        presence)
     definition = _quality_definition_for_sessions(sessions)
     quality, problems = _window_quality(
         station_id=station.id, job=None, start=start, end=end, scope=scope,
@@ -123,7 +125,54 @@ def workstation_parts(station_id, start, end, scope=None) -> dict:
         "recorded_downtime_seconds": _recorded_seconds(pauses, start, end),
         "idle_loss_seconds": _recorded_seconds(idle, start, end),
         "station": station,
+        **({"shift_target": _shift_target(
+            sessions, calendar, standards, presence, start, min(end, as_of), done,
+        )} if shift_target else {}),
     }
+
+
+def _shift_target(sessions, calendar, standards, presence, start, end, done):
+    from engines.oee import resolve_standard
+
+    if calendar["status"] != "ok":
+        return None
+    target = Fraction()
+    units = set()
+    occupied = []
+    for session in sessions:
+        window = _session_span(session, end, start, end)
+        if window is None:
+            continue
+        spans = _clip_to(calendar["spans"], [window])
+        if not spans:
+            continue
+        if any(a.start < b.end and b.start < a.end for a in spans for b in occupied):
+            return None
+        occupied.extend(spans)
+        job = session.job
+        cell_id = session.cell_id or job.cell_id
+        operators = presence.get(job.id, [])
+        relevant = tuple(row for row in standards if (
+            row.product_id == str(job.product_id) and row.operation_id == str(job.operation_id)
+        ))
+        changes = {row.effective_from for row in relevant}
+        changes.update(t for row in operators for t in (row.started_at, row.ended_at) if t)
+        for span in spans:
+            splits = sorted(t for t in changes if span.start < t < span.end)
+            points = [span.start, *splits, span.end]
+            for begin, finish in zip(points, points[1:], strict=False):
+                standard = resolve_standard(
+                    relevant, str(job.product_id), str(job.operation_id), begin,
+                    cell_id=str(cell_id) if cell_id else None, staffing=_staffing(operators, begin))
+                if standard is None:
+                    return None
+                target += Fraction(
+                    (finish - begin) // timedelta(milliseconds=1), standard.cycle_milliseconds,
+                )
+        units.add(job.product.unit_of_measure)
+    if len(units) != 1:
+        return None
+    return {"planned": int(target), "produced": done, "unit": units.pop()}
 
 
 def _recorded_seconds(pauses, start, end) -> int:

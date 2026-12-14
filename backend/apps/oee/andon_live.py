@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
+from zoneinfo import ZoneInfo
+
+from django.core.cache import cache
 from django.utils import timezone
 
 from apps.core.errors import ApiError
@@ -15,14 +19,17 @@ from apps.oee.dashboard import (
     _Fact,
     _losses,
     _rolled_factors,
+    _shared_window,
     _site,
     _stations,
+    _trend,
     _with_label,
     current_shift_window,
 )
 from apps.oee.models import AndonView
 from apps.oee.operator_pareto import job_loss_pareto
 from apps.oee.overview import _department, _interruption, _job_payload, _live_index
+from apps.oee.pareto import build_paretos
 
 _ANDON_STATES = ("RUNNING", "DOWNTIME", "SUSPENDED", "IDLE")
 _OVERVIEW_TO_ANDON = {
@@ -40,7 +47,9 @@ def live_for_view(view: AndonView | None = None, *, now=None) -> dict:
         raise ApiError("No site is configured.", code="not_found", status_code=404)
     all_stations = _stations(site)
     stations = _resolve_stations(view, all_stations, site.id)
-    facts = [_evaluate(station, "current_shift", now) for station in stations]
+    show_target = view is not None and view.display_options.get("show_shift_target") is True
+    facts = [_evaluate(station, "current_shift", now, shift_target=show_target)
+             for station in stations]
     by_station = {fact.station.id: fact for fact in facts}
     live = _live_index(stations)
     tiles = [
@@ -49,9 +58,23 @@ def live_for_view(view: AndonView | None = None, *, now=None) -> dict:
     ]
     scoped_facts = [fact for fact in facts if fact is not None]
     summary = _summary(scoped_facts, tiles, live)
+    if show_target:
+        targets = [fact.parts.get("shift_target") for fact in facts]
+        for tile, target in zip(tiles, targets, strict=True):
+            tile["shift_target"] = target
+        comparable = [target for target in targets if target is not None]
+        if comparable and len({target["unit"] for target in comparable}) == 1:
+            summary["shift_target"] = {
+                "planned": sum(target["planned"] for target in comparable),
+                "produced": sum(target["produced"] for target in comparable),
+                "unit": comparable[0]["unit"],
+                "covered": len(comparable),
+                "locations": len(tiles),
+            }
     shift = _shift_banner(stations, now)
     losses = _losses(scoped_facts) if scoped_facts else _losses([])
     return {
+        **_demo_metrics(view, stations, facts, site, now),
         "definition": "ANDON_LIVE_V1",
         "as_of": now.isoformat(),
         "view": None if view is None else _view_ref(view),
@@ -60,6 +83,45 @@ def live_for_view(view: AndonView | None = None, *, now=None) -> dict:
         "losses": losses,
         "tiles": tiles,
     }
+
+
+def _demo_metrics(view, stations, facts, site, now):
+    options = view.display_options if view is not None else {}
+    ticker = options.get("show_loss_ticker") is True
+    rotate = options.get("rotate_tv_pages") is True
+    pareto = rotate and options.get("page_pareto", True)
+    trend = rotate and options.get("page_oee", True)
+    if not (ticker or pareto or trend):
+        return {}
+    # Scope is resolved before this call. Include the exact membership and
+    # current shift boundaries in cache keys, not just the view identifier.
+    scope = sha256("|".join(str(station.pk) for station in stations).encode()).hexdigest()
+    result = {}
+    if ticker or pareto:
+        start, end = _shared_window(site, "today", now)
+        key = f"andon:loss:{site.pk}:{scope}:{start.isoformat()}"
+        def losses():
+            today = [_Fact(station, (start, end), None, False, None) for station in stations]
+            return build_paretos(today, as_of=now, combined_quality=True)
+        rows = cache.get_or_set(key, losses, 20)
+        if ticker:
+            result["loss_ticker"] = {
+                part: rows[part]["rows"][:3] for part in ("downtime", "scrap_rework")
+            }
+        if pareto:
+            result["demo_paretos"] = {k: rows[k] for k in ("downtime", "scrap", "rework")}
+    if trend:
+        active = [
+            _Fact(fact.station, (fact.window[0], min(now, fact.window[1])),
+                  fact.parts, fact.counts_withheld, fact.shift_status)
+            for fact in facts if fact.window is not None and fact.window[0] < now
+        ]
+        windows = "|".join(f"{fact.station.pk}:{fact.window[0].isoformat()}" for fact in active)
+        shift = sha256(windows.encode()).hexdigest()
+        key = f"andon:trend:{site.pk}:{scope}:{shift}"
+        result["shift_trend"] = cache.get_or_set(
+            key, lambda: _trend(active, "current_shift", ZoneInfo(site.time_zone), None), 60)
+    return result
 
 
 def _resolve_stations(view: AndonView | None, all_stations: list, site_id) -> list:
@@ -214,6 +276,7 @@ def _tile(station, fact, snapshot, now) -> dict:
         reason = pause.reason
         downtime = {
             "reason": "UNCODED STOP" if reason is None else reason.name,
+            "reason_missing": reason is None,
             "started_at": pause.started_at.isoformat(),
             "classification": pause.classification,
         }

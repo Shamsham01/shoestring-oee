@@ -26,7 +26,9 @@ export default function AndonTile({ tile, options = {}, kiosk = false, spotlight
   const cls = STATUS_CLASS[status] || 'idle'
   const oeePct = factorPercent(tile.oee)
   const job = tile.job
-  const showTimer = options.show_downtime_timer !== false && tile.downtime?.started_at
+  const alertEnabled = options.show_reason_needed === true && status === 'DOWNTIME'
+  const reasonNeeded = alertEnabled && tile.downtime?.reason_missing === true
+  const showTimer = (alertEnabled || options.show_downtime_timer !== false) && tile.downtime?.started_at
     && (status === 'DOWNTIME' || status === 'SUSPENDED')
   useEffect(() => {
     if (!showTimer) return undefined
@@ -42,7 +44,7 @@ export default function AndonTile({ tile, options = {}, kiosk = false, spotlight
   const progress = planned > 0 ? Math.min(100, (100 * good) / planned) : 0
   const inner = (
     <article
-      className={`andon-tile is-${cls}${spotlight ? ' is-spotlight' : ''}`}
+      className={`andon-tile is-${cls}${spotlight ? ' is-spotlight' : ''}${alertEnabled ? ' is-demo-down' : ''}${reasonNeeded ? ' is-reason-needed' : ''}`}
       data-testid={`andon-tile-${tile.workstation.id}`}
     >
       {status === 'RUNNING' && <div className="andon-accent is-running" aria-hidden />}
@@ -60,12 +62,16 @@ export default function AndonTile({ tile, options = {}, kiosk = false, spotlight
       >
         {tile.workstation.department_name} · {tile.workstation.zone_name}
       </p>
+      {options.show_shift_target === true && <ShiftTarget target={tile.shift_target} />}
       {status === 'IDLE' && <p className="andon-idle-msg">No active job</p>}
       {status === 'DOWNTIME' && tile.downtime && (
         <div className="andon-alert" role="alert">
-          <p className="andon-alert-reason">{tile.downtime.reason}</p>
+          <p className="andon-alert-reason">
+            {reasonNeeded ? <><span aria-hidden="true">⚠ </span>Reason needed</> : tile.downtime.reason}
+          </p>
           {showTimer && (
             <p className="andon-alert-timer ss-mono" data-testid="downtime-timer">
+              {alertEnabled && "Down for "}
               {formatElapsed(elapsedSeconds(tile.downtime.started_at, now))}
             </p>
           )}
@@ -127,5 +133,19 @@ export default function AndonTile({ tile, options = {}, kiosk = false, spotlight
     <Link className="andon-tile-link" to={`/operator?workstation=${tile.workstation.id}`}>
       {inner}
     </Link>
+  )
+}
+
+function ShiftTarget({ target }) {
+  if (!target) return <p className="andon-target">Shift pace · No standard or plan</p>
+  const difference = target.produced - target.planned
+  const tone = difference > 0 ? 'ahead' : difference < 0 ? 'behind' : 'on'
+  const label = difference > 0 ? `↑ Ahead +${difference}`
+    : difference < 0 ? `↓ Behind ${difference}` : '✓ On target'
+  return (
+    <p className="andon-target" data-testid="andon-shift-target">
+      Shift: {target.produced} produced / {target.planned} planned {target.unit}
+      {' '}<strong className={`andon-target-${tone}`}>{label}</strong>
+    </p>
   )
 }

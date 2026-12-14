@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { FocusCarousel, GridOnly, SummaryAndGrid } from '../andon/AndonLayouts'
+import { DemoPages, LossTicker } from '../andon/AndonDemo'
 import ViewBuilder from '../andon/ViewBuilder'
 import '../andon/andon.css'
 import { api } from '../api/client'
@@ -179,6 +180,8 @@ export default function AndonTv() {
         <p className="andon-hint">Check the departments and zones chosen in Manage views.</p>
       </div>
     )
+  } else if (displayOptions.rotate_tv_pages === true && liveView) {
+    body = <DemoPages key={slug} {...layoutProps} live={liveView} />
   } else if (layoutMode === 'GRID') body = <GridOnly {...layoutProps} />
   else if (layoutMode === 'FOCUS_CAROUSEL') body = <FocusCarousel {...layoutProps} />
   else body = <SummaryAndGrid {...layoutProps} />
@@ -244,6 +247,9 @@ export default function AndonTv() {
         {live.isLoading && !live.data && <Loading label="Loading live Andon data" />}
         {body}
       </main>
+      {displayOptions.show_loss_ticker === true && liveView?.loss_ticker && (
+        <LossTicker losses={liveView.loss_ticker} />
+      )}
       {viewsOpen && (
         <div className="andon-drawer-backdrop" role="presentation" onClick={() => setViewsOpen(false)}>
           <div
