@@ -19,7 +19,7 @@ LIST_LIMIT = 30
 
 def _open_unread(user):
     return Notification.objects.filter(recipient=user, read_at__isnull=True,
-                                       resolved_at__isnull=True)
+                                       resolved_at__isnull=True, stale_at__isnull=True)
 
 
 class NotificationListView(APIView):
@@ -53,8 +53,8 @@ class NotificationReadAllView(APIView):
     @extend_schema(summary="Mark all my notifications read", request=None,
                    responses={200: dict})
     def post(self, request):
-        count = Notification.objects.filter(recipient=request.user,
-                                            read_at__isnull=True).update(read_at=timezone.now())
+        count = Notification.objects.filter(recipient=request.user, read_at__isnull=True,
+                                            stale_at__isnull=True).update(read_at=timezone.now())
         return Response({"marked": count, "unread_count": 0})
 
 
@@ -67,7 +67,8 @@ class AttentionView(APIView):
     def get(self, request):
         rows = list(Notification.objects.filter(
             recipient=request.user, kind=Notification.Kind.IDLE_GAP,
-            resolved_at__isnull=True).select_related("workstation").order_by("-gap_start"))
+            resolved_at__isnull=True, stale_at__isnull=True).select_related(
+                "workstation").order_by("-gap_start"))
         return Response({
             "count": len(rows),
             "unexplained_seconds": sum(row.unexplained_seconds for row in rows),
