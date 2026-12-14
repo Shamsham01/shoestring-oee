@@ -79,6 +79,8 @@
 .andon-main {
   flex: 1;
   min-height: 0;
+  /* Grid layouts with many rows can exceed the fixed-height shell; scroll instead of clipping. */
+  overflow: auto;
   display: flex;
   flex-direction: column;
   padding: 0.5rem;
