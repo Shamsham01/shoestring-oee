@@ -27,7 +27,10 @@ export function FocusCarousel({ tiles, summary, options, kiosk, rotateSeconds })
   const pages = carouselPages(tiles, perPage)
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
-  const interval = Number(rotateSeconds) || 15
+  // 0 means rotation off; only fall back to 15s when the value is missing or invalid.
+  const parsedInterval = Number(rotateSeconds)
+  const interval = rotateSeconds === null || rotateSeconds === undefined || rotateSeconds === ''
+    || !Number.isFinite(parsedInterval) ? 15 : parsedInterval
   useEffect(() => {
     setIndex(0)
   }, [tiles.length, perPage])
