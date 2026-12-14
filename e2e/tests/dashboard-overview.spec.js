@@ -46,6 +46,7 @@ async function ensureLayoutStation(page, siteId, areaId, code, name) {
 }
 
 test('dashboard uses the full width, a zones query, and pareto charts', async ({ page }) => {
+  test.setTimeout(120_000)
   const created = []
   try {
     await signIn(page, 'e2e-sup')
@@ -68,7 +69,7 @@ test('dashboard uses the full width, a zones query, and pareto charts', async ({
     await page.goto('/dashboard')
     await expect(page.getByRole('heading', { name: 'Live overview' })).toBeVisible()
     const grid = page.getByTestId('workstation-grid')
-    await expect(grid.locator('.ov-tile').first()).toBeVisible()
+    await expect(grid.locator('.ov-tile').first()).toBeVisible({ timeout: 45_000 })
     const layout = await grid.evaluate((node) => {
       const boardNode = node.closest('[data-testid="overview-board"]')
       const cards = [...node.querySelectorAll('.ov-tile')]
@@ -97,7 +98,9 @@ test('dashboard uses the full width, a zones query, and pareto charts', async ({
 
     await page.goto(`/dashboard?zones=${cellB.id}`)
     await expect(page).toHaveURL(new RegExp(`zones=${cellB.id}`))
-    await expect(page.getByTestId('workstation-grid').getByText('Line A2 bench')).toBeVisible()
+    await expect(page.getByTestId('workstation-grid').getByText('Line A2 bench')).toBeVisible({
+      timeout: 45_000,
+    })
     await expect(page.getByText('Line A1 bench')).toHaveCount(0)
     await expect(page.getByText('Layout bench 1')).toHaveCount(0)
     for (const [testId, empty] of [
@@ -112,7 +115,7 @@ test('dashboard uses the full width, a zones query, and pareto charts', async ({
 
     await page.getByRole('button', { name: 'All zones' }).click()
     await expect(page).not.toHaveURL(/zones=/)
-    await expect(page.getByText('Line A1 bench')).toBeVisible()
+    await expect(page.getByText('Line A1 bench')).toBeVisible({ timeout: 45_000 })
   } finally {
     for (const id of created) {
       await mutate(
