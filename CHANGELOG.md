@@ -9,6 +9,15 @@ described below.
 
 ## [Unreleased]
 
+### Added
+
+- Live overview zone filter. Choose one or more zones, or All zones, beside the
+  workstation status chips. The choice is stored in the address bar as
+  `?zones=` (area ids, plus `none` for workstations with no area) so an Andon
+  screen can bookmark it. It scopes the zone cards, workstation grid, KPIs, and
+  the Pareto charts. Scrap, rework, and downtime on that board are Pareto charts
+  (top eight reasons, then Other, with a cumulative share and an 80% line).
+
 ### Changed
 
 - Fewer SD-card writes on the Pi profile: change-only idle-gap alert updates, alerts
@@ -23,6 +32,10 @@ described below.
   380 px and in both themes.
 
 ### Fixed
+
+- The live overview on a laptop-width screen uses the full content width. Zone
+  and workstation cards flow across that width, and the Pareto charts sit below
+  them, instead of leaving the cards in a narrow left column.
 
 - **Calendar readers agree** — the shift timeline now takes its calendar status
   from the same site-local day Availability uses. A conflict on a neighbouring

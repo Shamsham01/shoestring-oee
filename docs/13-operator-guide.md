@@ -148,7 +148,7 @@ On Good by Default, the same tab shows processed, first-pass good, final good, s
 
 A quality record does not increase the processed quantity. It cannot be edited or deleted. There is no correction on this screen. If a record was wrong, leave it and tell a supervisor. The waiting banner works the same way as for production: **Try again** sends the same record again and does not create a second one.
 
-A supervisor or administrator opens **Dashboard**, then **Quality**, for the totals across jobs. The filters are workstation, job number, product, operation, reason and a date range. A reporting sign-in cannot open that summary.
+A supervisor or administrator opens **Dashboard**, then **Quality**, for the totals across jobs. The filters are workstation, job number, product, operation, reason and a date range. A reporting sign-in cannot open that summary. The live overview at **Dashboard** (`/dashboard`) lists zones and workstations for the current period. Zone chips next to the status chips limit that board, and the same choice is kept in the address bar as `?zones=` so it can be opened again on an Andon screen. Below the cards, scrap, rework, and downtime are Pareto charts for that period.
 
 ## Your shift
 

@@ -37,8 +37,10 @@ from apps.oee.dashboard import (
     _trend,
     _window_fact,
     _with_label,
+    station_selected,
 )
 from apps.oee.filters import blank_filters
+from apps.oee.pareto import build_paretos
 from apps.participation.models import ParticipationInterval
 from engines.oee import NO_PLANNED_PRODUCTION_TIME, Output
 from engines.quality import GOOD_BY_DEFAULT_VERSION, account, account_good_by_default
@@ -61,31 +63,41 @@ _EMPTY_GOOD = {
 
 def overview(*, period: str, department: str | None, area: str | None,
              start=None, end=None, now=None, scope=None, applied=None,
-             catalogue_reason=None) -> dict:
+             catalogue_reason=None, zones=None, zone_reason=None) -> dict:
     now = now or timezone.now()
     site = _site()
     if site is None:
         raise ApiError("No site is configured.", code="not_found", status_code=404)
-    stations = _stations(site)
-    if catalogue_reason:
+    all_stations = _stations(site)
+    choices = _zone_choices(site, all_stations)
+    block_stations = list(all_stations)
+    if zones and not zone_reason:
+        block_stations = [
+            station for station in all_stations if station_selected(station, zones)
+        ]
+    if catalogue_reason or zone_reason:
         facts = []
         shared = (start, end) if period == "custom" else (
             None if period == "current_shift" else _shared_window(site, period, now))
-        live = {
+        live = {} if zone_reason else {
             station.id: {"state": "idle", "session": None, "pause": None, "operators": []}
-            for station in stations
+            for station in block_stations
         }
     elif period == "custom":
-        facts = [_window_fact(station, start, end, scope) for station in stations]
+        facts = [_window_fact(station, start, end, scope) for station in block_stations]
         shared = (start, end)
-        live = _live_index(stations, scope)
+        live = _live_index(block_stations, scope)
     else:
-        facts = [_evaluate(station, period, now, scope) for station in stations]
+        facts = [_evaluate(station, period, now, scope) for station in block_stations]
         shared = None if period == "current_shift" else _shared_window(site, period, now)
-        live = _live_index(stations, scope)
+        live = _live_index(block_stations, scope)
+    if zone_reason:
+        block_stations = []
+        facts = []
+        live = {}
     by_station = {fact.station.id: fact for fact in facts}
     dept, area_row, empty_reason = _drill(department, area)
-    empty_reason = empty_reason or catalogue_reason
+    empty_reason = empty_reason or catalogue_reason or zone_reason
     if empty_reason:
         scoped = []
     else:
@@ -97,7 +109,17 @@ def overview(*, period: str, department: str | None, area: str | None,
     chart_scope = _chart_scope(None, area_row, dept, area, department)
     if chart_scope["kind"] == "site":
         chart_scope = {"kind": "site", "id": str(site.id), "name": site.name}
-    missing = catalogue_reason
+    missing = catalogue_reason or zone_reason
+    if zone_reason:
+        departments = []
+        areas = []
+    else:
+        departments = _department_blocks(
+            site, block_stations, by_station, live, missing=missing)
+        areas = _area_blocks(site, block_stations, by_station, live, missing=missing)
+        if zones:
+            selected = set(zones)
+            areas = [row for row in areas if _area_key(row) in selected]
     return {
         "definition": "OEE_V1",
         "as_of": now.isoformat(),
@@ -105,13 +127,14 @@ def overview(*, period: str, department: str | None, area: str | None,
         "filters": applied or blank_filters(),
         "empty_reason": empty_reason,
         "empty_reason_label": _label(empty_reason),
+        "zone_choices": choices,
         "site": _site_block(site, facts, live, missing=missing),
-        "departments": _department_blocks(site, stations, by_station, live, missing=missing),
-        "areas": _area_blocks(site, stations, by_station, live, missing=missing),
+        "departments": departments,
+        "areas": areas,
         "workstations": [
             _workstation_block(
                 station, by_station.get(station.id), live.get(station.id), missing=missing)
-            for station in stations
+            for station in block_stations
         ],
         "charts": {
             "scope": chart_scope,
@@ -119,8 +142,36 @@ def overview(*, period: str, department: str | None, area: str | None,
             "empty_reason_label": _label(empty_reason),
             "trend": [] if empty_reason else _scoped_trend(scoped, period, zone, shared),
             "losses": _losses(scoped),
+            "paretos": build_paretos(scoped, as_of=now),
         },
     }
+
+
+def _zone_choices(site, stations) -> list:
+    areas = AssemblyCell.objects.filter(site=site, is_active=True).only(
+        "id", "code", "name", "department_id").order_by("code", "name")
+    rows = [{
+        "id": str(area.id),
+        "code": area.code,
+        "name": area.name,
+        "unassigned": False,
+        "department_id": None if area.department_id is None else str(area.department_id),
+    } for area in areas]
+    if any(station.cell_id is None for station in stations):
+        rows.append({
+            "id": None,
+            "code": "",
+            "name": "Unassigned",
+            "unassigned": True,
+            "department_id": None,
+        })
+    return rows
+
+
+def _area_key(row):
+    if row.get("unassigned"):
+        return "none"
+    return row["id"]
 
 
 def _overview_period(site, period, now, facts, shared, start, end):

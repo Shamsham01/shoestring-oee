@@ -918,7 +918,9 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(18rem, 0.9fr);
+    /* One column so zone cards, workstations, and charts each use the full width. */
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     gap: 0.75rem;
   }
 

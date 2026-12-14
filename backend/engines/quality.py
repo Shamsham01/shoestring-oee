@@ -303,6 +303,7 @@ class WindowQuantity:
     quantity: int
     in_window: bool
     rework_completed: bool = False
+    reason_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -387,6 +388,64 @@ def attribute_job_window(policy_code: str, events: tuple[WindowQuantity, ...]) -
         rework_accepted=accepted,
         rework_scrap=rework_scrap,
     )
+
+
+def window_reason_charges(
+        policy_code: str, events: tuple[WindowQuantity, ...]) -> dict[str, dict[str, int]]:
+    """In-window scrap and rework quantities, by reason, using the same charge as the window.
+
+    Scrap is first-pass scrap plus rework scrap. Rework is rework required, including a
+    one-step good-by-default rework. A unit that is reworked and then scrapped is in both.
+    Dispositions that land on units processed before the window are left out.
+    """
+
+    good_by_default = policy_code == "GOOD_BY_DEFAULT"
+    open_before = open_in = 0
+    rework_before = rework_in = 0
+    charges: dict[str, dict[str, int]] = {}
+
+    def add(kind: str, amount: int, key: str | None) -> None:
+        if amount <= 0:
+            return
+        slot = charges.setdefault(key or "", {"scrap": 0, "rework": 0})
+        slot[kind] += amount
+
+    for event in events:
+        qty = event.quantity
+        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
+            continue
+        key = event.reason_key
+        if event.kind == _PROCESSED:
+            if event.in_window:
+                open_in += qty
+            else:
+                open_before += qty
+            continue
+        if _one_step(event, good_by_default, rework_before, rework_in):
+            open_before, open_in, _from_before, from_in = _take(
+                open_before, open_in, qty, event.in_window)
+            if event.in_window:
+                add("rework", from_in, key)
+            continue
+        if event.kind in {"FIRST_PASS_GOOD", "REWORK_REQUIRED", "FIRST_PASS_SCRAP"}:
+            open_before, open_in, from_before, from_in = _take(
+                open_before, open_in, qty, event.in_window)
+            if event.kind == "REWORK_REQUIRED":
+                if event.in_window:
+                    add("rework", from_in, key)
+                    rework_in += from_in
+                else:
+                    rework_before += from_before
+            elif event.in_window and event.kind == "FIRST_PASS_SCRAP":
+                add("scrap", from_in, key)
+            continue
+        if event.kind in {"REWORK_ACCEPTED", "REWORK_SCRAP"}:
+            rework_before, rework_in, from_in = _close(rework_before, rework_in, qty)
+            if event.in_window and event.kind == "REWORK_SCRAP":
+                add("scrap", from_in, key)
+    return {
+        key: value for key, value in charges.items() if value["scrap"] or value["rework"]
+    }
 
 
 def counts_for_definition(

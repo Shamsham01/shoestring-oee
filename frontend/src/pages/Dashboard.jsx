@@ -18,8 +18,33 @@ import '../dashboard/overview.css'
 const REVIEWERS = [ROLES.SUPERVISOR, ROLES.ADMINISTRATOR]
 
 const FILTER_KEYS = [
-  'period', 'start', 'end', 'product_id', 'product_family_id', 'operation_id',
+  'period', 'start', 'end', 'product_id', 'product_family_id', 'operation_id', 'zones',
 ]
+
+function parseZoneTokens(value) {
+  if (!value) return []
+  const seen = new Set()
+  const tokens = []
+  for (const part of value.split(',')) {
+    const token = part.trim()
+    if (!token || seen.has(token)) continue
+    seen.add(token)
+    tokens.push(token)
+  }
+  return tokens
+}
+
+function matchesZone(row, tokens) {
+  if (!tokens.length) return true
+  if (row.unassigned || !row.id) return tokens.includes('none')
+  return tokens.includes(String(row.id))
+}
+
+function stationMatchesZone(row, tokens) {
+  if (!tokens.length) return true
+  if (!row.area_id) return tokens.includes('none')
+  return tokens.includes(String(row.area_id))
+}
 
 function keptSearch(params) {
   const next = new URLSearchParams()
@@ -48,6 +73,8 @@ export default function Dashboard() {
   const familyId = params.get('product_family_id') || ''
   const productId = params.get('product_id') || ''
   const operationId = params.get('operation_id') || ''
+  const zoneTokens = parseZoneTokens(params.get('zones'))
+  const zonesQuery = zoneTokens.join(',')
   const [filtersOpen, setFiltersOpen] = useState(true)
   const customReady = period !== 'custom' || (Boolean(start) && Boolean(end))
   const canReview = hasAnyRole(user, REVIEWERS)
@@ -55,7 +82,7 @@ export default function Dashboard() {
   const overview = useQuery({
     queryKey: [
       'dashboard-overview', period, start, end, departmentId || '', zoneId || '',
-      familyId, productId, operationId,
+      familyId, productId, operationId, zonesQuery,
     ],
     queryFn: ({ signal }) => api.dashboardOverview({
       period,
@@ -66,6 +93,7 @@ export default function Dashboard() {
       operation_id: operationId,
       department: zoneId ? '' : (departmentId || ''),
       area: zoneId || '',
+      zones: zonesQuery,
     }, signal),
     enabled: Boolean(user) && customReady,
     placeholderData: keepPreviousData,
@@ -120,6 +148,21 @@ export default function Dashboard() {
     setParams(new URLSearchParams())
   }
 
+  function setZones(tokens) {
+    const search = new URLSearchParams(params)
+    const unique = []
+    const seen = new Set()
+    for (const token of tokens) {
+      if (!token || seen.has(token)) continue
+      seen.add(token)
+      unique.push(token)
+    }
+    unique.sort()
+    if (unique.length) search.set('zones', unique.join(','))
+    else search.delete('zones')
+    setParams(search)
+  }
+
   if (!user) return <Loading label="Checking your session" />
 
   const data = overview.data
@@ -132,16 +175,30 @@ export default function Dashboard() {
   const focus = zoneId ? zone : departmentId ? department : data?.site
   const kicker = zoneId ? 'Zone' : departmentId ? 'Department' : 'Site'
   const zones = (data?.areas || []).filter((row) => {
+    if (!matchesZone(row, zoneTokens)) return false
     if (!departmentId || zoneId) return true
     if (departmentId === 'none') return row.department_id == null
     return row.department_id === departmentId
   })
   const stations = (data?.workstations || []).filter((row) => {
+    if (!stationMatchesZone(row, zoneTokens)) return false
     if (zoneId) return zoneId === 'none' ? !row.area_id : row.area_id === zoneId
     if (departmentId) {
       return departmentId === 'none' ? !row.department_id : row.department_id === departmentId
     }
     return true
+  })
+  const zoneChoices = (data?.zone_choices || []).filter((choice) => {
+    if (!departmentId || zoneId) return true
+    if (choice.unassigned) return departmentId === 'none'
+    if (departmentId === 'none') return choice.department_id == null
+    return String(choice.department_id) === String(departmentId)
+  })
+  const departments = (data?.departments || []).filter((row) => {
+    if (!zoneTokens.length) return true
+    return stations.some((station) => (
+      row.unassigned ? !station.department_id : station.department_id === row.id
+    ))
   })
   const missing = data && ((departmentId && !department) || (zoneId && !zone))
 
@@ -192,6 +249,7 @@ export default function Dashboard() {
             product_id: productId,
             product_family_id: familyId,
             operation_id: operationId,
+            zones: zonesQuery,
           })} download>
             Download CSV
           </a>
@@ -235,7 +293,7 @@ export default function Dashboard() {
             <div className="ov-fit-col">
               {!departmentId && !zoneId && (
                 <DepartmentStrip
-                  departments={data.departments || []}
+                  departments={departments}
                   hrefFor={(row) => withSearch(`/dashboard/departments/${entityKey(row)}`, params)}
                 />
               )}
@@ -250,7 +308,13 @@ export default function Dashboard() {
                   hrefFor={(row) => withSearch(`/dashboard/zones/${entityKey(row)}`, params)}
                 />
               )}
-              <WorkstationStrip key={`${departmentId || 'site'}:${zoneId || 'all'}`} stations={stations} />
+              <WorkstationStrip
+                key={`${departmentId || 'site'}:${zoneId || 'all'}`}
+                stations={stations}
+                zones={zoneTokens}
+                zoneChoices={zoneChoices}
+                onZones={setZones}
+              />
             </div>
             <div className="ov-fit-col">
               <OverviewCharts charts={data.charts} />

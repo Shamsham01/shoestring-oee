@@ -54,6 +54,8 @@ describe('operator responsive scroll CSS', () => {
     const workstationFit = mediaBlocks(workstationCss, DESKTOP_FIT).join('\n')
     expect(workstationFit).toMatch(/\.ov-page\.screen-fit[\s\S]*flex:\s*none/)
     expect(workstationFit).toMatch(/\.ov-page\.screen-fit \.ov-fit-body[\s\S]*flex:\s*none/)
+    expect(workstationFit).toMatch(/\.ov-fit-body[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(workstationFit).not.toMatch(/1\.15fr/)
     expect(workstationFit).toMatch(/\.home-shell\.screen-fit[\s\S]*flex:\s*none/)
   })
 

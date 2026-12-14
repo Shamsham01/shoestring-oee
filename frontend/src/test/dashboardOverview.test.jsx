@@ -139,7 +139,23 @@ function overviewBody(search) {
         downtime_by_reason: [{ id: 'reason-1', name: 'Equipment fault', seconds: 120, count: 1 }],
         scrap_by_reason: [],
       },
+      paretos: {
+        scrap: {
+          unit: 'quantity',
+          total: 3,
+          rows: [{
+            id: 'scratch', name: 'Scratch', value: 3, percent: 100,
+            cumulative_percent: 100, other: false,
+          }],
+        },
+        rework: { unit: 'quantity', total: 0, rows: [] },
+        downtime: { unit: 'minutes', total: 0, rows: [] },
+      },
     },
+    zone_choices: [
+      { id: 'zone-1', code: 'RED', name: 'Red Zone', unassigned: false, department_id: 'dept-1' },
+      { id: 'zone-2', code: 'BLU', name: 'Blue Zone', unassigned: false, department_id: 'dept-2' },
+    ],
   }
 }
 
@@ -256,6 +272,50 @@ describe('live overview drill-down', () => {
     expect(screen.queryByText('Not available for your role')).not.toBeInTheDocument()
     expect(await screen.findByTestId('actuals-strip')).toHaveTextContent('Cutting')
     expect(screen.getByTestId('workstations-strip')).toHaveTextContent('Bench 1')
+  })
+
+  it('keeps a zones query on the overview request and the workstation grid', async () => {
+    renderAt('/dashboard?zones=zone-1')
+    expect(await screen.findByRole('heading', { name: 'Live overview' })).toBeInTheDocument()
+    expect(await screen.findByTestId('zones-strip')).toHaveTextContent('Red Zone')
+    expect(screen.getByTestId('zones-strip')).not.toHaveTextContent('Blue Zone')
+    expect(screen.getByTestId('departments-strip')).toHaveTextContent('Cutting')
+    expect(screen.getByTestId('departments-strip')).not.toHaveTextContent('Finishing')
+    expect(screen.getByTestId('workstations-strip')).toHaveTextContent('Bench 1')
+    expect(screen.getByTestId('workstations-strip')).not.toHaveTextContent('Bench 2')
+    expect(screen.getByRole('button', { name: 'Red Zone' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'All zones' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('heading', { name: 'Scrap by reason' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Rework by reason' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Downtime by reason' })).toBeInTheDocument()
+    expect(document.querySelector('[data-testid="pareto-scrap"] text')?.textContent).toBe('80%')
+    expect(screen.getByText('No rework in this period.')).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Scrap by reason' })).toHaveTextContent('Scratch')
+    expect(screen.getByRole('link', { name: 'Download CSV' })).toHaveAttribute(
+      'href', expect.stringContaining('zones=zone-1'),
+    )
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        expect.stringContaining('zones=zone-1'),
+        expect.anything(),
+      )
+    })
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Idle' }))
+    expect(screen.getByRole('button', { name: 'Idle' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('No workstations match this status.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'All', exact: true }))
+    expect(screen.getByTestId('workstations-strip')).toHaveTextContent('Bench 1')
+
+    await user.click(screen.getByRole('button', { name: 'All zones' }))
+    await waitFor(() => {
+      const calls = globalThis.fetch.mock.calls.map((call) => String(call[0]))
+      const overviewCalls = calls.filter((url) => url.includes('/dashboards/overview/'))
+      expect(overviewCalls.some((url) => !url.includes('zones='))).toBe(true)
+    })
+    expect(screen.getByTestId('zones-strip')).toHaveTextContent('Blue Zone')
+    expect(screen.getByRole('button', { name: 'All zones' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('lets an operator open a zone route directly', async () => {

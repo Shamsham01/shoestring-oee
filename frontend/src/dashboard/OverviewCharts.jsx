@@ -1,42 +1,45 @@
 import { quantityWithUnit } from '../lib/uom'
 import { percentLabel, factorPercent } from './metrics'
+import ParetoChart from './ParetoChart'
 
 export default function OverviewCharts({ charts }) {
   const trend = charts?.trend || []
-  const losses = charts?.losses || {}
-  const downtime = [...(losses.downtime_by_reason || [])].sort((a, b) => b.seconds - a.seconds)
-  const scrap = [...(losses.scrap_by_reason || [])].sort((a, b) => b.quantity - a.quantity)
-  const maxDown = Math.max(1, ...downtime.map((row) => row.seconds || 0))
-  const maxScrap = Math.max(1, ...scrap.map((row) => row.quantity || 0))
+  const paretos = charts?.paretos || {}
   return (
     <section className="ov-charts" aria-labelledby="charts-heading">
       <h2 id="charts-heading">Trend and losses</h2>
       <p className="ov-note">
         {charts?.scope?.name || 'This selection'}. Each point is the OEE engine for that slice.
-        Recorded downtime and scrap are counts, not an Availability figure.
+        Scrap, rework, and recorded downtime below use the same period.
       </p>
       {charts?.empty_reason_label ? (
         <p role="status">Not available. {charts.empty_reason_label}</p>
       ) : null}
       <Trend trend={trend} />
       <div className="ov-losses">
-        <Pareto
-          title="Recorded downtime by reason"
-          empty="No recorded downtime in this period."
-          rows={downtime}
-          max={maxDown}
-          widthOf={(row) => row.seconds}
-          valueOf={(row) => formatSeconds(row.seconds)}
-          tone="bad"
+        <ParetoChart
+          title="Scrap by reason"
+          unit="quantity"
+          series={paretos.scrap}
+          empty="No scrap in this period."
+          testId="pareto-scrap"
+          tone="scrap"
         />
-        <Pareto
-          title="Recorded scrap by reason"
-          empty="No recorded scrap in this period."
-          rows={scrap}
-          max={maxScrap}
-          widthOf={(row) => row.quantity}
-          valueOf={(row) => String(row.quantity)}
-          tone="warn"
+        <ParetoChart
+          title="Rework by reason"
+          unit="quantity"
+          series={paretos.rework}
+          empty="No rework in this period."
+          testId="pareto-rework"
+          tone="rework"
+        />
+        <ParetoChart
+          title="Downtime by reason"
+          unit="minutes"
+          series={paretos.downtime}
+          empty="No downtime in this period."
+          testId="pareto-downtime"
+          tone="downtime"
         />
       </div>
     </section>
@@ -118,31 +121,6 @@ function Trend({ trend }) {
   )
 }
 
-function Pareto({ title, empty, rows, max, widthOf, valueOf, tone }) {
-  const heading = title.toLowerCase().replace(/[^a-z]+/g, '-')
-  return (
-    <section aria-labelledby={heading}>
-      <h3 id={heading}>{title}</h3>
-      {rows.length === 0 ? <p>{empty}</p> : (
-        <ul className="ov-bars">
-          {rows.map((row) => (
-            <li key={row.id || row.name}>
-              <span>{row.name}</span>
-              <span className="ov-track" aria-hidden="true">
-                <span
-                  className={`ov-fill is-${tone}`}
-                  style={{ inlineSize: `${(100 * widthOf(row)) / max}%` }}
-                />
-              </span>
-              <span className="ss-mono">{valueOf(row)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
 function outputText(output) {
   if (!output) return '0'
   if (output.mixed_units) {
@@ -152,10 +130,3 @@ function outputText(output) {
   return quantityWithUnit(output.quantity, output.unit_of_measure || 'pcs')
 }
 
-function formatSeconds(seconds) {
-  const whole = Math.max(0, Math.trunc(seconds || 0))
-  if (whole < 60) return `${whole} s`
-  const minutes = Math.floor(whole / 60)
-  const rest = whole % 60
-  return rest ? `${minutes} min ${rest} s` : `${minutes} min`
-}

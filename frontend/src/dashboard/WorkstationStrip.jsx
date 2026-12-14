@@ -25,29 +25,58 @@ const STATE_TONE = {
   idle: 'idle',
 }
 
-export default function WorkstationStrip({ stations }) {
+export default function WorkstationStrip({ stations, zones = [], zoneChoices = [], onZones }) {
   const [filter, setFilter] = useState('all')
   const visible = filter === 'all' ? stations : stations.filter((row) => row.state === filter)
+  const selected = new Set(zones)
   return (
     <section data-testid="workstations-strip" aria-labelledby="workstations-heading">
       <div className="ov-section-head">
         <h2 id="workstations-heading">Workstations</h2>
-        <div className="ov-switch" role="group" aria-label="Workstation status">
-          {FILTERS.map(([key, label]) => (
+        <div className="ov-switch-row">
+          <div className="ov-switch" role="group" aria-label="Zones" data-testid="zone-filter">
             <button
-              key={key}
               type="button"
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
+              aria-pressed={selected.size === 0}
+              onClick={() => onZones?.([])}
             >
-              {label}
+              All zones
             </button>
-          ))}
+            {zoneChoices.map((choice) => {
+              const token = choice.unassigned ? 'none' : String(choice.id)
+              const on = selected.has(token)
+              return (
+                <button
+                  key={token}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    const next = on ? zones.filter((item) => item !== token) : [...zones, token]
+                    onZones?.(next)
+                  }}
+                >
+                  {choice.name}
+                </button>
+              )
+            })}
+          </div>
+          <div className="ov-switch" role="group" aria-label="Workstation status">
+            {FILTERS.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
       {stations.length === 0 ? <p>No workstations in this view.</p> : null}
       {stations.length > 0 && visible.length === 0 ? <p>No workstations match this status.</p> : null}
-      <div className="ov-grid">
+      <div className="ov-grid" data-testid="workstation-grid">
         {visible.map((station) => (
           <article key={station.id} className={`ov-tile is-${STATE_TONE[station.state] || 'idle'}`}>
             <div className="ov-card-head">
