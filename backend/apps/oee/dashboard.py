@@ -983,7 +983,7 @@ def _ratio_na(reason) -> dict:
 
 def _with_label(body) -> dict:
     labelled = dict(body)
-    labelled["reason_label"] = _label(body.get("reason"))
+    labelled["reason_label"] = body.get("detail") or _label(body.get("reason"))
     return labelled
 
 

@@ -287,3 +287,198 @@ def account_good_by_default(counts: Counts) -> dict:
         "flags": flags,
         "quality_definition": "GOOD_BY_DEFAULT_V1",
     }
+
+
+@dataclass(frozen=True)
+class WindowQuantity:
+    """One processed or quality quantity, already in time order.
+
+    A processed quantity that shares a timestamp with a disposition must come
+    first. ``in_window`` is false for quantities from before the window: they
+    are only here so a later disposition can be charged to them instead of to
+    this window's output.
+    """
+
+    kind: str
+    quantity: int
+    in_window: bool
+    rework_completed: bool = False
+
+
+@dataclass(frozen=True)
+class WindowSlice:
+    """Units of one job that this window can actually account for."""
+
+    processed: int = 0
+    explicit_good: int = 0
+    first_pass_scrap: int = 0
+    rework_required: int = 0
+    rework_accepted: int = 0
+    rework_scrap: int = 0
+
+
+_PROCESSED = "PROCESSED"
+_BLOCKING_RECORDS = frozenset({
+    "dispositions_exceed_processed",
+    "rework_outcomes_exceed_rework_required",
+    "policy_counts_do_not_match",
+})
+
+
+def attribute_job_window(policy_code: str, events: tuple[WindowQuantity, ...]) -> WindowSlice:
+    """Charge each disposition to the oldest still-open units, then keep this window's share.
+
+    A scrap or rework record entered today for units processed yesterday reduces
+    yesterday's open pool first. Only the remainder reduces today's good count.
+    A one-step good-by-default rework is both the requirement and the acceptance.
+    Anything that still does not fit the units already processed is left out of
+    the window instead of being treated as a corrupt record.
+    """
+
+    good_by_default = policy_code == "GOOD_BY_DEFAULT"
+    open_before = open_in = 0
+    rework_before = rework_in = 0
+    processed = explicit = scrap = required = accepted = rework_scrap = 0
+    for event in events:
+        qty = event.quantity
+        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
+            continue
+        if event.kind == _PROCESSED:
+            if event.in_window:
+                open_in += qty
+                processed += qty
+            else:
+                open_before += qty
+            continue
+        if _one_step(event, good_by_default, rework_before, rework_in):
+            open_before, open_in, _from_before, from_in = _take(
+                open_before, open_in, qty, event.in_window)
+            if event.in_window:
+                required += from_in
+                accepted += from_in
+            continue
+        if event.kind in {"FIRST_PASS_GOOD", "REWORK_REQUIRED", "FIRST_PASS_SCRAP"}:
+            open_before, open_in, from_before, from_in = _take(
+                open_before, open_in, qty, event.in_window)
+            if event.kind == "REWORK_REQUIRED":
+                if event.in_window:
+                    required += from_in
+                    rework_in += from_in
+                else:
+                    rework_before += from_before
+            elif event.in_window and event.kind == "FIRST_PASS_SCRAP":
+                scrap += from_in
+            elif event.in_window:
+                explicit += from_in
+            continue
+        if event.kind in {"REWORK_ACCEPTED", "REWORK_SCRAP"}:
+            rework_before, rework_in, from_in = _close(rework_before, rework_in, qty)
+            if not event.in_window:
+                continue
+            if event.kind == "REWORK_ACCEPTED":
+                accepted += from_in
+            else:
+                rework_scrap += from_in
+    return WindowSlice(
+        processed=processed,
+        explicit_good=explicit,
+        first_pass_scrap=scrap,
+        rework_required=required,
+        rework_accepted=accepted,
+        rework_scrap=rework_scrap,
+    )
+
+
+def counts_for_definition(
+        definition: str, slices: tuple[tuple[str, WindowSlice], ...]) -> Counts:
+    """Pack window slices into the counters the quality definition expects.
+
+    Good by Default keeps stored first-pass good at zero and lets scrap and
+    rework explain the units that are not good. Any other definition records
+    the good count directly. Either way the counters satisfy the identity, so
+    a window that merely starts mid-job is not ``quality_invalid``.
+    """
+
+    processed = sum(row.processed for _code, row in slices)
+    rework = sum(row.rework_required for _code, row in slices)
+    accepted = min(sum(row.rework_accepted for _code, row in slices), rework)
+    rework_scrap = min(
+        sum(row.rework_scrap for _code, row in slices), max(0, rework - accepted))
+    good = sum(_slice_good(code, row) for code, row in slices)
+    if definition == GOOD_BY_DEFAULT_VERSION:
+        return Counts(
+            processed=processed,
+            rework_required=rework,
+            first_pass_scrap=max(0, processed - good - rework),
+            rework_accepted=accepted,
+            rework_scrap=rework_scrap,
+        )
+    room = processed
+    good = min(good, room)
+    room -= good
+    rework = min(rework, room)
+    room -= rework
+    scrap = min(sum(row.first_pass_scrap for _code, row in slices), room)
+    accepted = min(accepted, rework)
+    rework_scrap = min(rework_scrap, max(0, rework - accepted))
+    return Counts(
+        processed=processed,
+        first_pass_good=good,
+        rework_required=rework,
+        first_pass_scrap=scrap,
+        rework_accepted=accepted,
+        rework_scrap=rework_scrap,
+    )
+
+
+def quality_record_problem(job_number: str, counts: Counts, *, policy_code: str) -> str | None:
+    """Name the job when its stored counters cannot support a quality rate.
+
+    A window that starts after the job does not count. Only a lifetime row
+    whose good, scrap, and rework cannot be reconciled with processed does.
+    """
+
+    if policy_code == "GOOD_BY_DEFAULT":
+        reported = account_good_by_default(counts)
+    else:
+        reported = account(counts)
+    if not any(flag in _BLOCKING_RECORDS for flag in reported["flags"]):
+        return None
+    return (
+        f"Job {job_number}: {counts.processed} processed, "
+        f"{counts.first_pass_good} first-pass good, "
+        f"{counts.first_pass_scrap} first-pass scrap, "
+        f"{counts.rework_required} rework required "
+        f"({counts.rework_accepted} rework accepted, {counts.rework_scrap} rework scrap). "
+        f"Those quality records do not add up. "
+        f"Fix the quality records on job {job_number}."
+    )
+
+
+def _slice_good(policy_code: str, row: WindowSlice) -> int:
+    if policy_code == "GOOD_BY_DEFAULT":
+        return max(0, row.processed - row.first_pass_scrap - row.rework_required)
+    return min(row.explicit_good, row.processed)
+
+
+def _one_step(event: WindowQuantity, good_by_default: bool, rework_before: int,
+              rework_in: int) -> bool:
+    if event.kind != "REWORK_ACCEPTED":
+        return False
+    if event.rework_completed:
+        return True
+    return good_by_default and rework_before + rework_in == 0
+
+
+def _take(open_before: int, open_in: int, qty: int, in_window: bool):
+    from_before = min(open_before, qty)
+    rest = qty - from_before
+    from_in = min(open_in, rest) if in_window else 0
+    return open_before - from_before, open_in - from_in, from_before, from_in
+
+
+def _close(rework_before: int, rework_in: int, qty: int):
+    from_before = min(rework_before, qty)
+    rest = qty - from_before
+    from_in = min(rework_in, rest)
+    return rework_before - from_before, rework_in - from_in, from_in

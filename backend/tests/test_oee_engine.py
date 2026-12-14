@@ -34,7 +34,13 @@ from engines.oee import (
     rollup,
     to_public_dict,
 )
-from engines.quality import Counts
+from engines.quality import (
+    Counts,
+    WindowQuantity,
+    attribute_job_window,
+    counts_for_definition,
+    quality_record_problem,
+)
 
 ORIGIN = datetime(2026, 1, 14, 8, 0, tzinfo=UTC)
 
@@ -610,6 +616,120 @@ def test_rollup_sums_inputs_and_does_not_average_percentages():
     assert blocked.availability.value is None
     assert blocked.oee.available is False
     assert blocked.oee.value is None
+
+
+def test_a_faster_run_can_exceed_100_percent_while_both_minute_labels_stay_14():
+    """14 ideal minutes in 14 operating minutes can still be 100.2%.
+
+    The public minutes are whole minutes (the remainder is dropped). The ratio
+    uses the exact ideal milliseconds and operating seconds. A second output
+    adds only its own quantity: the first count is not recorded again.
+    """
+
+    operating = Factor(available=True, value=Fraction(1), reason=None, operating_seconds=870)
+    standard = _standard("v1", "product", 62_267, ORIGIN)
+    once = performance(operating, (Output(ORIGIN, "product", "op", 14),), (standard,))
+    twice = performance(operating, (
+        Output(ORIGIN, "product", "op", 7),
+        Output(ORIGIN + timedelta(minutes=1), "product", "op", 7),
+    ), (standard,))
+    assert once.available is True
+    assert once.value == Fraction(14 * 62_267, 870 * 1000)
+    assert Fraction(1) < once.value < Fraction(101, 100)
+    assert once.operating_seconds // 60 == 14
+    assert once.ideal_milliseconds // 60_000 == 14
+    assert twice.ideal_milliseconds == once.ideal_milliseconds
+    assert twice.coverage_denominator == 14
+
+
+def test_blocked_quality_keeps_its_explanation_on_oee():
+    detail = quality_record_problem(
+        "J1", Counts(processed=10, first_pass_good=12), policy_code="EXPLICIT_CONFIRMATION")
+    blocked = Factor(available=False, value=None, reason=QUALITY_INVALID, detail=detail)
+    available = Factor(available=True, value=Fraction(1, 2), reason=None)
+    oee = official_oee(available, available, blocked)
+    assert oee.available is False
+    assert oee.reason == QUALITY_INVALID
+    assert oee.detail == detail
+    assert "Job J1" in detail
+    assert "12 first-pass good" in detail
+    body = to_public_dict(_shell(available, available, blocked, 0))
+    assert body["quality"]["detail"] == detail
+    assert body["oee"]["detail"] == detail
+    assert "detail" not in body["availability"]
+
+
+def test_scrap_entered_later_does_not_make_a_window_invalid():
+    events = (
+        WindowQuantity("PROCESSED", 20, in_window=False),
+        WindowQuantity("PROCESSED", 14, in_window=True),
+        WindowQuantity("FIRST_PASS_SCRAP", 18, in_window=True),
+    )
+    counted = counts_for_definition(
+        "GOOD_BY_DEFAULT_V1",
+        (("GOOD_BY_DEFAULT", attribute_job_window("GOOD_BY_DEFAULT", events)),),
+    )
+    factor = quality_factor(counted, quality_definition="GOOD_BY_DEFAULT_V1")
+    assert factor.available is True
+    assert factor.value == Fraction(14, 14)
+    assert quality_record_problem(
+        "J1", Counts(processed=34, first_pass_scrap=18), policy_code="GOOD_BY_DEFAULT") is None
+
+
+def test_one_step_rework_counts_as_required_and_accepted():
+    events = (
+        WindowQuantity("PROCESSED", 10, in_window=True),
+        WindowQuantity("REWORK_ACCEPTED", 2, in_window=True, rework_completed=True),
+    )
+    counted = counts_for_definition(
+        "GOOD_BY_DEFAULT_V1",
+        (("GOOD_BY_DEFAULT", attribute_job_window("GOOD_BY_DEFAULT", events)),),
+    )
+    factor = quality_factor(counted, quality_definition="GOOD_BY_DEFAULT_V1")
+    assert counted.rework_required == 2
+    assert counted.rework_accepted == 2
+    assert factor.available is True
+    assert factor.value == Fraction(8, 10)
+
+
+def test_explicit_good_declared_today_only_covers_todays_units():
+    events = (
+        WindowQuantity("PROCESSED", 10, in_window=False),
+        WindowQuantity("PROCESSED", 4, in_window=True),
+        WindowQuantity("FIRST_PASS_GOOD", 14, in_window=True),
+    )
+    counted = counts_for_definition(
+        "FPY_V1",
+        (("EXPLICIT_CONFIRMATION", attribute_job_window("EXPLICIT_CONFIRMATION", events)),),
+    )
+    factor = quality_factor(counted, quality_definition="FPY_V1")
+    assert factor.available is True
+    assert factor.value == Fraction(4, 4)
+
+
+def test_rollup_keeps_the_job_quality_explanation():
+    detail = quality_record_problem(
+        "J1", Counts(processed=10, first_pass_good=12), policy_code="EXPLICIT_CONFIRMATION")
+    blocked = Factor(available=False, value=None, reason=QUALITY_INVALID, detail=detail)
+    availability_factor = Factor(
+        available=True, value=Fraction(1, 2), reason=None,
+        planned_seconds=100, operating_seconds=50)
+    performance_factor = Factor(
+        available=True, value=Fraction(1), reason=None,
+        operating_seconds=50, ideal_milliseconds=50_000,
+        coverage_numerator=1, coverage_denominator=1)
+    quality = quality_factor(Counts(processed=4, first_pass_good=4))
+    combined = rollup((
+        _shell(availability_factor, performance_factor, blocked, 0),
+        _shell(availability_factor, performance_factor, quality, 4),
+    ), (
+        Counts(processed=10, first_pass_good=12),
+        Counts(processed=4, first_pass_good=4),
+    ))
+    assert combined.quality.available is False
+    assert combined.quality.detail == detail
+    assert combined.oee.detail == detail
+    assert combined.availability.available is True
 
 
 def _shell(availability_factor, performance_factor, quality, done):

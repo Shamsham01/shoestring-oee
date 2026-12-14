@@ -75,4 +75,15 @@ describe('operator responsive scroll CSS', () => {
     expect(cockpitScroll).toMatch(/\.op-cockpit[\s\S]*overflow:\s*visible/)
     expect(cockpitScroll).toMatch(/min-block-size:\s*44px/)
   })
+
+  it('keeps the four workstation KPI cards in a row down to 900px', () => {
+    expect(workstationCss).toMatch(/\.ws-kpi\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/)
+    const shortOrNarrow = mediaBlocks(workstationCss, SCROLLABLE).join('\n')
+    expect(shortOrNarrow).not.toMatch(/\.ws-kpi\s*\{[^}]*grid-template-columns:\s*1fr/)
+    const twoUp = mediaBlocks(workstationCss, '@media (max-width: 899px)').join('\n')
+    expect(twoUp).toMatch(/\.ws-kpi\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    const stacked = mediaBlocks(workstationCss, '@media (max-width: 559px)').join('\n')
+    expect(stacked).toMatch(/\.ws-kpi\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(workstationCss).not.toMatch(/@media \(max-width:\s*719px\)/)
+  })
 })

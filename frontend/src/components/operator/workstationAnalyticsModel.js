@@ -54,6 +54,7 @@ export function factorContext(key, factor) {
     }
     return ''
   }
+  if (factor.detail) return factor.detail
   if (factor.reason_label) return factor.reason_label
   if (factor.reason && STANDARD_REASONS[factor.reason]) return STANDARD_REASONS[factor.reason]
   if (key === 'performance' || key === 'oee') {
