@@ -89,7 +89,9 @@ export default function WorkstationStrip({ stations, zones = [], zoneChoices = [
             </div>
             <h3>{station.name}</h3>
             <p className="ov-code ss-mono">{station.code}</p>
-            <p className="ov-place">{station.department_name} · {station.area_name}</p>
+            <p className="ov-place" title={`${station.department_name} · ${station.area_name}`}>
+              {station.department_name} · {station.area_name}
+            </p>
             <JobLine station={station} />
             <FactorBars
               compact

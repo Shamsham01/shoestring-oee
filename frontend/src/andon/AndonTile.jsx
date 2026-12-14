@@ -54,7 +54,10 @@ export default function AndonTile({ tile, options = {}, kiosk = false, spotlight
       </header>
       <h3 className="andon-tile-name">{tile.workstation.name}</h3>
       <p className="andon-tile-code ss-mono">{tile.workstation.code}</p>
-      <p className="andon-tile-place">
+      <p
+        className="andon-tile-place"
+        title={`${tile.workstation.department_name} · ${tile.workstation.zone_name}`}
+      >
         {tile.workstation.department_name} · {tile.workstation.zone_name}
       </p>
       {status === 'IDLE' && <p className="andon-idle-msg">No active job</p>}

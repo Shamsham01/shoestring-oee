@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.core.errors import ApiError
 from apps.jobs.models import JobState, SessionState
+from apps.masterdata.models import AssemblyCell, Department
 from apps.oee.assemble import job_order_fulfillment_good, job_parts, workstation_parts
 from apps.oee.dashboard import (
     _FACTORS,
@@ -72,6 +73,17 @@ def _resolve_stations(view: AndonView | None, all_stations: list, site_id) -> li
     if view.scope_type == "ZONE":
         zone_id = view.zone_id
         return [row for row in all_stations if row.cell_id == zone_id]
+    if view.scope_type == "SELECTION":
+        dept_ids = {str(item) for item in (view.scope_department_ids or [])}
+        zone_ids = {str(item) for item in (view.scope_zone_ids or [])}
+        rows = []
+        for row in all_stations:
+            department = _department(row)
+            if row.cell_id is not None and str(row.cell_id) in zone_ids:
+                rows.append(row)
+            elif department is not None and str(department.id) in dept_ids:
+                rows.append(row)
+        return rows
     ordered = list(
         view.workstation_links.select_related("station").order_by("position", "pk"))
     if ordered:
@@ -90,7 +102,39 @@ def _view_ref(view: AndonView) -> dict:
         "rotate_seconds": view.rotate_seconds,
         "refresh_seconds": view.refresh_seconds,
         "display_options": view.display_options,
+        "scope_label": scope_label(view),
     }
+
+
+def scope_label(view: AndonView) -> str:
+    """Human label for the screen header, e.g. "Department: Assembly"."""
+
+    if view.scope_type == "SITE":
+        return "Whole site"
+    if view.scope_type == "DEPARTMENT":
+        name = view.department.name if view.department_id else "Unknown"
+        return f"Department: {name}"
+    if view.scope_type == "ZONE":
+        name = view.zone.name if view.zone_id else "Unknown"
+        return f"Zone: {name}"
+    if view.scope_type == "WORKSTATIONS":
+        return "Selected workstations"
+    if view.scope_type == "SELECTION":
+        parts = []
+        dept_ids = [str(item) for item in (view.scope_department_ids or [])]
+        zone_ids = [str(item) for item in (view.scope_zone_ids or [])]
+        if dept_ids:
+            names = {str(pk): name for pk, name in Department.objects.filter(
+                pk__in=dept_ids).values_list("pk", "name")}
+            label = "Department" if len(dept_ids) == 1 else "Departments"
+            parts.append(f"{label}: " + ", ".join(names.get(i, "Unknown") for i in dept_ids))
+        if zone_ids:
+            names = {str(pk): name for pk, name in AssemblyCell.objects.filter(
+                pk__in=zone_ids).values_list("pk", "name")}
+            label = "Zone" if len(zone_ids) == 1 else "Zones"
+            parts.append(f"{label}: " + ", ".join(names.get(i, "Unknown") for i in zone_ids))
+        return " · ".join(parts) or "No departments or zones"
+    return "Whole site"
 
 
 def _shift_banner(stations, now):

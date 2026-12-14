@@ -14,8 +14,9 @@ from apps.oee.models import AndonView, AndonViewWorkstation, default_display_opt
 _WRITABLE = (
     "name", "description", "scope_type", "department", "zone", "workstation_ids",
     "layout_mode", "theme", "rotate_seconds", "refresh_seconds", "display_options",
-    "is_default",
+    "is_default", "scope_department_ids", "scope_zone_ids",
 )
+_MAX_SCOPE_IDS = 40
 
 
 def serialize_view(view: AndonView) -> dict:
@@ -29,6 +30,10 @@ def serialize_view(view: AndonView) -> dict:
         "department": _ref(view.department),
         "zone": _ref(view.zone),
         "workstation_ids": [str(link.station_id) for link in links],
+        "scope_department_ids": [str(item) for item in (view.scope_department_ids or [])],
+        "scope_zone_ids": [str(item) for item in (view.scope_zone_ids or [])],
+        "scope_departments": _refs(Department, view.scope_department_ids),
+        "scope_zones": _refs(AssemblyCell, view.scope_zone_ids),
         "layout_mode": view.layout_mode,
         "theme": view.theme,
         "rotate_seconds": view.rotate_seconds,
@@ -38,6 +43,40 @@ def serialize_view(view: AndonView) -> dict:
         "created_at": view.created_at.isoformat(),
         "updated_at": view.updated_at.isoformat(),
     }
+
+
+def _refs(model, ids):
+    ids = [str(item) for item in (ids or [])]
+    if not ids:
+        return []
+    rows = {str(row.id): row for row in model.objects.filter(pk__in=ids)}
+    return [_ref(rows[item]) for item in ids if item in rows]
+
+
+def _scope_ids(model, value, site, field):
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list):
+        raise ApiError(f"{field} must be a list of ids.", code="validation_error",
+                       status_code=400, details={"field": field})
+    ids: list[str] = []
+    for raw in value:
+        try:
+            pk = str(uuid.UUID(str(raw)))
+        except (ValueError, TypeError, AttributeError):
+            raise ApiError(f"{field} must be a list of ids.", code="validation_error",
+                           status_code=400, details={"field": field}) from None
+        if pk not in ids:
+            ids.append(pk)
+    if len(ids) > _MAX_SCOPE_IDS:
+        raise ApiError(f"{field} can hold at most {_MAX_SCOPE_IDS} ids.",
+                       code="validation_error", status_code=400, details={"field": field})
+    known = {str(pk) for pk in model.objects.filter(pk__in=ids, site=site)
+             .values_list("pk", flat=True)}
+    if any(pk not in known for pk in ids):
+        raise ApiError(f"Unknown {field}.", code="not_found", status_code=404,
+                       details={"field": field})
+    return ids
 
 
 def _ref(row):
@@ -80,6 +119,16 @@ def parse_write(body: dict, *, site, instance: AndonView | None = None) -> Andon
         view.department = _load_scoped(Department, body["department"], site, "department")
     if "zone" in body:
         view.zone = _load_scoped(AssemblyCell, body["zone"], site, "zone")
+    if "scope_department_ids" in body:
+        view.scope_department_ids = _scope_ids(
+            Department, body["scope_department_ids"], site, "scope_department_ids")
+    if "scope_zone_ids" in body:
+        view.scope_zone_ids = _scope_ids(
+            AssemblyCell, body["scope_zone_ids"], site, "scope_zone_ids")
+    if view.scope_type != "SELECTION":
+        # Switching back to site, one department, one zone or workstations clears the lists.
+        view.scope_department_ids = []
+        view.scope_zone_ids = []
     workstation_ids = body.get("workstation_ids")
     if instance is None and "workstation_ids" not in body:
         workstation_ids = []

@@ -20,6 +20,9 @@ _SCOPE_TYPES = (
     ("DEPARTMENT", "Department"),
     ("ZONE", "Zone"),
     ("WORKSTATIONS", "Workstations"),
+    # Any mix of departments and zones (added in 0002). A station matches when its
+    # department is selected or its zone (assembly area) is selected.
+    ("SELECTION", "Departments and zones"),
 )
 _THEMES = (("dark", "Dark"), ("light", "Light"))
 
@@ -54,6 +57,9 @@ class AndonView(MasterDataModel):
     is_default = models.BooleanField(default=False)
     workstations = models.ManyToManyField(
         Station, through="AndonViewWorkstation", related_name="andon_views", blank=True)
+    # SELECTION scope: lists of department / zone (AssemblyCell) ids as strings.
+    scope_department_ids = models.JSONField(default=list, blank=True)
+    scope_zone_ids = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -100,6 +106,15 @@ class AndonView(MasterDataModel):
             if self.department_id or self.zone_id:
                 raise ValidationError(
                     "Workstation scope cannot set a department or zone on the view row.")
+        elif self.scope_type == "SELECTION":
+            if self.department_id or self.zone_id:
+                raise ValidationError(
+                    "Selection scope stores departments and zones in its lists.")
+            if not (self.scope_department_ids or self.scope_zone_ids):
+                raise ValidationError(
+                    {"scope_department_ids": "Choose at least one department or zone."})
+        if self.scope_type != "SELECTION" and (self.scope_department_ids or self.scope_zone_ids):
+            raise ValidationError("Only selection scope uses department or zone lists.")
 
     def save(self, *args, **kwargs):
         if not self.slug:
