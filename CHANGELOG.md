@@ -16,6 +16,21 @@ described below.
   (`NOTIFICATION_RETENTION_DAYS`, default 90), capped `local` container logs,
   SD-friendly PostgreSQL settings and no gunicorn access log.
 
+- **Shift timeline redesign** — hour axis with a "now" marker, named shift bands,
+  state colours (running, downtime by reason category, unexplained idle hatched,
+  declared idle, breaks, no shift), hover and keyboard tooltips, summary chips
+  with Availability, a Shift / Whole day zoom, and aligned event icons. Works at
+  380 px and in both themes.
+
+### Fixed
+
+- **Calendar readers agree** — the shift timeline now takes its calendar status
+  from the same site-local day Availability uses. A conflict on a neighbouring
+  day no longer blanks today's timeline while Availability still shows planned
+  time. Overtime that names no shift gets an "Overtime" lane, and the operator
+  shift prompt says when overtime is planned without a shift or when two shifts
+  overlap, instead of always saying no shift is scheduled.
+
 ## [0.1.0] - 2026-12-12
 
 Community release snapshot of everything currently on `main`: Phase 3 production

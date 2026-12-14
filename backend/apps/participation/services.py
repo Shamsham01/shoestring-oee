@@ -59,6 +59,7 @@ def suggest_shift(*, workstation, at):
         "time_zone": result["time_zone"],
         "shift": None,
         "segment_kind": None,
+        "planned_without_shift": False,
         "conflicts": result["conflicts"],
     }
     if result["status"] != "ok":
@@ -80,6 +81,10 @@ def suggest_shift(*, workstation, at):
         payload["segment_kind"] = kinds[shift_id]
         return payload
     payload["status"] = "none"
+    # Overtime that names no shift is planned production in Availability, but
+    # there is no shift to start. Say so instead of claiming nothing is planned.
+    payload["planned_without_shift"] = any(
+        segment["kind"] in {"planned_production", "overtime"} for segment in result["segments"])
     return payload
 
 
