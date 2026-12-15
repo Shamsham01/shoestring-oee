@@ -3,16 +3,16 @@ import { declareGapLater, ensureStation, findJob, password, signIn } from '../li
 import { ensureE2eShiftCalendar } from '../lib/calendar.js'
 import { django, manage } from '../lib/stack.js'
 
-// A workstation, job and supervisor of its own, so the cockpit has a running job
-// to draw its action column and events pane whatever the other specs did to the
-// shared ones.
-function freshBench(suffix) {
-  const code = `ST-RAIL${suffix}`
-  const jobNumber = `E2E-RAIL-${suffix}`
-  const username = `e2e-rail${suffix.toLowerCase()}`
+// One private workstation, job and supervisor, so the cockpit has a running job to
+// draw its action column and events pane whatever the other specs did to the shared
+// ones. The bench is retired afterwards: the dashboard overview costs time per
+// active workstation, and this spec runs before the dashboard specs alphabetically.
+const BENCH = { code: 'ST-RAIL', jobNumber: 'E2E-RAIL', username: 'e2e-rail' }
+
+function seedBench() {
   try {
     // A supervisor: only they may choose the workstation on this device.
-    manage(['create_user', username, '--role', 'supervisor', '--password-env', 'E2E_PASSWORD'], {
+    manage(['create_user', BENCH.username, '--role', 'supervisor', '--password-env', 'E2E_PASSWORD'], {
       E2E_PASSWORD: password(),
     })
   } catch {
@@ -26,14 +26,46 @@ function freshBench(suffix) {
     'from apps.masterdata.models import Operation, Product, Site, Station',
     'site = Site.objects.get()',
     'base = Station.objects.get(code="ST-01")',
-    `station, _ = Station.objects.get_or_create(site=site, code="${code}", defaults={"name": "Rail bench ${suffix}", "cell": base.cell})`,
-    `actor = Actor(user=get_user_model().objects.get(username="${username}"))`,
-    `if not ProductionJob.objects.filter(job_number="${jobNumber}").exists():`,
-    `    create_job(actor=actor, idempotency_key="e2e-create-${jobNumber}", site_id=site.pk, job_number="${jobNumber}", product_id=Product.objects.get(code="WIDGET-A100").pk, operation_id=Operation.objects.get(code="OP20").pk, quantity_mode="BATCH", planned_quantity=20, station_id=station.pk, cell_id=station.cell_id)`,
+    `station, _ = Station.objects.get_or_create(site=site, code="${BENCH.code}", defaults={"name": "Rail bench", "cell": base.cell})`,
+    'if not station.is_active:',
+    '    station.is_active = True',
+    '    station.save(update_fields=["is_active"])',
+    `actor = Actor(user=get_user_model().objects.get(username="${BENCH.username}"))`,
+    `if not ProductionJob.objects.filter(job_number="${BENCH.jobNumber}").exists():`,
+    `    create_job(actor=actor, idempotency_key="e2e-create-${BENCH.jobNumber}", site_id=site.pk, job_number="${BENCH.jobNumber}", product_id=Product.objects.get(code="WIDGET-A100").pk, operation_id=Operation.objects.get(code="OP20").pk, quantity_mode="BATCH", planned_quantity=20, station_id=station.pk, cell_id=station.cell_id)`,
     'print("OK")',
   ].join('\n'))
   ensureE2eShiftCalendar()
-  return { label: `Rail bench ${suffix} (${code})`, jobNumber, username }
+  return { label: `Rail bench (${BENCH.code})`, jobNumber: BENCH.jobNumber, username: BENCH.username }
+}
+
+/** End this bench's job and take the workstation out of service.
+ *
+ * The dashboard overview costs time per active workstation, and this spec sorts
+ * before the dashboard specs, so a bench left running slows them down.
+ */
+function retireBench() {
+  django([
+    'from django.contrib.auth import get_user_model',
+    'from apps.jobs.actor import Actor',
+    'from apps.jobs.models import ProductionJob',
+    'from apps.jobs.services import suspend_job',
+    'from apps.masterdata.models import Site, Station',
+    'from apps.masterdata.suspend_reasons import ensure_suspend_reasons, other_suspend_reason',
+    'site = Site.objects.get()',
+    'ensure_suspend_reasons(site)',
+    'job = ProductionJob.objects.filter(job_number="' + BENCH.jobNumber + '").first()',
+    'if job is not None:',
+    '    state = job.state',
+    '    if state.status in ("IN_PROGRESS", "PAUSED") and state.current_session_id:',
+    '        actor = Actor(user=get_user_model().objects.get(username="' + BENCH.username + '"))',
+    '        try:',
+    '            suspend_job(actor=actor, idempotency_key="e2e-retire-" + str(state.current_session_id), session_id=state.current_session_id, reason_id=other_suspend_reason(site).pk)',
+    '        except Exception as exc:',
+    '            print("retire: job left as-is:", type(exc).__name__)',
+    'Station.objects.filter(code="' + BENCH.code + '").update(is_active=False)',
+    'print("RETIRED")',
+  ].join('\n'))
 }
 
 /** Open the Live Cockpit. The idle-gap prompt can appear a moment after a first
@@ -56,9 +88,9 @@ async function openLiveCockpitTab(page) {
 
 /** Start (or find already running) the bench's job and open the Live Cockpit. */
 async function openCockpitOnARunningJob(page, jobNumber) {
-  // These benches have a supervisor of their own, so start that person's shift here.
-  // The shared startJob helper asks the coverage API about e2e-op and would treat
-  // e2e-op's open shift at ST-01 as this user already being on shift.
+  // This bench has its own supervisor, so start that person's shift here. The shared
+  // startJob helper asks the coverage API about e2e-op and would treat e2e-op's open
+  // shift at ST-01 as this user already being on shift.
   const onShift = page.locator('.op-shift-compact')
     .or(page.getByRole('button', { name: 'End shift / Handover' }))
   const starters = page.getByRole('button', { name: /^Start shift \(/ })
@@ -69,10 +101,19 @@ async function openCockpitOnARunningJob(page, jobNumber) {
   if (!(await onShift.first().isVisible().catch(() => false))) await starters.first().click()
 
   await findJob(page, jobNumber)
+  // A first run starts the job; a re-run against the same stack finds it suspended
+  // by retireBench and offers "Resume job" instead.
+  const resume = page.getByRole('button', { name: 'Resume job' })
   const start = page.getByRole('button', { name: 'Start', exact: true })
-  if (await start.isVisible().catch(() => false)) {
-    await expect(start).toBeEnabled({ timeout: 20_000 })
-    await start.click()
+  const starter = await resume.isVisible().catch(() => false) ? resume : start
+  if (await starter.isVisible().catch(() => false)) {
+    await expect(starter).toBeEnabled({ timeout: 20_000 })
+    await starter.click()
+  }
+  // Starting while another job still holds the workstation asks to switch first.
+  const switchDialog = page.getByRole('heading', { name: 'Switch job' })
+  if (await switchDialog.isVisible().catch(() => false)) {
+    await page.locator('dialog').getByRole('button', { name: /^Start / }).click()
   }
   // The idle-gap prompt covers the screen after a first start; answer it the way
   // the rest of the suite does, with its only dismiss button, "Declare later".
@@ -155,35 +196,47 @@ async function expectPaneClearOfActions(page) {
   expect(spill).toBeLessThanOrEqual(1)
 }
 
-test('the events pane leaves the cockpit actions clear at 1280x720', async ({ page }) => {
-  const bench = freshBench('A')
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await signIn(page, bench.username)
-  await ensureStation(page, bench.label)
-  await openCockpitOnARunningJob(page, bench.jobNumber)
-  await openEventsPane(page)
+// Serial: both cases share the one bench, and the first leaves it running for the
+// second. Sharing keeps this spec's cost to a single workstation.
+test.describe.serial('operator events pane layout', () => {
+  let bench
 
-  await expectPaneClearOfActions(page)
-  await expect(page.locator('.op-location-chat-feed')).toBeVisible()
-})
+  test.beforeAll(() => {
+    bench = seedBench()
+  })
 
-test('the events pane stacks below the actions on a short laptop window', async ({ page }) => {
-  const bench = freshBench('B')
-  // A 1280x720 laptop has about 600-660px of inner height once browser chrome and
-  // the taskbar are taken out. That is where the pane used to float over the
-  // right-hand action buttons.
-  await page.setViewportSize({ width: 1280, height: 660 })
-  await signIn(page, bench.username)
-  await ensureStation(page, bench.label)
-  await openCockpitOnARunningJob(page, bench.jobNumber)
-  await openEventsPane(page)
+  test.afterAll(() => {
+    retireBench()
+  })
 
-  await expectPaneClearOfActions(page)
-  // The buttons the pane used to cover are still reachable.
-  await declareGapLater(page)
-  await page.getByRole('button', { name: 'Report downtime' }).click()
-  const dialog = page.locator('dialog')
-  await expect(dialog.getByRole('heading', { name: 'Report downtime' })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Skip for now' }).click()
-  await expect(dialog).toBeHidden()
+  test('the events pane leaves the cockpit actions clear at 1280x720', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await signIn(page, bench.username)
+    await ensureStation(page, bench.label)
+    await openCockpitOnARunningJob(page, bench.jobNumber)
+    await openEventsPane(page)
+
+    await expectPaneClearOfActions(page)
+    await expect(page.locator('.op-location-chat-feed')).toBeVisible()
+  })
+
+  test('the events pane stacks below the actions on a short laptop window', async ({ page }) => {
+    // A 1280x720 laptop has about 600-660px of inner height once browser chrome and
+    // the taskbar are taken out. That is where the pane used to float over the
+    // right-hand action buttons.
+    await page.setViewportSize({ width: 1280, height: 660 })
+    await signIn(page, bench.username)
+    await ensureStation(page, bench.label)
+    await openCockpitOnARunningJob(page, bench.jobNumber)
+    await openEventsPane(page)
+
+    await expectPaneClearOfActions(page)
+    // The buttons the pane used to cover are still reachable.
+    await declareGapLater(page)
+    await page.getByRole('button', { name: 'Report downtime' }).click()
+    const dialog = page.locator('dialog')
+    await expect(dialog.getByRole('heading', { name: 'Report downtime' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Skip for now' }).click()
+    await expect(dialog).toBeHidden()
+  })
 })
