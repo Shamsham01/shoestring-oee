@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import * as client from '../api/client'
@@ -33,9 +33,11 @@ describe('NeedsAttention', () => {
       .toHaveAttribute('href', '/interruptions/unexplained')
   })
 
-  it('says when nothing needs attention', async () => {
+  it('is not rendered at all when nothing needs attention', async () => {
     vi.spyOn(client.api, 'notificationAttention').mockResolvedValue({ count: 0, unexplained_seconds: 0, results: [] })
     mount()
-    expect(await screen.findByText('No unexplained idle time in your areas.')).toBeInTheDocument()
+    await waitFor(() => expect(client.api.notificationAttention).toHaveBeenCalled())
+    expect(screen.queryByTestId('needs-attention')).not.toBeInTheDocument()
+    expect(screen.queryByText('No unexplained idle time in your areas.')).not.toBeInTheDocument()
   })
 })

@@ -22,7 +22,8 @@ from apps.jobs.models import JobState, PauseInterval, ProductionJob, ProductionS
 from apps.jobs.projector import SERVICE_ACTOR
 from apps.masterdata.models import Station
 from apps.oee.idle import idle_loss_pauses
-from apps.participation.models import ParticipationInterval
+from apps.oee.quality_history import quality_window
+from apps.oee.read_cache import memo, participation_for
 from apps.quality.models import JobQuality
 from apps.quality.projector import QUALITY_EVENTS, counts_of
 from apps.standards.models import StandardVersion
@@ -53,6 +54,9 @@ _PLANNED_KINDS = {KIND_PRODUCTION, KIND_OVERTIME}
 _ONE = "ONE"
 _TWO = "TWO_OR_MORE"
 _NONE = "UNSTAFFED"
+# Sessions either side of a window are also read: an idle gap is judged on its
+# whole length, so it needs the sessions that bound it.
+_SESSION_CONTEXT = timedelta(hours=16)
 
 
 def workstation_period(station_id, start, end) -> dict:
@@ -67,68 +71,178 @@ def workstation_parts(station_id, start, end, scope=None, *, shift_target=False)
     sessions, and events for the selected product, family, or operation.
     """
 
-    station = _station(station_id)
-    as_of = timezone.now()
-    calendar = _calendar(station, start, end)
-    sessions = [
-        session for session in ProductionSession.objects.filter(station=station)
-        .filter(started_at__lt=end)
-        .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start))
-        .select_related("job", "job__quality_policy", "job__product")
-    ]
-    if scope is not None and scope.active:
-        sessions = [session for session in sessions if scope.matches_job(session.job)]
-    spans = tuple(
-        span for session in sessions
-        if (span := _session_span(session, as_of, start, end)) is not None)
-    pauses = _pauses(PauseInterval.objects.filter(session__in=sessions).select_related("reason"),
-                     as_of)
-    presence = _presence(sessions)
-    outputs = _outputs(
-        _processed(station_id=station.id, start=start, end=end, scope=scope),
-        presence)
-    definition = _quality_definition_for_sessions(sessions)
-    quality, problems = _window_quality(
-        station_id=station.id, job=None, start=start, end=end, scope=scope,
-        definition=definition)
-    standards = _standards(outputs, sessions)
-    remaining = _remaining_jobs(sessions, as_of)
-    done = sum(row.quantity for row in outputs)
-    planned_qty = _planned_quantity(sessions)
-    future = _future(station, as_of)
-    # Idle gaps belong to the workstation, not to a product or operation, so a
-    # scoped read (product, family, operation) leaves them out.
-    idle = () if (scope is not None and scope.active) else idle_loss_pauses(
-        station, start, end, as_of)
-    result = evaluate(Scope(
-        calendar_status=calendar["status"],
-        planned_production=calendar["spans"],
-        bounds=Span(start, end),
-        pauses=pauses + idle,
-        outputs=outputs,
-        standards=standards,
-        quality=quality,
-        session_spans=spans,
-        done=done,
-        planned_quantity=planned_qty,
-        remaining=remaining,
-        as_of=as_of,
-        future_planned=future,
-        quality_definition=definition,
-    ))
-    result = _apply_quality_problems(result, problems)
-    return {
-        "public": _envelope("workstation_period", station, None, Span(start, end), as_of, result),
-        "result": result,
-        "quality": quality,
-        "outputs": outputs,
-        "recorded_downtime_seconds": _recorded_seconds(pauses, start, end),
-        "idle_loss_seconds": _recorded_seconds(idle, start, end),
-        "station": station,
-        **({"shift_target": _shift_target(
-            sessions, calendar, standards, presence, start, min(end, as_of), done,
-        )} if shift_target else {}),
-    }
+    return station_read(station_id, start, end, scope).parts(
+        start, end, shift_target=shift_target)
+
+
+def station_read(station_id, start, end, scope=None) -> StationRead:
+    """Rows of one workstation over a window, reusable for narrower windows in it."""
+
+    return StationRead(station_id, start, end, scope)
+
+
+class StationRead:
+    """The recorded rows of one workstation over one window.
+
+    Every row a narrower window needs is loaded once here and clipped in
+    memory. An hourly trend over the same station therefore reads each session,
+    pause, output, and quality event once instead of once per bucket. The
+    engine is still called per window, so the figures are unchanged.
+    """
+
+    def __init__(self, station_id, start, end, scope=None):
+        self.station = _station(station_id)
+        self.scope = scope
+        self.start = start
+        self.end = end
+        self.as_of = timezone.now()
+        self._sessions = None
+        self._pauses = None
+        self._processed = None
+        self._standards = None
+        self._states = None
+        self._future = None
+        self._history = None
+
+    def parts(self, start, end, *, shift_target=False) -> dict:
+        """The OEE read for ``start``..``end``, which must lie inside this window."""
+
+        station = self.station
+        as_of = self.as_of
+        calendar = _calendar(station, start, end)
+        sessions = self.sessions_between(start, end)
+        spans = tuple(
+            span for session in sessions
+            if (span := _session_span(session, as_of, start, end)) is not None)
+        pauses = _pauses(self.pauses_between(sessions), as_of)
+        presence = _presence(sessions)
+        outputs = self.outputs_between(start, end, presence)
+        definition = _quality_definition_for_sessions(sessions)
+        quality, problems = _window_quality(
+            station_id=station.id, job=None, start=start, end=end, scope=self.scope,
+            definition=definition, history=self.quality_history(start, end))
+        standards = self.standards_between(outputs, sessions)
+        states = self.states()
+        remaining = _remaining_jobs(sessions, as_of, states)
+        done = sum(row.quantity for row in outputs)
+        planned_qty = _planned_quantity(sessions, states)
+        future = self.future()
+        # Idle gaps belong to the workstation, not to a product or operation, so a
+        # scoped read (product, family, operation) leaves them out.
+        idle = () if (self.scope is not None and self.scope.active) else idle_loss_pauses(
+            station, start, end, as_of, session_rows=self.sessions())
+        result = evaluate(Scope(
+            calendar_status=calendar["status"],
+            planned_production=calendar["spans"],
+            bounds=Span(start, end),
+            pauses=pauses + idle,
+            outputs=outputs,
+            standards=standards,
+            quality=quality,
+            session_spans=spans,
+            done=done,
+            planned_quantity=planned_qty,
+            remaining=remaining,
+            as_of=as_of,
+            future_planned=future,
+            quality_definition=definition,
+        ))
+        result = _apply_quality_problems(result, problems)
+        return {
+            "public": _envelope(
+                "workstation_period", station, None, Span(start, end), as_of, result),
+            "result": result,
+            "quality": quality,
+            "outputs": outputs,
+            "recorded_downtime_seconds": _recorded_seconds(pauses, start, end),
+            "idle_loss_seconds": _recorded_seconds(idle, start, end),
+            "station": station,
+            **({"shift_target": _shift_target(
+                sessions, calendar, standards, presence, start, min(end, as_of), done,
+            )} if shift_target else {}),
+        }
+
+    def sessions(self):
+        """Sessions overlapping this window, and those that bound an idle gap in it."""
+
+        if self._sessions is None:
+            rows = (
+                ProductionSession.objects.filter(station=self.station)
+                .filter(started_at__lt=self.end + _SESSION_CONTEXT)
+                .filter(Q(ended_at__isnull=True)
+                        | Q(ended_at__gt=self.start - _SESSION_CONTEXT))
+                .select_related("job", "job__quality_policy", "job__product")
+            )
+            self._sessions = list(rows)
+            # Every job this window can touch, in one read, so a bucket that starts
+            # later does not pay for the presence rows of a job it has just met.
+            participation_for({session.job_id for session in self._sessions})
+        return self._sessions
+
+    def sessions_between(self, start, end):
+        rows = [
+            session for session in self.sessions()
+            if session.started_at < end
+            and (session.ended_at is None or session.ended_at > start)
+        ]
+        if self.scope is not None and self.scope.active:
+            rows = [session for session in rows if self.scope.matches_job(session.job)]
+        return rows
+
+    def pauses(self):
+        if self._pauses is None:
+            self._pauses = list(
+                PauseInterval.objects.filter(session__in=self.sessions())
+                .select_related("reason"))
+        return self._pauses
+
+    def pauses_between(self, sessions):
+        wanted = {session.id for session in sessions}
+        return [row for row in self.pauses() if row.session_id in wanted]
+
+    def processed(self):
+        if self._processed is None:
+            self._processed = list(_processed(
+                station_id=self.station.id, start=self.start, end=self.end, scope=self.scope))
+        return self._processed
+
+    def outputs_between(self, start, end, presence):
+        return _outputs(
+            (event for event in self.processed() if start <= event.occurred_at < end),
+            presence)
+
+    def standards(self):
+        if self._standards is None:
+            self._standards = _standards(self.processed(), self.sessions())
+        return self._standards
+
+    def standards_between(self, outputs, sessions):
+        product_ids = {output.product_id for output in outputs}
+        operation_ids = {output.operation_id for output in outputs}
+        product_ids.update(str(session.job.product_id) for session in sessions)
+        operation_ids.update(str(session.job.operation_id) for session in sessions)
+        return tuple(
+            row for row in self.standards()
+            if row.product_id in product_ids and row.operation_id in operation_ids)
+
+    def states(self):
+        if self._states is None:
+            job_ids = {session.job_id for session in self.sessions() if session.job_id}
+            self._states = {
+                row.job_id: row
+                for row in JobState.objects.filter(job_id__in=job_ids)} if job_ids else {}
+        return self._states
+
+    def future(self):
+        if self._future is None:
+            self._future = _future(self.station, self.as_of)
+        return self._future
+
+    def quality_history(self, start, end):
+        if self._history is None:
+            self._history = quality_window(
+                {self.station.id}, self.start, self.end, self.scope)
+        return self._history.window(start, end, {self.station.id})
 
 
 def _shift_target(sessions, calendar, standards, presence, start, end, done):
@@ -304,7 +418,17 @@ def _job_parts_for_window(
 
 
 def _station(station_id):
-    station = Station.objects.select_related("site").filter(pk=station_id).first()
+    return memo(
+        ("station", str(station_id)),
+        lambda: _load_station(station_id),
+    )
+
+
+def _load_station(station_id):
+    station = (
+        Station.objects.select_related("site", "cell", "cell__department")
+        .filter(pk=station_id).first()
+    )
     if station is None:
         raise ApiError("Unknown workstation.", code="not_found", status_code=404,
                        details={"field": "workstation"})
@@ -426,12 +550,7 @@ def _processed(station_id=None, job_id=None, start=None, end=None, scope=None):
 
 
 def _presence(sessions):
-    job_ids = {session.job_id for session in sessions}
-    rows = ParticipationInterval.objects.filter(job_id__in=job_ids)
-    by_job: dict = {}
-    for row in rows:
-        by_job.setdefault(row.job_id, []).append(row)
-    return by_job
+    return participation_for({session.job_id for session in sessions})
 
 
 def _outputs(events, presence) -> tuple[Output, ...]:
@@ -473,13 +592,19 @@ def _quality_definition_for_sessions(sessions) -> str:
     return QUALITY_DEFINITION
 
 
-def _window_quality(*, station_id, job, start, end, scope, definition):
+def _window_quality(*, station_id, job, start, end, scope, definition, history=None):
     """Quality for the window, plus any job whose lifetime records cannot be used.
 
     Dispositions are walked in time order against units already processed, including
     units processed before ``start``. A scrap entry for earlier output does not by
     itself make this window's quality unavailable.
+
+    ``history`` is the already-loaded quality history of the same window, when the
+    caller has one; the figures are the same either way.
     """
+
+    if history is not None:
+        return _quality_from_history(history, station_id, start, end, definition)
 
     processed_q = Q(
         event_type=EventType.QUANTITY_RECORDED,
@@ -503,6 +628,22 @@ def _window_quality(*, station_id, job, start, end, scope, definition):
         recorded = recorded.filter(job_id__in=job_ids)
     events = list(recorded.select_related("job", "job__quality_policy"))
     events.sort(key=_quality_event_key)
+    projections = None
+    return _charge_quality(events, station_id, start, end, definition, projections)
+
+
+def _quality_from_history(window, station_id, start, end, definition):
+    """The same charge, from a history that was read once for a wider window."""
+
+    job_ids = window.job_ids()
+    if not job_ids:
+        return QualityCounts(), []
+    return _charge_quality(
+        window.events_for(job_ids), station_id, start, end, definition,
+        projections=window.projections(job_ids))
+
+
+def _charge_quality(events, station_id, start, end, definition, projections):
     by_job: dict = {}
     for event in events:
         in_window = start <= event.occurred_at < end
@@ -513,9 +654,10 @@ def _window_quality(*, station_id, job, start, end, scope, definition):
         by_job.setdefault(event.job_id, []).append((event, in_window))
     if not by_job:
         return QualityCounts(), []
-    projections = {
-        row.job_id: row for row in JobQuality.objects.filter(job_id__in=by_job)
-    }
+    if projections is None:
+        projections = {
+            row.job_id: row for row in JobQuality.objects.filter(job_id__in=by_job)
+        }
     slices = []
     problems = []
     for job_id, rows in by_job.items():
@@ -585,7 +727,8 @@ def job_order_fulfillment_good(job, state: JobState | None = None) -> int:
 
 
 def _job_quality(job, state: JobState) -> QualityCounts:
-    row = JobQuality.objects.filter(job_id=job.id).first()
+    row = memo(("job_quality", str(job.id)),
+               lambda: JobQuality.objects.filter(job_id=job.id).first())
     if row is None:
         return QualityCounts(processed=state.processed_total)
     if row.processed_total != state.processed_total:
@@ -629,14 +772,14 @@ def _standards(outputs, sessions, job=None) -> tuple[Standard, ...]:
     )
 
 
-def _remaining_jobs(sessions, as_of) -> tuple[Remaining, ...]:
+def _remaining_jobs(sessions, as_of, states=None) -> tuple[Remaining, ...]:
     seen = set()
     remaining = []
     for session in sessions:
         if session.job_id in seen:
             continue
         seen.add(session.job_id)
-        state = JobState.objects.filter(job_id=session.job_id).first()
+        state = _job_state(session.job_id, states)
         if state is None:
             continue
         cell_id, staffing = _run_context(session.job, [session], as_of)
@@ -648,17 +791,23 @@ def _remaining_jobs(sessions, as_of) -> tuple[Remaining, ...]:
     return tuple(remaining)
 
 
-def _planned_quantity(sessions) -> int:
+def _planned_quantity(sessions, states=None) -> int:
     seen = set()
     total = 0
     for session in sessions:
         if session.job_id in seen:
             continue
         seen.add(session.job_id)
-        state = JobState.objects.filter(job_id=session.job_id).first()
+        state = _job_state(session.job_id, states)
         if state is not None:
             total += state.current_planned_quantity
     return total
+
+
+def _job_state(job_id, states):
+    if states is None:
+        return JobState.objects.filter(job_id=job_id).first()
+    return states.get(job_id)
 
 
 def _run_context(job, sessions, as_of):

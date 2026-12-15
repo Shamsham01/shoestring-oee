@@ -6,7 +6,7 @@ import { useAuth } from '../auth/AuthContext'
 import { ROLES, hasAnyRole } from '../auth/roles'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
-import ActualsStrip from '../dashboard/ActualsStrip'
+import ActualsStrip from '../dashboard/OverviewHero'
 import FilterBar from '../dashboard/FilterBar'
 import { DepartmentStrip, ZoneStrip } from '../dashboard/HierarchyCards'
 import OverviewCharts from '../dashboard/OverviewCharts'
@@ -75,7 +75,7 @@ export default function Dashboard() {
   const operationId = params.get('operation_id') || ''
   const zoneTokens = parseZoneTokens(params.get('zones'))
   const zonesQuery = zoneTokens.join(',')
-  const [filtersOpen, setFiltersOpen] = useState(true)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const customReady = period !== 'custom' || (Boolean(start) && Boolean(end))
   const canReview = hasAnyRole(user, REVIEWERS)
 
@@ -97,7 +97,7 @@ export default function Dashboard() {
     }, signal),
     enabled: Boolean(user) && customReady,
     placeholderData: keepPreviousData,
-    refetchInterval: () => (document.visibilityState === 'visible' ? 15_000 : false),
+    refetchInterval: () => (document.visibilityState === 'visible' ? 30_000 : false),
     refetchIntervalInBackground: false,
   })
 
@@ -231,17 +231,7 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="ss-page-head-actions">
-          <button
-            type="button"
-            aria-expanded={filtersOpen}
-            aria-controls="overview-filters"
-            aria-label={filtersOpen ? 'Hide filters' : 'Show filters'}
-            onClick={() => setFiltersOpen((current) => !current)}
-          >
-            Filters
-            <span aria-hidden="true">{filtersOpen ? ' ▴' : ' ▾'}</span>
-          </button>
-          <button type="button" aria-label="Reset filters" onClick={resetFilters}>Reset</button>
+          <button type="button" onClick={() => overview.refetch()}>Refresh</button>
           <a href={api.exportPath('home', {
             period,
             start: period === 'custom' ? start : '',
@@ -253,10 +243,27 @@ export default function Dashboard() {
           })} download>
             Download CSV
           </a>
-          <button type="button" onClick={() => overview.refetch()}>Refresh</button>
           {canReview && <Link to="/dashboard/records">Review records</Link>}
         </div>
       </header>
+      {period === 'custom' && !customReady && <p>Choose a start and end date.</p>}
+      {overview.isPending && customReady && <Loading label="Loading the live overview" />}
+      {overview.error && <ErrorAlert error={overview.error} onRetry={() => overview.refetch()} />}
+      {missing && (
+        <p role="status">
+          That {zoneId ? 'zone' : 'department'} is not on this site.{' '}
+          <Link to={withSearch('/dashboard', params)}>Back to the site</Link>
+        </p>
+      )}
+      {data && !missing && (
+        <ActualsStrip
+          kicker={kicker}
+          title={focus?.name || 'Site'}
+          actuals={focus}
+          headline={data.headline}
+        />
+      )}
+      {/* The period and catalogue filters are secondary: collapsed until asked for. */}
       <FilterBar
         idPrefix="overview"
         periodName="overview-period"
@@ -275,52 +282,39 @@ export default function Dashboard() {
         onClear={clearFilter}
         open={filtersOpen}
         onOpenChange={setFiltersOpen}
-        showTools={false}
       />
-      {period === 'custom' && !customReady && <p>Choose a start and end date.</p>}
-      {overview.isPending && customReady && <Loading label="Loading the live overview" />}
-      {overview.error && <ErrorAlert error={overview.error} onRetry={() => overview.refetch()} />}
-      {missing && (
-        <p role="status">
-          That {zoneId ? 'zone' : 'department'} is not on this site.{' '}
-          <Link to={withSearch('/dashboard', params)}>Back to the site</Link>
-        </p>
-      )}
       {data && !missing && (
-        <>
-          <ActualsStrip kicker={kicker} title={focus?.name || 'Site'} actuals={focus} />
-          <div className="ov-fit-body" data-testid="overview-board">
-            <div className="ov-fit-col">
-              {!departmentId && !zoneId && (
-                <DepartmentStrip
-                  departments={departments}
-                  hrefFor={(row) => withSearch(`/dashboard/departments/${entityKey(row)}`, params)}
-                />
-              )}
-              {!zoneId && (
-                <ZoneStrip
-                  zones={zones}
-                  departmentName={(row) => {
-                    const match = (data.departments || []).find((item) => item.id && item.id === row.department_id)
-                    if (match) return match.name
-                    return row.department_id ? '' : 'Unassigned'
-                  }}
-                  hrefFor={(row) => withSearch(`/dashboard/zones/${entityKey(row)}`, params)}
-                />
-              )}
-              <WorkstationStrip
-                key={`${departmentId || 'site'}:${zoneId || 'all'}`}
-                stations={stations}
-                zones={zoneTokens}
-                zoneChoices={zoneChoices}
-                onZones={setZones}
+        <div className="ov-fit-body" data-testid="overview-board">
+          <div className="ov-fit-col">
+            {!departmentId && !zoneId && (
+              <DepartmentStrip
+                departments={departments}
+                hrefFor={(row) => withSearch(`/dashboard/departments/${entityKey(row)}`, params)}
               />
-            </div>
-            <div className="ov-fit-col">
-              <OverviewCharts charts={data.charts} />
-            </div>
+            )}
+            {!zoneId && (
+              <ZoneStrip
+                zones={zones}
+                departmentName={(row) => {
+                  const match = (data.departments || []).find((item) => item.id && item.id === row.department_id)
+                  if (match) return match.name
+                  return row.department_id ? '' : 'Unassigned'
+                }}
+                hrefFor={(row) => withSearch(`/dashboard/zones/${entityKey(row)}`, params)}
+              />
+            )}
+            <WorkstationStrip
+              key={`${departmentId || 'site'}:${zoneId || 'all'}`}
+              stations={stations}
+              zones={zoneTokens}
+              zoneChoices={zoneChoices}
+              onZones={setZones}
+            />
           </div>
-        </>
+          <div className="ov-fit-col">
+            <OverviewCharts charts={data.charts} />
+          </div>
+        </div>
       )}
     </div>
   )

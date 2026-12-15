@@ -27,12 +27,28 @@ described below.
   screen can bookmark it. It scopes the zone cards, workstation grid, KPIs, and
   the Pareto charts. Scrap, rework, and downtime on that board are Pareto charts
   (top eight reasons, then Other, with a cumulative share and an 80% line).
+- Live overview hero. The top of `/dashboard` is one headline card: a large site,
+  department, or zone OEE figure with its Availability, Performance, and Quality
+  bars, then Good output, Sales value, and Manning as large cards, and the
+  workstation status counts beneath them. Good output, sales value, and manning
+  are the Home board's own figures. Sales value is shown only to the roles that
+  already see costs elsewhere. The period and catalogue filters are now a
+  secondary row that starts collapsed, so the figures lead the page.
 
 ### Changed
 
 - The department and zone line on Live overview location cards and Andon TV tiles is
   smaller and stays on one line, with the full text as a tooltip, so cards in a row
   line up.
+- The live overview refreshes every 30 seconds instead of every 15. Every figure on
+  it is a period total, so a twice-a-minute refresh bought nothing; the Pi now
+  answers half as many of these reads.
+- The live overview is far cheaper to read. Each workstation's sessions, pauses,
+  outputs, quality history, and calendar are read once for the window and clipped
+  per hourly or daily bucket, instead of being re-read for every bucket. On a
+  six-station site with a day of production, one overview read went from about
+  3,100 queries and 3.7 s to about 120 queries and 0.18 s. The figures are
+  unchanged; the test suite compares every bucket against a from-scratch read.
 - Fewer SD-card writes on the Pi profile: change-only idle-gap alert updates, alerts
   closed as stale after about 48 hours, daily notification retention
   (`NOTIFICATION_RETENTION_DAYS`, default 90), capped `local` container logs,

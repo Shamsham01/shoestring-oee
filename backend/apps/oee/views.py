@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsDashboardViewer, IsProduction, IsSupervisor
+from apps.accounts.roles import Role, has_role
 from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.oee.assemble import job_run, workstation_period
@@ -165,7 +166,11 @@ class LiveView(_SupervisorRead):
 
 
 class _OverviewRead(APIView):
-    """Live hierarchy. Shop-floor roles may read it. It does not return costs."""
+    """Live hierarchy. Shop-floor roles may read it.
+
+    Money (sales value and margin) is added to ``headline`` only for the roles
+    that already see costs on Home; the rest get the same cards without it.
+    """
 
     permission_classes = [IsAuthenticated, IsDashboardViewer]
     http_method_names = ["get", "head", "options"]
@@ -195,6 +200,9 @@ class OverviewView(_OverviewRead):
             catalogue_reason=prepared.catalogue_reason,
             zones=prepared.zones,
             zone_reason=prepared.zone_reason,
+            # Money stays with the roles that already see costs elsewhere. An
+            # operator or a reporting-only user gets the same headline without it.
+            include_costs=has_role(request.user, Role.SUPERVISOR, Role.ADMINISTRATOR),
         ))
 
 

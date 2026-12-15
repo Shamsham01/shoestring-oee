@@ -69,6 +69,32 @@ def attach_board(payload, *, site, facts, now):
     return payload
 
 
+def headline(facts, *, site, now, include_costs=False) -> dict:
+    """The live overview's headline cards: OEE, good output, and manning.
+
+    The figures are the ones the Home board already shows, from the same engine
+    rollup and the same participation minutes, so the two screens cannot drift.
+    ``sales_value`` is withheld from callers that may not see money; the keys are
+    then absent rather than zero, so the browser hides those cards.
+    """
+
+    if not facts:
+        return {}
+    ctx = _Context(facts, site, now)
+    row = _group_row(facts, kind="site", ident=site.id, code=site.code, name=site.name)
+    body = {
+        "oee": row["oee"],
+        "good_output": _good_figure(facts, ctx),
+        "manning": _manning(facts, ctx),
+        "workstations": len(facts),
+    }
+    if include_costs:
+        sales, margin = _profit(facts, ctx)
+        body["sales_value"] = sales
+        body["gross_margin"] = margin
+    return body
+
+
 class _Context:
     def __init__(self, facts, site, now):
         self.facts = facts

@@ -26,7 +26,6 @@ from apps.oee.dashboard import (
     _evaluate,
     _in_scope,
     _label,
-    _losses,
     _period_payload,
     _quantity_count,
     _ratio_na,
@@ -41,6 +40,8 @@ from apps.oee.dashboard import (
 )
 from apps.oee.filters import blank_filters
 from apps.oee.pareto import build_paretos
+from apps.oee.read_cache import read_scope
+from apps.oee.site_board import headline as build_headline
 from apps.participation.models import ParticipationInterval
 from engines.oee import NO_PLANNED_PRODUCTION_TIME, Output
 from engines.quality import GOOD_BY_DEFAULT_VERSION, account, account_good_by_default
@@ -63,7 +64,19 @@ _EMPTY_GOOD = {
 
 def overview(*, period: str, department: str | None, area: str | None,
              start=None, end=None, now=None, scope=None, applied=None,
-             catalogue_reason=None, zones=None, zone_reason=None) -> dict:
+             catalogue_reason=None, zones=None, zone_reason=None,
+             include_costs=False) -> dict:
+    """The live overview. ``include_costs`` adds money to the headline when allowed."""
+
+    with read_scope():
+        return _overview(
+            period=period, department=department, area=area, start=start, end=end,
+            now=now, scope=scope, applied=applied, catalogue_reason=catalogue_reason,
+            zones=zones, zone_reason=zone_reason, include_costs=include_costs)
+
+
+def _overview(*, period, department, area, start, end, now, scope, applied,
+              catalogue_reason, zones, zone_reason, include_costs) -> dict:
     now = now or timezone.now()
     site = _site()
     if site is None:
@@ -128,6 +141,8 @@ def overview(*, period: str, department: str | None, area: str | None,
         "empty_reason": empty_reason,
         "empty_reason_label": _label(empty_reason),
         "zone_choices": choices,
+        "headline": {} if empty_reason else build_headline(
+            scoped, site=site, now=now, include_costs=include_costs),
         "site": _site_block(site, facts, live, missing=missing),
         "departments": departments,
         "areas": areas,
@@ -141,7 +156,6 @@ def overview(*, period: str, department: str | None, area: str | None,
             "empty_reason": empty_reason,
             "empty_reason_label": _label(empty_reason),
             "trend": [] if empty_reason else _scoped_trend(scoped, period, zone, shared),
-            "losses": _losses(scoped),
             "paretos": build_paretos(scoped, as_of=now),
         },
     }

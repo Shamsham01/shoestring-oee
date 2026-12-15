@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { FactorBars } from '../dashboard/ActualsStrip'
+import { FactorBars } from '../dashboard/parts'
 import { factorPercent, factorTone, percentLabel } from '../dashboard/metrics'
 import { computeRaceMetrics } from '../operator/runPerformanceRace'
 import { formatWhen } from '../operator/words'

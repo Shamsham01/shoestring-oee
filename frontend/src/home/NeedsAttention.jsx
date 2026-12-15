@@ -17,30 +17,27 @@ export default function NeedsAttention() {
   })
   if (!query.data) return null
   const { count, unexplained_seconds: seconds, results } = query.data
+  // Nothing to act on is not a panel: an empty "all clear" box would only push the
+  // figures the supervisor came for further down the page.
+  if (count === 0) return null
   return (
     <section className="ss-attention" data-testid="needs-attention" aria-labelledby="needs-attention-title">
       <h2 id="needs-attention-title" className="h6 mb-1">Needs your attention</h2>
-      {count === 0 ? (
-        <p className="mb-0 text-secondary">No unexplained idle time in your areas.</p>
-      ) : (
-        <>
-          <p className="mb-1" data-testid="needs-attention-summary">
-            {count} unexplained gap{count === 1 ? '' : 's'}, {minutesLabel(seconds)} in total.
-          </p>
-          <ul className="ss-attention-list">
-            {results.map((row) => (
-              <li key={row.id}>
-                <Link to={row.link || '/interruptions/unexplained'}>
-                  {row.workstation_name || 'Workstation'}
-                </Link>
-                {' · '}{minutesLabel(row.unexplained_seconds)}
-                {row.escalated && <span className="ss-attention-flag"> Escalated</span>}
-              </li>
-            ))}
-          </ul>
-          <Link to="/interruptions/unexplained">Open the unexplained idle queue</Link>
-        </>
-      )}
+      <p className="mb-1" data-testid="needs-attention-summary">
+        {count} unexplained gap{count === 1 ? '' : 's'}, {minutesLabel(seconds)} in total.
+      </p>
+      <ul className="ss-attention-list">
+        {results.map((row) => (
+          <li key={row.id}>
+            <Link to={row.link || '/interruptions/unexplained'}>
+              {row.workstation_name || 'Workstation'}
+            </Link>
+            {' · '}{minutesLabel(row.unexplained_seconds)}
+            {row.escalated && <span className="ss-attention-flag"> Escalated</span>}
+          </li>
+        ))}
+      </ul>
+      <Link to="/interruptions/unexplained">Open the unexplained idle queue</Link>
     </section>
   )
 }

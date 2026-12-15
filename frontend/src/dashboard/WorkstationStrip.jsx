@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { FactorBars } from './ActualsStrip'
+import { FactorBars } from './parts'
 import { factorPercent, factorTone, percentLabel } from './metrics'
 
 const FILTERS = [
