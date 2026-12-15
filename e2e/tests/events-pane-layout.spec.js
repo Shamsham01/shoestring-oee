@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ensureStation, findJob, password, signIn } from '../lib/operator.js'
+import { declareGapLater, ensureStation, findJob, password, signIn } from '../lib/operator.js'
 import { ensureE2eShiftCalendar } from '../lib/calendar.js'
 import { django, manage } from '../lib/stack.js'
 
@@ -36,7 +36,29 @@ function freshBench(suffix) {
   return { label: `Rail bench ${suffix} (${code})`, jobNumber, username }
 }
 
-async function startShiftAndJob(page, jobNumber) {
+/** Open the Live Cockpit. The idle-gap prompt can appear a moment after a first
+ *  start and covers the tab, so dismiss it and retry rather than racing it. */
+async function openLiveCockpitTab(page) {
+  const tab = page.getByRole('tab', { name: 'Live Cockpit' })
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await tab.click({ timeout: 5_000 })
+      return
+    } catch (error) {
+      const defer = page.getByTestId('gap-dialog').getByRole('button', { name: 'Declare later' })
+      if (!(await defer.isVisible().catch(() => false))) throw error
+      await defer.click()
+      await expect(page.getByTestId('gap-dialog')).toBeHidden()
+    }
+  }
+  await tab.click()
+}
+
+/** Start (or find already running) the bench's job and open the Live Cockpit. */
+async function openCockpitOnARunningJob(page, jobNumber) {
+  // These benches have a supervisor of their own, so start that person's shift here.
+  // The shared startJob helper asks the coverage API about e2e-op and would treat
+  // e2e-op's open shift at ST-01 as this user already being on shift.
   const onShift = page.locator('.op-shift-compact')
     .or(page.getByRole('button', { name: 'End shift / Handover' }))
   const starters = page.getByRole('button', { name: /^Start shift \(/ })
@@ -45,26 +67,22 @@ async function startShiftAndJob(page, jobNumber) {
     .or(page.getByTestId('shift-command-pill').getByRole('button', { name: /^Start shift$/ }))
   await expect(onShift.first().or(starters.first())).toBeVisible({ timeout: 30_000 })
   if (!(await onShift.first().isVisible().catch(() => false))) await starters.first().click()
+
   await findJob(page, jobNumber)
   const start = page.getByRole('button', { name: 'Start', exact: true })
-  if (await start.isVisible().catch(() => false) && await start.isEnabled().catch(() => false)) {
+  if (await start.isVisible().catch(() => false)) {
+    await expect(start).toBeEnabled({ timeout: 20_000 })
     await start.click()
-  } else {
-    // A re-run against the same stack finds the job already running.
-    await page.getByRole('tab', { name: 'Live Cockpit' }).click()
   }
+  // The idle-gap prompt covers the screen after a first start; answer it the way
+  // the rest of the suite does, with its only dismiss button, "Declare later".
+  await declareGapLater(page)
+
+  await openLiveCockpitTab(page)
   await expect(page.getByTestId('operator-cockpit')).toBeVisible()
   // Leave any stop from an earlier run so the downtime button is live again.
   const endDowntime = page.getByRole('button', { name: /^End downtime/ })
   if (await endDowntime.isVisible().catch(() => false)) await endDowntime.click()
-  // The idle-gap prompt is a modal over the cockpit; dismiss it so the pane is reachable.
-  const gap = page.getByTestId('gap-dialog')
-  if (await gap.isVisible().catch(() => false)) {
-    const skip = gap.getByRole('button', { name: /^(Skip|Skip for now|Not now)$/ })
-    if (await skip.count()) await skip.first().click()
-    else await page.keyboard.press('Escape')
-  }
-  await expect(gap).toBeHidden()
 }
 
 /** Wait for the horizontal slide transition to finish before measuring geometry. */
@@ -82,10 +100,10 @@ async function settleSlide(page) {
   await page.waitForTimeout(250)
 }
 
-/** Open the Live Cockpit and its Events pane. Below 1280px wide the pane is a toggle. */
+/** Open the Events pane. Below 1280px wide it is behind a toggle. */
 async function openEventsPane(page) {
-  await page.getByRole('tab', { name: 'Live Cockpit' }).click()
-  await expect(page.getByTestId('operator-cockpit')).toBeVisible()
+  // A late idle-gap prompt would swallow the toggle click.
+  await declareGapLater(page)
   const toggle = page.getByRole('button', { name: /^(Events|Hide events)$/ })
   if (await toggle.isVisible().catch(() => false)) {
     if ((await toggle.textContent()).trim() === 'Events') await toggle.click()
@@ -142,7 +160,7 @@ test('the events pane leaves the cockpit actions clear at 1280x720', async ({ pa
   await page.setViewportSize({ width: 1280, height: 720 })
   await signIn(page, bench.username)
   await ensureStation(page, bench.label)
-  await startShiftAndJob(page, bench.jobNumber)
+  await openCockpitOnARunningJob(page, bench.jobNumber)
   await openEventsPane(page)
 
   await expectPaneClearOfActions(page)
@@ -157,11 +175,12 @@ test('the events pane stacks below the actions on a short laptop window', async 
   await page.setViewportSize({ width: 1280, height: 660 })
   await signIn(page, bench.username)
   await ensureStation(page, bench.label)
-  await startShiftAndJob(page, bench.jobNumber)
+  await openCockpitOnARunningJob(page, bench.jobNumber)
   await openEventsPane(page)
 
   await expectPaneClearOfActions(page)
   // The buttons the pane used to cover are still reachable.
+  await declareGapLater(page)
   await page.getByRole('button', { name: 'Report downtime' }).click()
   const dialog = page.locator('dialog')
   await expect(dialog.getByRole('heading', { name: 'Report downtime' })).toBeVisible()
