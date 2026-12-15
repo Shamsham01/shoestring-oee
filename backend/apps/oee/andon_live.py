@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 
@@ -32,6 +33,9 @@ from apps.oee.overview import _department, _interruption, _job_payload, _live_in
 from apps.oee.pareto import build_paretos
 
 _ANDON_STATES = ("RUNNING", "DOWNTIME", "SUSPENDED", "IDLE")
+# Hours of hourly OEE the TV trend page carries. The shift window can span the
+# whole 36-hour calendar probe on a 24/7 calendar; charting that is far too slow.
+_TREND_HOURS = 12
 _OVERVIEW_TO_ANDON = {
     "running": "RUNNING",
     "downtime": "DOWNTIME",
@@ -111,16 +115,30 @@ def _demo_metrics(view, stations, facts, site, now):
         if pareto:
             result["demo_paretos"] = {k: rows[k] for k in ("downtime", "scrap", "rework")}
     if trend:
-        active = [
-            _Fact(fact.station, (fact.window[0], min(now, fact.window[1])),
-                  fact.parts, fact.counts_withheld, fact.shift_status)
-            for fact in facts if fact.window is not None and fact.window[0] < now
-        ]
-        windows = "|".join(f"{fact.station.pk}:{fact.window[0].isoformat()}" for fact in active)
+        # A 24/7 calendar hands back one contiguous production segment, so the
+        # current shift can cover the whole 36-hour calendar probe. Charting all
+        # of it means dozens of hourly buckets times every tile, which took over
+        # ten seconds per request. The TV page only carries the recent hours.
+        horizon = now - timedelta(hours=_TREND_HOURS - 1)
+        active = []
+        for fact in facts:
+            if fact.window is None or fact.window[0] >= now:
+                continue
+            start = max(fact.window[0], horizon)
+            active.append(_Fact(fact.station, (start, min(now, fact.window[1])),
+                                fact.parts, fact.counts_withheld, fact.shift_status))
+        # The window start follows the calendar probe and carries sub-second
+        # drift, so it must not be hashed as-is: the key would never repeat and
+        # every refresh would recompute the whole trend instead of reusing it.
+        windows = "|".join(f"{fact.station.pk}:{int(fact.window[0].timestamp()) // 3600}"
+                           for fact in active)
         shift = sha256(windows.encode()).hexdigest()
         key = f"andon:trend:{site.pk}:{scope}:{shift}"
         result["shift_trend"] = cache.get_or_set(
-            key, lambda: _trend(active, "current_shift", ZoneInfo(site.time_zone), None), 60)
+            key,
+            lambda: _trend(active, "current_shift", ZoneInfo(site.time_zone), None,
+                           hourly_limit=_TREND_HOURS),
+            60)
     return result
 
 

@@ -145,6 +145,51 @@ def test_demo_options_do_not_backfill_when_editing_an_existing_view(
         assert options[key] is True
 
 
+@pytest.mark.django_db
+def test_demo_trend_is_bounded_and_reuses_its_cache(site, station):
+    """A 24/7 calendar stretches the shift window across the whole 36-hour probe.
+
+    Charting all of it took over ten seconds per request, and hashing the
+    window's sub-second start into the key meant the cache never repeated.
+    """
+    from datetime import UTC, datetime, time, timedelta
+    from unittest import mock
+
+    from django.core.cache import cache
+
+    from apps.oee import andon_live
+    from apps.oee.andon_live import _TREND_HOURS
+
+    from .test_calendar import _assign, _shift
+
+    _assign(site, _shift(site, "Always", time(0, 0), time(0, 0)), "Site always")
+    view = AndonView(site=site, name="Demo wall", scope_type="SITE")
+    assert view.display_options["rotate_tv_pages"] is True
+    now = datetime(2026, 6, 2, 12, 34, tzinfo=UTC)
+
+    keys = []
+    real = cache.get_or_set
+
+    def spy(key, default, timeout=None, **kwargs):
+        keys.append(key)
+        return real(key, default, timeout, **kwargs)
+
+    cache.clear()
+    with mock.patch.object(cache, "get_or_set", side_effect=spy):
+        first = andon_live.live_for_view(view, now=now)
+        second = andon_live.live_for_view(view, now=now + timedelta(milliseconds=250))
+
+    trend_keys = [key for key in keys if key.startswith("andon:trend:")]
+    assert len(trend_keys) == 2
+    assert trend_keys[0] == trend_keys[1], "the trend cache key moved between refreshes"
+    assert first["shift_trend"] == second["shift_trend"]
+    points = first["shift_trend"]
+    assert 0 < len(points) <= _TREND_HOURS
+    # The bucket holding "now" must survive the cap: the shift window itself is
+    # far wider, so a naive cap silently drops the hour the TV viewer is in.
+    assert points[-1]["end"] == now.isoformat()
+
+
 def test_demo_target_uses_elapsed_planned_time_and_only_approved_standards():
     from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
