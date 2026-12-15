@@ -138,8 +138,9 @@ test('andon view scoped to a department and a zone, with locations per carousel 
     // reason entered. The actual API's scoped Pareto rows are tested separately.
     let reason = null
     await page.route('**/api/v1/andon-views/slug/' + view.slug + '/live/', async (route) => {
-      const response = await route.fetch()
-      const payload = await response.json()
+      // Reuse the already-verified scoped response. Fetching the same URL
+      // from the handler can leave the intercepted browser request unresolved.
+      const payload = structuredClone(live)
       const tile = payload.tiles[0]
       tile.status = 'DOWNTIME'
       tile.downtime = {
@@ -147,17 +148,16 @@ test('andon view scoped to a department and a zone, with locations per carousel 
         reason: reason || 'UNCODED STOP',
         reason_missing: !reason,
       }
-      await route.fulfill({ response, json: payload })
+      await route.fulfill({ json: payload })
     })
     await page.reload()
+    await page.getByRole('button', { name: 'Pause pages' }).click()
     const tile = page.getByTestId('andon-tile-' + live.tiles[0].workstation.id)
     await expect(tile.getByText('Reason needed')).toBeVisible()
     await expect(tile.getByTestId('downtime-timer')).toContainText('Down for')
     reason = 'Material shortage'
     await expect(tile.getByText(reason, { exact: true })).toBeVisible({ timeout: 20_000 })
     await expect(tile.getByText('Reason needed')).toHaveCount(0)
-
-
   } finally {
     if (viewId) await mutate(page, 'delete', '/api/v1/andon-views/' + viewId + '/').catch(() => {})
     for (const id of stations) {
