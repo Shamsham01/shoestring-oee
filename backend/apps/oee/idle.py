@@ -64,8 +64,12 @@ def idle_runs(planned, sessions):
     return subtract(planned, sessions)
 
 
-def idle_loss_spans(station, start, end, as_of) -> list:
-    """Idle runs longer than the threshold, clipped to [start, min(end, as_of))."""
+def idle_loss_spans(station, start, end, as_of, session_rows=None) -> list:
+    """Idle runs longer than the threshold, clipped to [start, min(end, as_of)).
+
+    ``session_rows`` lets a caller that already loaded the workstation's sessions
+    pass them in instead of reading them again. The result is the same.
+    """
 
     upto = min(end, as_of)
     if upto <= start:
@@ -85,11 +89,16 @@ def idle_loss_spans(station, start, end, as_of) -> list:
         if segment["kind"] not in PLANNED_KINDS:
             continue
         planned.append((parse_datetime(segment["start"]), parse_datetime(segment["end"])))
+    if session_rows is None:
+        session_rows = (
+            ProductionSession.objects.filter(station=station, started_at__lt=high)
+            .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=low))
+            .only("started_at", "ended_at")
+        )
     sessions = [
         (row.started_at, row.ended_at or as_of)
-        for row in ProductionSession.objects.filter(station=station, started_at__lt=high)
-        .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=low))
-        .only("started_at", "ended_at")
+        for row in session_rows
+        if row.started_at < high and (row.ended_at is None or row.ended_at > low)
     ]
     limit = threshold_minutes(station) * 60
     out = []
@@ -102,11 +111,11 @@ def idle_loss_spans(station, start, end, as_of) -> list:
     return out
 
 
-def idle_loss_pauses(station, start, end, as_of) -> tuple[Pause, ...]:
+def idle_loss_pauses(station, start, end, as_of, session_rows=None) -> tuple[Pause, ...]:
     """Idle losses in the engine's own shape: verified losses outside any session."""
 
     return tuple(Pause(start=s, end=e, verified=True)
-                 for s, e in idle_loss_spans(station, start, end, as_of))
+                 for s, e in idle_loss_spans(station, start, end, as_of, session_rows))
 
 
 def seconds(spans) -> int:

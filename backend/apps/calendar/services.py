@@ -5,6 +5,8 @@ input and is not read. Missing and conflicting calendars return no planned-minut
 total. This does not calculate Availability or OEE.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -43,6 +45,23 @@ KIND_NON_PRODUCTION = "planned_non_production"
 _LEVELS = (LEVEL_WORKSTATION, LEVEL_ASSEMBLY_AREA, LEVEL_DEPARTMENT, LEVEL_SITE)
 _LEVEL_ORDER = {level: index for index, level in enumerate(_LEVELS)}
 _MAX_INTERVAL = timedelta(days=366)
+
+# Calendar rows for one workstation do not change inside a single read, so a
+# request that asks for many overlapping intervals (the hourly trend asks once
+# per bucket) reads them once. The scope is opened by the caller; outside one,
+# nothing is kept and every call reads its own rows.
+_ROW_CACHE: ContextVar[dict | None] = ContextVar("calendar_row_cache", default=None)
+
+
+@contextmanager
+def calendar_rows_cached():
+    """Keep each station's calendar rows for the duration of one read."""
+
+    token = _ROW_CACHE.set({})
+    try:
+        yield
+    finally:
+        _ROW_CACHE.reset(token)
 
 
 class CalendarError(Exception):
@@ -107,8 +126,7 @@ def planned_time(*, workstation, start, end):
     holidays = _scoped(Holiday, station, with_shift=False)
     non_production = _scoped(PlannedNonProduction, station, with_shift=True)
     overtime_rows = _scoped(Overtime, station, with_shift=True)
-    shift_ids = {row.shift_id for row in assignments}
-    breaks = list(Break.objects.filter(shift_id__in=shift_ids)) if shift_ids else []
+    breaks = _breaks(station, assignments)
 
     occurrences = []
     conflicts = []
@@ -185,11 +203,17 @@ def planned_time(*, workstation, start, end):
 
 def _station(workstation):
     station_id = getattr(workstation, "pk", workstation)
+    cache = _ROW_CACHE.get()
+    key = ("station", str(station_id))
+    if cache is not None and key in cache:
+        return cache[key]
     station = (Station.objects.select_related("site", "cell", "cell__department")
                .filter(pk=station_id).first())
     if station is None:
         raise CalendarError("Unknown workstation.", code="not_found", status_code=404,
                             details={"field": "workstation"})
+    if cache is not None:
+        cache[key] = station
     return station
 
 
@@ -246,17 +270,41 @@ def _scope_query(station):
 
 
 def _assignments(station):
-    return list(
+    return _memo(("assignments", str(station.id)), lambda: list(
         CalendarAssignment.objects.filter(site_id=station.site_id)
         .filter(_scope_query(station))
-        .select_related("shift"))
+        .select_related("shift")))
 
 
 def _scoped(model, station, *, with_shift):
-    rows = model.objects.filter(site_id=station.site_id).filter(_scope_query(station))
-    if with_shift:
-        rows = rows.select_related("shift")
-    return list(rows)
+    def load():
+        rows = model.objects.filter(site_id=station.site_id).filter(_scope_query(station))
+        if with_shift:
+            rows = rows.select_related("shift")
+        return list(rows)
+
+    return _memo(("scoped", model._meta.label_lower, str(station.id)), load)
+
+
+def _breaks(station, assignments):
+    shift_ids = {row.shift_id for row in assignments}
+    if not shift_ids:
+        return []
+    return _memo(
+        ("breaks", str(station.id)),
+        lambda: list(Break.objects.filter(shift_id__in=shift_ids)),
+    )
+
+
+def _memo(key, load):
+    """One read per key inside ``calendar_rows_cached``; always reads outside it."""
+
+    cache = _ROW_CACHE.get()
+    if cache is None:
+        return load()
+    if key not in cache:
+        cache[key] = load()
+    return cache[key]
 
 
 def _owning(assignments, day):

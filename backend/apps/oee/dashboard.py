@@ -25,9 +25,10 @@ from apps.events.models import ProductionEvent, QuantityCategory
 from apps.jobs.models import JobState, PauseInterval, WorkstationState
 from apps.masterdata.models import AssemblyCell, Department, Product, Site, Station
 from apps.masterdata.unit_of_measure import DEFAULT_UNIT_OF_MEASURE
-from apps.oee.assemble import workstation_parts
+from apps.oee.assemble import station_read
 from apps.oee.costs import downtime_cost, price_lines
 from apps.oee.filters import blank_filters
+from apps.oee.read_cache import memo, read_scope
 from engines.oee import (
     NO_PLANNED_PRODUCTION_TIME,
     NO_PROCESSED_QUANTITY,
@@ -79,6 +80,15 @@ _LABELS = {
 def home(*, period: str, department: str | None, area: str | None, now=None,
          scope=None, bounds=None, applied=None, catalogue_reason=None,
          zones=None, zone_reason=None) -> dict:
+    with read_scope():
+        return _home(
+            period=period, department=department, area=area, now=now, scope=scope,
+            bounds=bounds, applied=applied, catalogue_reason=catalogue_reason,
+            zones=zones, zone_reason=zone_reason)
+
+
+def _home(*, period, department, area, now, scope, bounds, applied, catalogue_reason,
+          zones, zone_reason) -> dict:
     now = now or timezone.now()
     site = _site()
     stations = _stations(site)
@@ -125,6 +135,15 @@ def _with_board(payload, site, facts, now):
 def charts(*, period: str, department: str | None, area: str | None,
            workstation: str | None, now=None, scope=None, bounds=None, applied=None,
            catalogue_reason=None, zones=None, zone_reason=None) -> dict:
+    with read_scope():
+        return _charts(
+            period=period, department=department, area=area, workstation=workstation,
+            now=now, scope=scope, bounds=bounds, applied=applied,
+            catalogue_reason=catalogue_reason, zones=zones, zone_reason=zone_reason)
+
+
+def _charts(*, period, department, area, workstation, now, scope, bounds, applied,
+            catalogue_reason, zones, zone_reason) -> dict:
     now = now or timezone.now()
     site = _site()
     all_stations = _stations(site)
@@ -217,13 +236,17 @@ def live(*, scope=None, catalogue_reason=None) -> dict:
 
 
 class _Fact:
-    def __init__(self, station, window, parts, withheld, shift_status, scope=None):
+    def __init__(self, station, window, parts, withheld, shift_status, scope=None,
+                 read=None):
         self.station = station
         self.window = window
         self.parts = parts
         self.counts_withheld = withheld
         self.shift_status = shift_status
         self.scope = scope
+        # The rows this fact was built from, kept so a later read of a narrower
+        # window reuses them instead of loading the same history again.
+        self.read = read
 
     @property
     def department(self):
@@ -254,20 +277,18 @@ def _evaluate(station, period, now, scope=None, *, shift_target=False) -> _Fact:
         if window is None:
             return _Fact(
                 station, None, _withheld_parts(station, now, status), True, status, scope)
-        if shift_target:
-            parts = workstation_parts(
-                station.id, window[0], window[1], scope=scope, shift_target=True)
-        else:
-            parts = workstation_parts(station.id, window[0], window[1], scope=scope)
-        return _Fact(station, window, parts, False, status, scope)
+        read = station_read(station.id, window[0], window[1], scope)
+        parts = read.parts(window[0], window[1], shift_target=shift_target)
+        return _Fact(station, window, parts, False, status, scope, read=read)
     start, end = _shared_window(station.site, period, now)
     return _window_fact(station, start, end, scope)
 
 
 def _window_fact(station, start, end, scope=None) -> _Fact:
-    parts = workstation_parts(station.id, start, end, scope=scope)
+    read = station_read(station.id, start, end, scope)
+    parts = read.parts(start, end)
     return _Fact(
-        station, (start, end), parts, False, parts["result"].calendar_status, scope)
+        station, (start, end), parts, False, parts["result"].calendar_status, scope, read=read)
 
 
 def current_shift_window(station, now):
@@ -572,8 +593,15 @@ def _counts(facts) -> dict:
 def _product_uoms(product_ids):
     if not product_ids:
         return {}
-    rows = Product.objects.filter(id__in=product_ids).values_list("id", "unit_of_measure")
-    return {str(pk): unit for pk, unit in rows}
+    wanted = tuple(sorted(str(pk) for pk in product_ids))
+    return memo(
+        ("uoms", wanted),
+        lambda: {
+            str(pk): unit
+            for pk, unit in Product.objects.filter(id__in=product_ids)
+            .values_list("id", "unit_of_measure")
+        },
+    )
 
 
 def _sum_by_uom(product_quantities: dict[str, int], uoms: dict[str, str]) -> dict[str, int]:
@@ -715,24 +743,41 @@ def _output_by_product(facts) -> dict:
 def _scrap_by_product(facts) -> dict:
     totals: dict[str, int] = {}
     for fact in facts:
-        if fact.window is None:
-            continue
-        start, end = fact.window
-        events = ProductionEvent.objects.filter(
-            station_id=fact.station.id,
-            quantity_category__in=(
-                QuantityCategory.FIRST_PASS_SCRAP, QuantityCategory.REWORK_SCRAP),
-            occurred_at__gte=start,
-            occurred_at__lt=end,
-        )
-        if fact.scope is not None and fact.scope.active:
-            events = fact.scope.filter_events(events)
-        for event in events:
+        for event in _scrap_events(fact):
             if not event.quantity or event.product_id is None:
                 continue
             key = str(event.product_id)
             totals[key] = totals.get(key, 0) + event.quantity
     return totals
+
+
+def _scrap_events(fact):
+    """Scrap and rework events of one fact's window. Read once per window in a read."""
+
+    if fact.window is None:
+        return ()
+    start, end = fact.window
+    scope = fact.scope
+    scope_key = None if scope is None or not scope.active else (
+        str(scope.product_id), str(scope.family_id), str(scope.operation_id),
+        None if scope.product_ids is None else tuple(sorted(str(row) for row in scope.product_ids)))
+    return memo(
+        ("scrap", str(fact.station.id), start, end, scope_key),
+        lambda: tuple(_load_scrap_events(fact.station.id, start, end, scope)),
+    )
+
+
+def _load_scrap_events(station_id, start, end, scope):
+    events = ProductionEvent.objects.filter(
+        station_id=station_id,
+        quantity_category__in=(
+            QuantityCategory.FIRST_PASS_SCRAP, QuantityCategory.REWORK_SCRAP),
+        occurred_at__gte=start,
+        occurred_at__lt=end,
+    ).select_related("reason")
+    if scope is not None and scope.active:
+        events = scope.filter_events(events)
+    return events
 
 
 def _labour_rate(station):
@@ -748,6 +793,21 @@ def _withheld_reason(facts) -> str:
 
 
 def _trend(facts, period, zone, shared, *, with_output=False, daily_limit=8, hourly_limit=48):
+    """OEE per hour or per day, from one read of each station's rows.
+
+    A bucket clips every station's window to the bucket and asks the engine for
+    that slice. The station's sessions, pauses, outputs, and quality history are
+    read once for the whole window and clipped in memory, so a long period costs
+    one read per station, not one per station per bucket.
+    """
+
+    with read_scope():
+        return _trend_points(
+            facts, period, zone, shared, with_output=with_output,
+            daily_limit=daily_limit, hourly_limit=hourly_limit)
+
+
+def _trend_points(facts, period, zone, shared, *, with_output, daily_limit, hourly_limit):
     windows = [fact.window for fact in facts if fact.window is not None]
     if period == "current_shift":
         if not windows:
@@ -763,20 +823,22 @@ def _trend(facts, period, zone, shared, *, with_output=False, daily_limit=8, hou
         buckets = _daily(start, end, zone, limit=limit)
     else:
         buckets = _hourly(start, end, zone, limit=hourly_limit)
+    station_reads = [
+        (fact, fact.read or station_read(
+            fact.station.id, fact.window[0], fact.window[1], fact.scope))
+        for fact in facts if fact.window is not None
+    ]
     points = []
     for bucket_start, bucket_end, text in buckets:
         included = []
-        for fact in facts:
-            if fact.window is None:
-                continue
+        for fact, read in station_reads:
             if fact.window[1] <= bucket_start or fact.window[0] >= bucket_end:
                 continue
             begin = max(fact.window[0], bucket_start)
             finish = min(fact.window[1], bucket_end)
             if finish <= begin:
                 continue
-            included.append(workstation_parts(
-                fact.station.id, begin, finish, scope=fact.scope))
+            included.append(read.parts(begin, finish))
         if not included:
             oee = _ratio_na(NO_PLANNED_PRODUCTION_TIME)
         else:
@@ -842,6 +904,11 @@ def _daily(start, end, zone, limit=8):
 
 
 def _losses(facts) -> dict:
+    with read_scope():
+        return _losses_for(facts)
+
+
+def _losses_for(facts) -> dict:
     defined = [fact for fact in facts if fact.window is not None and not fact.counts_withheld]
     by_reason: dict = {}
     scrap_reasons: dict = {}
@@ -849,11 +916,7 @@ def _losses(facts) -> dict:
     for fact in defined:
         start, end = fact.window
         recorded += fact.parts["recorded_downtime_seconds"] or 0
-        pauses = (PauseInterval.objects.filter(session__station=fact.station)
-                  .select_related("reason"))
-        if fact.scope is not None and fact.scope.active:
-            pauses = fact.scope.filter_pauses(pauses)
-        for pause in pauses:
+        for pause in _pauses_for(fact):
             as_of = parse_datetime(fact.parts["public"]["as_of"])
             pause_end = pause.ended_at or as_of or end
             begin = max(pause.started_at, start)
@@ -872,15 +935,7 @@ def _losses(facts) -> dict:
             })
             slot["seconds"] += seconds
             slot["count"] += 1
-        events = (ProductionEvent.objects.filter(
-            station_id=fact.station.id,
-            quantity_category__in=(
-                QuantityCategory.FIRST_PASS_SCRAP, QuantityCategory.REWORK_SCRAP),
-            occurred_at__gte=start, occurred_at__lt=end,
-        ).select_related("reason"))
-        if fact.scope is not None and fact.scope.active:
-            events = fact.scope.filter_events(events)
-        for event in events:
+        for event in _scrap_events(fact):
             if not event.quantity:
                 continue
             reason = event.reason
@@ -910,6 +965,27 @@ def _losses(facts) -> dict:
         "downtime_by_reason": sorted(by_reason.values(), key=lambda row: row["name"]),
         "scrap_by_reason": sorted(scrap_reasons.values(), key=lambda row: row["name"]),
     }
+
+
+def _pauses_for(fact):
+    """Recorded pauses of one fact's station, read once per read scope."""
+
+    scope = fact.scope
+    scope_key = None if scope is None or not scope.active else (
+        str(scope.product_id), str(scope.family_id), str(scope.operation_id),
+        None if scope.product_ids is None else tuple(sorted(str(row) for row in scope.product_ids)))
+    return memo(
+        ("loss-pauses", str(fact.station.id), scope_key),
+        lambda: tuple(_load_pauses(fact.station, scope)),
+    )
+
+
+def _load_pauses(station, scope):
+    pauses = (
+        PauseInterval.objects.filter(session__station=station).select_related("reason"))
+    if scope is not None and scope.active:
+        pauses = scope.filter_pauses(pauses)
+    return pauses
 
 
 def _chart_scope(station, area_row, dept, area_raw, department_raw):

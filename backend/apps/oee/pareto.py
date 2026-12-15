@@ -10,11 +10,10 @@ from __future__ import annotations
 
 from django.db.models import Q
 
-from apps.events.models import EventType, ProductionEvent, QuantityCategory
-from apps.jobs.models import PauseInterval, ProductionJob
-from apps.jobs.projector import SERVICE_ACTOR
+from apps.jobs.models import PauseInterval
 from apps.masterdata.models import ReasonCode
-from apps.quality.projector import QUALITY_EVENTS
+from apps.oee.quality_history import quality_window, quantity_kind
+from apps.oee.read_cache import read_scope
 from engines.quality import WindowQuantity, window_reason_charges
 
 TOP_N = 8
@@ -23,6 +22,11 @@ _NO_REASON = "No reason recorded"
 
 
 def build_paretos(facts, *, as_of, combined_quality=False) -> dict:
+    with read_scope():
+        return _paretos(facts, as_of=as_of, combined_quality=combined_quality)
+
+
+def _paretos(facts, *, as_of, combined_quality) -> dict:
     defined = [
         fact for fact in facts if fact.window is not None and not fact.counts_withheld
     ]
@@ -109,58 +113,32 @@ def _quality_amounts(facts) -> tuple[dict, dict]:
 def _charge_window(start, end, facts, scrap, rework) -> None:
     station_ids = [fact.station.id for fact in facts]
     scope = facts[0].scope
-    processed = Q(
-        event_type=EventType.QUANTITY_RECORDED,
-        quantity_category=QuantityCategory.PROCESSED,
-        session_id__isnull=False,
-        payload__actor_method=SERVICE_ACTOR,
-    )
-    relevant = processed | Q(event_type__in=QUALITY_EVENTS)
-    touched = ProductionEvent.objects.filter(
-        station_id__in=station_ids,
-        occurred_at__gte=start,
-        occurred_at__lt=end,
-    ).filter(relevant)
-    if scope is not None and scope.active:
-        touched = scope.filter_events(touched)
+    # The same history the OEE window charge reads: one load serves both when
+    # they share a window, and a bucket inside it costs no further query.
+    history = quality_window(station_ids, start, end, scope)
     jobs_by_station: dict = {}
-    job_ids: set = set()
-    for job_id, station_id in touched.values_list("job_id", "station_id").distinct():
-        if job_id is None:
-            continue
-        jobs_by_station.setdefault(station_id, set()).add(job_id)
-        job_ids.add(job_id)
-    if not job_ids:
+    for job_id, station_id in history.station_job_pairs():
+        jobs_by_station.setdefault(station_id, []).append(job_id)
+    if not jobs_by_station:
         return
-    history = list(
-        ProductionEvent.objects.filter(job_id__in=job_ids, occurred_at__lt=end)
-        .filter(relevant)
-        .values(
-            "id", "job_id", "station_id", "occurred_at", "event_type",
-            "quantity_category", "quantity", "reason_id", "payload__quality_command",
-        ))
-    by_job: dict = {}
-    for row in history:
-        by_job.setdefault(row["job_id"], []).append(row)
-    for rows in by_job.values():
-        rows.sort(key=_event_sort)
-    policies = dict(
-        ProductionJob.objects.filter(pk__in=job_ids).values_list("pk", "quality_policy__code"))
+    job_ids = {job_id for pairs in jobs_by_station.values() for job_id in pairs}
+    policies = history.policies(job_ids)
     for station_id, station_jobs in jobs_by_station.items():
         for job_id in station_jobs:
             events = []
-            for row in by_job.get(job_id, []):
-                in_window = start <= row["occurred_at"] < end
-                if in_window and row["station_id"] != station_id:
+            for event in history.events_for({job_id}):
+                in_window = start <= event.occurred_at < end
+                if in_window and event.station_id != station_id:
                     continue
-                if not row["quantity"]:
+                if not event.quantity:
                     continue
                 events.append(WindowQuantity(
-                    kind=_kind(row),
-                    quantity=row["quantity"],
+                    kind=quantity_kind(event),
+                    quantity=event.quantity,
                     in_window=in_window,
-                    rework_completed=row["payload__quality_command"] == "rework_completed",
-                    reason_key="" if row["reason_id"] is None else str(row["reason_id"]),
+                    rework_completed=(
+                        (event.payload or {}).get("quality_command") == "rework_completed"),
+                    reason_key="" if event.reason_id is None else str(event.reason_id),
                 ))
             if not events:
                 continue
@@ -234,18 +212,3 @@ def _named(amounts: dict[str, int]) -> list[dict]:
                 "value": amount,
             })
     return rows
-
-
-def _event_sort(row):
-    processed = (
-        row["event_type"] == EventType.QUANTITY_RECORDED
-        and row["quantity_category"] == QuantityCategory.PROCESSED
-    )
-    return (row["occurred_at"], 0 if processed else 1, row["id"])
-
-
-def _kind(row) -> str:
-    if (row["event_type"] == EventType.QUANTITY_RECORDED
-            and row["quantity_category"] == QuantityCategory.PROCESSED):
-        return "PROCESSED"
-    return row["quantity_category"]
