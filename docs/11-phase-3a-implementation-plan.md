@@ -117,7 +117,7 @@ Implemented once, in the pure engine (slice 1), and used by the services.
 |---|---|---|---|
 | – | start | `ACTIVE` | `JOB_STARTED`; first `SESSION_SUSPENDED` for the workstation's current session, if any |
 | `ACTIVE` | pause | `PAUSED` | `JOB_PAUSED` |
-| `PAUSED` or `ACTIVE` | set pause reason (operator: once, while the session is current, on a pause with no reason) | unchanged | `PAUSE_REASON_SET` |
+| `PAUSED` or `ACTIVE` | set pause reason (operator: once, on a pause with no reason; allowed while the job is open, even if that session has since ended) | unchanged | `PAUSE_REASON_SET` |
 | `PAUSED` | resume | `ACTIVE` | `JOB_RESUMED` |
 | `ACTIVE` or `PAUSED` | suspend | `ENDED` | `SESSION_SUSPENDED` |
 | `ACTIVE` | record quantity | `ACTIVE` | `QUANTITY_RECORDED` |

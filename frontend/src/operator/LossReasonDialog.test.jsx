@@ -80,4 +80,19 @@ describe('LossReasonDialog', () => {
     expect(onSaveScrap).toHaveBeenCalledWith({ eventId: 'scrap-1', reason: 'reason-damage' })
     expect(screen.queryByText('Choose a reason.')).not.toBeInTheDocument()
   })
+
+  it('shows the server message when the save really fails', async () => {
+    const user = userEvent.setup()
+    const onSavePause = vi.fn(async () => ({
+      ok: false,
+      message: "This job's session has ended; its pause reasons can no longer be set.",
+    }))
+    const dialog = { kind: 'downtime', mode: 'code', stops: [stop] }
+    render(<Harness dialog={dialog} onSavePause={onSavePause} onSaveScrap={vi.fn()} />)
+
+    await user.selectOptions(screen.getByTestId('loss-reason-select'), 'reason-wait')
+    await user.click(screen.getByRole('button', { name: 'Save reason' }))
+
+    expect(await screen.findByText(/pause reasons can no longer be set/)).toBeInTheDocument()
+  })
 })

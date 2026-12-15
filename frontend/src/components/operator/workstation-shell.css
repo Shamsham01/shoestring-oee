@@ -773,7 +773,12 @@
   }
 
   .op-ws-rail {
-    min-height: 22rem;
+    /* Stacked under the main content: keep its own box and scroll inside it,
+       so it neither grows the page without limit nor covers the action buttons. */
+    height: auto;
+    min-height: 0;
+    max-height: min(40vh, 22rem);
+    min-width: 0;
     border-left: 0;
     border-top: 1px solid var(--ss-border);
   }
@@ -799,22 +804,6 @@
 
   .op-ws-stage {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .op-ws-rail:not([hidden]) {
-    position: fixed;
-    top: calc(var(--ss-nav-height) + var(--ss-op-bar));
-    right: 0;
-    bottom: 0;
-    z-index: 30;
-    width: min(320px, 92vw);
-    max-height: none;
-    height: auto;
-    box-shadow: var(--ss-shadow);
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
   }
 
   .op-ws-rail .op-cockpit-location-chat {
