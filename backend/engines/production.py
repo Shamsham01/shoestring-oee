@@ -284,7 +284,6 @@ class SetPauseReason:
     classification: PauseClassification
     at: datetime
     replace_existing: bool = False
-    allow_ended_session: bool = False
 
 
 @dataclass(frozen=True)
@@ -438,10 +437,9 @@ def _set_pause_reason(state: ProductionState, c: SetPauseReason, limits: Quantit
     pause = session.pause(c.pause_event_id)
     if pause is None:
         raise Rejected("not_found", "No such pause in this session.", field="pause_event_id")
-    if not session.is_current and not c.allow_ended_session:
-        raise Rejected("invalid_state",
-                       "This job's session has ended; its pause reasons can no longer be set.",
-                       current_state=str(session.state))
+    # A stop stays codeable for as long as its job is open, even when the session it
+    # happened in has ended (suspended, or switched to another job or workstation).
+    # `_session_context` already refuses a completed job, so the job is the only gate.
     if pause.reason_id is not None and not c.replace_existing:
         raise Rejected("reason_already_set", "A reason has already been set for this pause.")
     classification = _enum(PauseClassification, c.classification, "classification")
