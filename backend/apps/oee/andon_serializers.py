@@ -114,7 +114,7 @@ def parse_write(body: dict, *, site, instance: AndonView | None = None) -> Andon
     if "is_default" in body:
         view.is_default = bool(body["is_default"])
     if "display_options" in body:
-        view.display_options = _display_options(body["display_options"])
+        view.display_options = _display_options(body["display_options"], instance)
     if "department" in body:
         view.department = _load_scoped(Department, body["department"], site, "department")
     if "zone" in body:
@@ -149,8 +149,13 @@ def parse_write(body: dict, *, site, instance: AndonView | None = None) -> Andon
     return view, workstation_ids if workstation_ids is not None else None
 
 
-def _display_options(value) -> dict:
+def _display_options(value, instance=None) -> dict:
     base = default_display_options()
+    if instance is not None:
+        for flag in ("show_reason_needed", "show_loss_ticker",
+                     "show_shift_target", "rotate_tv_pages"):
+            base[flag] = False
+        base.update(instance.display_options)
     if value is None:
         return base
     if not isinstance(value, dict):
@@ -165,8 +170,21 @@ def _display_options(value) -> dict:
     for key, raw in value.items():
         if key == "cards_per_page":
             merged[key] = _int_field(raw, "cards_per_page", minimum=1, maximum=24)
+        elif key in {"cells_dwell", "oee_dwell", "pareto_dwell"}:
+            merged[key] = _int_field(raw, key, minimum=5, maximum=120)
+        elif key in {"show_reason_needed", "show_loss_ticker", "rotate_tv_pages",
+                     "page_cells", "page_oee", "page_pareto", "show_shift_target"}:
+            if not isinstance(raw, bool):
+                raise ApiError("Expected a boolean.", code="validation_error",
+                               status_code=400, details={"field": key})
+            merged[key] = raw
         else:
             merged[key] = bool(raw)
+    if merged["rotate_tv_pages"] and not any(
+        merged[key] for key in ("page_cells", "page_oee", "page_pareto")
+    ):
+        raise ApiError("Choose at least one rotating page.", code="validation_error",
+                       status_code=400, details={"field": "display_options"})
     return merged
 
 

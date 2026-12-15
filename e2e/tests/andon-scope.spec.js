@@ -90,8 +90,7 @@ test('andon view scoped to a department and a zone, with locations per carousel 
     await expect(page.getByTestId('andon-screen-scope')).toContainText('Zone: ' + cellF1.name)
     const grid = page.getByTestId('andon-carousel-grid')
     await expect(grid).toBeVisible({ timeout: 45_000 })
-    const pause = page.getByRole('button', { name: 'Pause', exact: true })
-    if (await pause.isVisible()) await pause.click()
+    await page.getByRole('button', { name: 'Pause pages' }).click()
     await expect(grid).toHaveAttribute('data-per-page', '4')
     await expect(grid.locator('.andon-tile')).toHaveCount(4)
     const fits = await page.evaluate(() => ({
@@ -124,6 +123,41 @@ test('andon view scoped to a department and a zone, with locations per carousel 
     await expect(page.getByRole('dialog')).toBeHidden()
     await expect(page.getByTestId('andon-carousel-grid')).toHaveAttribute('data-per-page', '6')
     await expect(page.getByTestId('andon-carousel-grid').locator('.andon-tile')).toHaveCount(6)
+    const demoPage = page.getByTestId('andon-demo-page')
+    const next = page.getByRole('button', { name: 'Next page' })
+    const cellPages = Math.ceil(codes.length / 6)
+    for (let i = 0; i < cellPages; i += 1) await next.click()
+    await expect(demoPage).toHaveAttribute('data-page', 'oee')
+    await next.click()
+    await expect(demoPage).toHaveAttribute('data-page', 'pareto')
+    await expect(page.getByTestId('andon-loss-ticker')).toBeVisible()
+    await page.getByRole('button', { name: 'Play pages' }).click()
+    await expect(demoPage).toHaveAttribute('data-page', 'cells-0', { timeout: 20_000 })
+
+    // Simulate the two successive live responses for an uncoded stop, then a
+    // reason entered. The actual API's scoped Pareto rows are tested separately.
+    let reason = null
+    await page.route('**/api/v1/andon-views/slug/' + view.slug + '/live/', async (route) => {
+      // Reuse the already-verified scoped response. Fetching the same URL
+      // from the handler can leave the intercepted browser request unresolved.
+      const payload = structuredClone(live)
+      const tile = payload.tiles[0]
+      tile.status = 'DOWNTIME'
+      tile.downtime = {
+        started_at: new Date(Date.now() - 70_000).toISOString(),
+        reason: reason || 'UNCODED STOP',
+        reason_missing: !reason,
+      }
+      await route.fulfill({ json: payload })
+    })
+    await page.reload()
+    await page.getByRole('button', { name: 'Pause pages' }).click()
+    const tile = page.getByTestId('andon-tile-' + live.tiles[0].workstation.id)
+    await expect(tile.getByText('Reason needed')).toBeVisible()
+    await expect(tile.getByTestId('downtime-timer')).toContainText('Down for')
+    reason = 'Material shortage'
+    await expect(tile.getByText(reason, { exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect(tile.getByText('Reason needed')).toHaveCount(0)
   } finally {
     if (viewId) await mutate(page, 'delete', '/api/v1/andon-views/' + viewId + '/').catch(() => {})
     for (const id of stations) {

@@ -33,6 +33,16 @@ export default function AndonSummary({ summary }) {
           <span className="andon-ribbon-label">Processed</span>
           <span className="andon-ribbon-value">{qtyLabel}</span>
         </li>
+        {summary.shift_target && (
+          <li>
+            <span className="andon-ribbon-label">
+              Shift target ({summary.shift_target.covered}/{summary.shift_target.locations} locations)
+            </span>
+            <span className="andon-ribbon-value">
+              {summary.shift_target.produced} / {summary.shift_target.planned} {summary.shift_target.unit}
+            </span>
+          </li>
+        )}
       </ul>
       {(summary.active_stops ?? 0) > 0 && (
         <p className="andon-stops-pill" role="status">

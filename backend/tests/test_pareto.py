@@ -257,3 +257,23 @@ def test_zones_query_rejects_bad_ids_and_keeps_permissions(api_client, make_user
     login(api_client, make_user("pareto-report", "reporting"))
     assert _open(api_client, OVERVIEW, {"zones": "none"}).status_code == 200
     assert_error(api_client.get(HOME, {"zones": "none"}), 403, "permission_denied")
+
+
+@pytest.mark.django_db
+def test_andon_ticker_matches_overview_paretos_and_does_not_leak_other_zones(operator_world):
+    from apps.oee.andon_live import live_for_view
+    from apps.oee.models import AndonView
+
+    cell = operator_world["cell_a"]
+    view = AndonView(site=cell.site, name="Bench A TV", scope_type="ZONE", zone=cell)
+    tv = live_for_view(view, now=NOW)
+    board = overview(period="today", department=None, area=None, now=NOW, zones=(str(cell.id),))
+    expected = board["charts"]["paretos"]
+    assert tv["demo_paretos"] == {
+        part: expected[part] for part in ("downtime", "scrap", "rework")
+    }
+    assert tv["loss_ticker"]["downtime"] == expected["downtime"]["rows"][:3]
+    assert [(row["name"], row["value"]) for row in tv["loss_ticker"]["scrap_rework"]] == [
+        ("Scratch", 4), ("Bend", 2),
+    ]
+    assert [row["workstation"]["name"] for row in tv["tiles"]] == ["Bench A"]

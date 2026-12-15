@@ -22,16 +22,23 @@ _OTHER = "Other"
 _NO_REASON = "No reason recorded"
 
 
-def build_paretos(facts, *, as_of) -> dict:
+def build_paretos(facts, *, as_of, combined_quality=False) -> dict:
     defined = [
         fact for fact in facts if fact.window is not None and not fact.counts_withheld
     ]
     scrap, rework = _quality_amounts(defined)
-    return {
+    result = {
         "scrap": pack_pareto(_named(scrap), unit="quantity"),
         "rework": pack_pareto(_named(rework), unit="quantity"),
         "downtime": pack_pareto(_downtime_rows(defined, as_of), unit="minutes"),
     }
+
+    if combined_quality:
+        combined = dict(scrap)
+        for name, count in rework.items():
+            combined[name] = combined.get(name, 0) + count
+        result["scrap_rework"] = pack_pareto(_named(combined), unit="quantity")
+    return result
 
 
 def pack_pareto(rows, *, unit: str) -> dict:

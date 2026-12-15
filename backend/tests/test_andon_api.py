@@ -115,3 +115,104 @@ def test_andon_unknown(api_client, make_user):
     missing = uuid.uuid4()
     assert_error(api_client.get(f"{LIST}{missing}/"), 404, "not_found")
     assert_error(api_client.get(f"/api/v1/andon-views/{missing}/live/"), 404, "not_found")
+
+
+@pytest.mark.django_db
+def test_demo_options_do_not_backfill_when_editing_an_existing_view(
+    api_client, make_user, site, station,
+):
+    view = _create(site)
+    view.display_options = {"cards_per_page": 4, "show_eta": True}
+    view.save(update_fields=["display_options"])
+    login(api_client, make_user("andon-demo-sup", "supervisor"))
+
+    patched = api_client.patch(f"{LIST}{view.id}/", {
+        "display_options": {"show_eta": False},
+    }, format="json")
+    assert patched.status_code == 200
+    options = patched.json()["display_options"]
+    assert options["cards_per_page"] == 4
+    for key in ("show_reason_needed", "show_loss_ticker", "rotate_tv_pages", "show_shift_target"):
+        assert options[key] is False
+    live = api_client.get(f"{LIST}{view.id}/live/").json()
+    assert not {"loss_ticker", "shift_trend", "demo_paretos"} & live.keys()
+    assert "shift_target" not in live["tiles"][0]
+
+    created = api_client.post(LIST, {"name": "New demo board"}, format="json")
+    assert created.status_code == 201
+    options = created.json()["display_options"]
+    for key in ("show_reason_needed", "show_loss_ticker", "rotate_tv_pages", "show_shift_target"):
+        assert options[key] is True
+
+
+@pytest.mark.django_db
+def test_demo_trend_is_bounded_and_reuses_its_cache(site, station):
+    """A 24/7 calendar stretches the shift window across the whole 36-hour probe.
+
+    Charting all of it took over ten seconds per request, and hashing the
+    window's sub-second start into the key meant the cache never repeated.
+    """
+    from datetime import UTC, datetime, time, timedelta
+    from unittest import mock
+
+    from django.core.cache import cache
+
+    from apps.oee import andon_live
+    from apps.oee.andon_live import _TREND_HOURS
+
+    from .test_calendar import _assign, _shift
+
+    _assign(site, _shift(site, "Always", time(0, 0), time(0, 0)), "Site always")
+    view = AndonView(site=site, name="Demo wall", scope_type="SITE")
+    assert view.display_options["rotate_tv_pages"] is True
+    now = datetime(2026, 6, 2, 12, 34, tzinfo=UTC)
+
+    keys = []
+    real = cache.get_or_set
+
+    def spy(key, default, timeout=None, **kwargs):
+        keys.append(key)
+        return real(key, default, timeout, **kwargs)
+
+    cache.clear()
+    with mock.patch.object(cache, "get_or_set", side_effect=spy):
+        first = andon_live.live_for_view(view, now=now)
+        second = andon_live.live_for_view(view, now=now + timedelta(milliseconds=250))
+
+    trend_keys = [key for key in keys if key.startswith("andon:trend:")]
+    assert len(trend_keys) == 2
+    assert trend_keys[0] == trend_keys[1], "the trend cache key moved between refreshes"
+    assert first["shift_trend"] == second["shift_trend"]
+    points = first["shift_trend"]
+    assert 0 < len(points) <= _TREND_HOURS
+    # The bucket holding "now" must survive the cap: the shift window itself is
+    # far wider, so a naive cap silently drops the hour the TV viewer is in.
+    assert points[-1]["end"] == now.isoformat()
+
+
+def test_demo_target_uses_elapsed_planned_time_and_only_approved_standards():
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from apps.oee.assemble import _shift_target
+    from engines.oee import Span, Standard
+
+    start = datetime(2026, 6, 2, 9, tzinfo=UTC)
+    end = start + timedelta(minutes=30)
+    job = SimpleNamespace(
+        id="job", product_id="p", operation_id="op", cell_id=None,
+        product=SimpleNamespace(unit_of_measure="pcs"),
+    )
+    session = SimpleNamespace(started_at=start, ended_at=None, job=job, cell_id=None)
+    # Ten elapsed minutes of planned break: only twenty minutes earn target.
+    calendar = {"status": "ok", "spans": (
+        Span(start, start + timedelta(minutes=10)),
+        Span(start + timedelta(minutes=20), end),
+    )}
+    standard = Standard("v1", "p", "op", 60_000, start)
+
+    assert _shift_target([session], calendar, (standard,), {}, start, end, 18) == {
+        "planned": 20, "produced": 18, "unit": "pcs",
+    }
+    assert _shift_target([session], calendar, (), {}, start, end, 18) is None
+    assert _shift_target([session, session], calendar, (standard,), {}, start, end, 18) is None

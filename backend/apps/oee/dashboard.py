@@ -248,13 +248,17 @@ def _stations(site):
         .order_by("code"))
 
 
-def _evaluate(station, period, now, scope=None) -> _Fact:
+def _evaluate(station, period, now, scope=None, *, shift_target=False) -> _Fact:
     if period == "current_shift":
         window, status = current_shift_window(station, now)
         if window is None:
             return _Fact(
                 station, None, _withheld_parts(station, now, status), True, status, scope)
-        parts = workstation_parts(station.id, window[0], window[1], scope=scope)
+        if shift_target:
+            parts = workstation_parts(
+                station.id, window[0], window[1], scope=scope, shift_target=True)
+        else:
+            parts = workstation_parts(station.id, window[0], window[1], scope=scope)
         return _Fact(station, window, parts, False, status, scope)
     start, end = _shared_window(station.site, period, now)
     return _window_fact(station, start, end, scope)

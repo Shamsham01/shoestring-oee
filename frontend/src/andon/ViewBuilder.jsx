@@ -13,6 +13,25 @@ const DEFAULT_OPTIONS = {
   cards_per_page: 6,
 }
 
+const DEMO_FLAGS = {
+  show_reason_needed: 'Missing downtime reason alert',
+  show_loss_ticker: 'Today’s top losses ticker',
+  show_shift_target: 'Shift target vs actual',
+  rotate_tv_pages: 'Rotate TV pages',
+  page_cells: 'Cell grid',
+  page_oee: 'Hourly shift OEE',
+  page_pareto: 'Today’s loss Paretos',
+}
+const DEMO_DEFAULTS = {
+  ...Object.fromEntries(Object.keys(DEMO_FLAGS).map((key) => [key, true])),
+  cells_dwell: 15,
+  oee_dwell: 15,
+  pareto_dwell: 15,
+}
+const LEGACY_DEMO = {
+  ...DEMO_DEFAULTS, show_reason_needed: false, show_loss_ticker: false, show_shift_target: false, rotate_tv_pages: false,
+}
+
 const PER_PAGE_PRESETS = [4, 6, 8, 12]
 
 const EMPTY_FORM = {
@@ -29,7 +48,7 @@ const EMPTY_FORM = {
   theme: 'dark',
   rotate_seconds: 0,
   refresh_seconds: 10,
-  display_options: DEFAULT_OPTIONS,
+  display_options: { ...DEFAULT_OPTIONS, ...DEMO_DEFAULTS },
   is_default: false,
 }
 
@@ -78,7 +97,7 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
           ? [initial.department.id]
           : (initial.scope_department_ids || []),
         scope_zone_ids: legacyZone ? [initial.zone.id] : (initial.scope_zone_ids || []),
-        display_options: { ...DEFAULT_OPTIONS, ...(initial.display_options || {}) },
+        display_options: { ...DEFAULT_OPTIONS, ...LEGACY_DEMO, ...(initial.display_options || {}) },
       })
       const perPage = Number(initial.display_options?.cards_per_page ?? DEFAULT_OPTIONS.cards_per_page)
       setCustomPerPage(!PER_PAGE_PRESETS.includes(perPage))
@@ -280,7 +299,7 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
               <option value="FOCUS_CAROUSEL">Focus carousel</option>
             </select>
           </label>
-          {form.layout_mode === 'FOCUS_CAROUSEL' && (
+          {(form.layout_mode === 'FOCUS_CAROUSEL' || form.display_options.rotate_tv_pages) && (
             <>
               <label className="andon-field">
                 Locations per carousel page
@@ -349,6 +368,27 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
                   onChange={(e) => patchOption(key, e.target.checked)}
                 />
                 {key.replaceAll('_', ' ')}
+              </label>
+            ))}
+          </fieldset>
+          <fieldset className="andon-field andon-checkboxes">
+            <legend>TV demo features</legend>
+            {Object.entries(DEMO_FLAGS).filter(([key]) => (
+              !key.startsWith('page_') || form.display_options.rotate_tv_pages
+            )).map(([key, label]) => (
+              <label key={key}>
+                <input type="checkbox" disabled={!canWrite} checked={Boolean(form.display_options[key])}
+                  onChange={(event) => patchOption(key, event.target.checked)} />
+                {label}
+                {key.startsWith('page_') && form.display_options[key] && (
+                  <>
+                    <span>Dwell (seconds)</span>
+                    <input aria-label={`${label} dwell (seconds)`} type="number" min="5" max="120"
+                      disabled={!canWrite}
+                      value={form.display_options[`${key.slice(5)}_dwell`]}
+                      onChange={(event) => patchOption(`${key.slice(5)}_dwell`, event.target.value)} />
+                  </>
+                )}
               </label>
             ))}
           </fieldset>
