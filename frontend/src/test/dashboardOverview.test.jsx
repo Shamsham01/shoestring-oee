@@ -56,16 +56,48 @@ function actuals(processed, good, scrap, status, percent = 85) {
   }
 }
 
+function headline(processed, good, scrap, percent = 85) {
+  return {
+    oee: factor(percent, 100),
+    // The server's good_output block puts the good figure in `output`, the way
+    // the Home board reads it: only accepted units count.
+    good_output: {
+      ...counts(processed, good, scrap),
+      output: good,
+      output_by_unit: [{ unit: 'pcs', quantity: good }],
+    },
+    sales_value: { available: true, reason: null, reason_label: null, amount: '204.0000' },
+    gross_margin: { available: true, reason: null, reason_label: null, amount: '120.0000' },
+    manning: {
+      active: 2,
+      actual: '2.50',
+      standard: '3.00',
+      labour_efficiency: factor(80, 100),
+      labour_seconds: 9000,
+      configured: 2,
+      stations: 2,
+    },
+    workstations: 2,
+  }
+}
+
 function overviewBody(search) {
   const department = search.get('department')
   const area = search.get('area')
   let scope = { kind: 'site', id: 'site-1', name: 'North Plant' }
-  if (area === 'zone-1') scope = { kind: 'area', id: 'zone-1', name: 'Red Zone' }
-  else if (department === 'dept-1') scope = { kind: 'department', id: 'dept-1', name: 'Cutting' }
+  let focus = headline(20, 17, 1)
+  if (area === 'zone-1') {
+    scope = { kind: 'area', id: 'zone-1', name: 'Red Zone' }
+    focus = headline(10, 9, 0)
+  } else if (department === 'dept-1') {
+    scope = { kind: 'department', id: 'dept-1', name: 'Cutting' }
+    focus = headline(10, 9, 0)
+  }
   return {
     definition: 'OEE_V1',
     as_of: '2026-06-02T10:25:00.000Z',
     period: { key: 'current_shift', label: 'Current shift' },
+    headline: focus,
     site: {
       id: 'site-1', code: 'NORTH', name: 'North Plant',
       ...actuals(20, 17, 1, { running: 1, paused: 0, downtime: 1, idle: 0 }),
@@ -257,6 +289,75 @@ describe('live overview drill-down', () => {
     await user.click(screen.getByRole('link', { name: 'Open workstation Bench 1' }))
     expect(await screen.findByRole('region', { name: 'Current workstation' })).toHaveTextContent('Bench 1 (ST-01)')
     expect(screen.queryByText(/Ask a supervisor/)).not.toBeInTheDocument()
+  })
+
+  it('leads with a hero: site OEE, good output, sales value, and manning', async () => {
+    renderAt('/dashboard')
+    const hero = await screen.findByTestId('actuals-strip')
+    expect(hero).toHaveTextContent('North Plant')
+    expect(within(hero).getByTestId('hero-oee')).toHaveTextContent('85%')
+    expect(within(hero).getByTestId('hero-good-output')).toHaveTextContent('17 pcs')
+    expect(within(hero).getByTestId('hero-sales-value')).toHaveTextContent('204.0000')
+    const manning = within(hero).getByTestId('hero-manning')
+    expect(manning).toHaveTextContent('2')
+    expect(manning).toHaveTextContent('2.50')
+    expect(manning).toHaveTextContent('3.00')
+    expect(manning).toHaveTextContent('80%')
+    // The Availability, Performance, and Quality meters stay with the headline.
+    expect(within(hero).getByRole('meter', { name: 'Availability' })).toBeInTheDocument()
+  })
+
+  it('keeps the filters in a secondary row that starts collapsed', async () => {
+    renderAt('/dashboard')
+    expect(await screen.findByTestId('actuals-strip')).toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: 'Show filters' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(document.getElementById('overview-filters')).toHaveAttribute('hidden')
+    await userEvent.setup().click(toggle)
+    expect(screen.getByRole('button', { name: 'Hide filters' })).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById('overview-filters')).not.toHaveAttribute('hidden')
+    expect(screen.getByRole('radio', { name: 'Current shift' })).toBeChecked()
+  })
+
+  it('does not render a sales card for a role that may not see money', async () => {
+    const body = overviewBody(new URLSearchParams())
+    delete body.headline.sales_value
+    delete body.headline.gross_margin
+    globalThis.fetch.mockImplementation(async (url) => {
+      const parsed = new URL(String(url), 'http://test')
+      if (parsed.pathname === '/api/v1/auth/me/') return json(200, OPERATOR)
+      if (parsed.pathname === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
+      if (parsed.pathname === '/api/v1/dashboards/overview/') return json(200, body)
+      return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
+    })
+    renderAt('/dashboard')
+    const hero = await screen.findByTestId('actuals-strip')
+    expect(within(hero).getByTestId('hero-good-output')).toBeInTheDocument()
+    expect(within(hero).getByTestId('hero-manning')).toBeInTheDocument()
+    expect(within(hero).queryByTestId('hero-sales-value')).not.toBeInTheDocument()
+    expect(within(hero).queryByText('Sales value')).not.toBeInTheDocument()
+  })
+
+  it('shows a missing OEE as not available with its reason, never as 0%', async () => {
+    const body = overviewBody(new URLSearchParams())
+    const missing = {
+      available: false, numerator: null, denominator: null,
+      reason: 'no_processed_quantity', reason_label: 'No processed quantity',
+    }
+    body.site.oee = missing
+    body.headline.oee = missing
+    globalThis.fetch.mockImplementation(async (url) => {
+      const parsed = new URL(String(url), 'http://test')
+      if (parsed.pathname === '/api/v1/auth/me/') return json(200, OPERATOR)
+      if (parsed.pathname === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
+      if (parsed.pathname === '/api/v1/dashboards/overview/') return json(200, body)
+      return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
+    })
+    renderAt('/dashboard')
+    const oee = await screen.findByTestId('hero-oee')
+    expect(oee).toHaveTextContent('Not available')
+    expect(oee).toHaveTextContent('No processed quantity')
+    expect(oee).not.toHaveTextContent('0%')
   })
 
   it('lets a reporting user open a department route', async () => {

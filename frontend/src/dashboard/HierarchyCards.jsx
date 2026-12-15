@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { FactorBars } from './ActualsStrip'
+import { FactorBars } from './parts'
 import { entityKey, factorPercent, factorTone, percentLabel, quantityFigure } from './metrics'
 
 export function DepartmentStrip({ departments, hrefFor }) {

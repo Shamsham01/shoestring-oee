@@ -216,6 +216,9 @@ describe('dashboard and home filters', () => {
   it('filters the dashboard overview and keeps the filters on drill links', async () => {
     renderDashboard('/dashboard?product_id=prod-1&product_family_id=fam-1')
     expect(await screen.findByRole('heading', { name: 'Live overview' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    // The hero leads the page; the filters sit in a secondary row that starts collapsed.
+    await user.click(await screen.findByRole('button', { name: 'Show filters' }))
     expect(await screen.findByLabelText('Product')).toHaveValue('prod-1')
     expect(screen.getByRole('radio', { name: 'Current shift' })).toBeChecked()
     await waitFor(() => {
@@ -230,7 +233,6 @@ describe('dashboard and home filters', () => {
     expect(cutting.getAttribute('href')).toContain('product_id=prod-1')
     expect(cutting.getAttribute('href')).toContain('product_family_id=fam-1')
 
-    const user = userEvent.setup()
     await user.click(screen.getByRole('radio', { name: 'Custom range' }))
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-05-01' } })
     expect(await screen.findByText('Choose a start and end date.')).toBeInTheDocument()

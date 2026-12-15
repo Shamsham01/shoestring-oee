@@ -182,18 +182,149 @@
   font-weight: 650;
 }
 
-.ov-actuals {
+.ov-hero {
   display: grid;
-  grid-template-columns: minmax(10rem, 0.8fr) auto minmax(12rem, 1.2fr) auto minmax(10rem, 0.9fr);
-  gap: 8px 12px;
-  align-items: center;
+  grid-template-areas:
+    "main"
+    "kpis"
+    "foot";
+  gap: 0.85rem;
+  align-items: start;
   min-height: 0;
-  padding: 12px 16px;
+  padding: 1rem 1.25rem 0.9rem;
   background: var(--ss-card);
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius-card);
   box-shadow: var(--ss-shadow);
 }
+
+.ov-hero-main {
+  grid-area: main;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name oee"
+    "factors factors";
+  gap: 0.35rem 1.25rem;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.ov-hero-name { grid-area: name; min-inline-size: 0; }
+
+.ov-hero-name h2 {
+  margin: 0.1rem 0 0;
+  font-size: clamp(1.3rem, 2.2cqi, 1.9rem);
+  line-height: 1.2;
+}
+
+.ov-hero-oee {
+  grid-area: oee;
+  display: grid;
+  justify-items: end;
+  gap: 0.1rem;
+  margin: 0;
+  line-height: 1;
+}
+
+.ov-hero-value {
+  font-size: clamp(2.6rem, 7cqi, 4.4rem);
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.ov-hero-oee.is-good .ov-hero-value { color: var(--ss-good-text); }
+.ov-hero-oee.is-warn .ov-hero-value { color: var(--ss-warning-text); }
+.ov-hero-oee.is-bad .ov-hero-value { color: var(--ss-error-text); }
+.ov-hero-oee.is-neutral .ov-hero-value { color: var(--ss-text-secondary); }
+
+/* A withheld figure is words, not a number: keep it readable at a smaller size. */
+.ov-hero-oee.is-missing .ov-hero-value {
+  font-size: clamp(1.25rem, 2.4cqi, 1.75rem);
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.ov-hero-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ss-text-secondary);
+}
+
+.ov-hero-reason {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ss-text-secondary);
+  max-inline-size: 16ch;
+  text-align: end;
+}
+
+.ov-hero-main .ov-factors {
+  grid-area: factors;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  margin-block-start: 0.4rem;
+}
+
+.ov-hero-kpis {
+  grid-area: kpis;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.65rem;
+  min-inline-size: 0;
+}
+
+.ov-kpi {
+  display: grid;
+  gap: 0.25rem;
+  align-content: start;
+  min-inline-size: 0;
+  padding: 0.7rem 0.85rem 0.8rem;
+  background: var(--ss-bg-subtle, color-mix(in srgb, var(--ss-card) 92%, var(--ss-border)));
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-control);
+}
+
+.ov-kpi-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem;
+  margin: 0;
+  font-size: clamp(1.35rem, 2.6cqi, 1.9rem);
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.ov-kpi-value .home-figure,
+.ov-kpi-value .home-missing { display: grid; gap: 0.1rem; }
+
+.ov-kpi-value .home-figure-primary,
+.ov-kpi-value .home-missing-primary { font-size: inherit; font-weight: inherit; }
+
+.ov-kpi-number { font-size: inherit; font-variant-numeric: tabular-nums; }
+
+.ov-kpi-unit {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ss-text-secondary);
+}
+
+.ov-kpi-detail {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.ov-kpi-detail div { display: flex; justify-content: space-between; gap: 0.5rem; }
+.ov-kpi-detail dt { color: var(--ss-text-secondary); }
+.ov-kpi-detail dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.ov-hero-foot { grid-area: foot; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 .ov-kicker,
 .ov-subtitle,
@@ -212,57 +343,10 @@
   text-transform: uppercase;
 }
 
-.ov-actuals h2,
+.ov-hero h2,
 .ov-section-head h2,
 .ov-charts h2 {
   margin: 0;
-}
-
-.ov-gauge {
-  --ov-tone: var(--ss-idle);
-  position: relative;
-  inline-size: 76px;
-  block-size: 76px;
-}
-
-.ov-gauge.is-good { --ov-tone: var(--ss-good); }
-.ov-gauge.is-warn { --ov-tone: var(--ss-warning); }
-.ov-gauge.is-bad { --ov-tone: var(--ss-error); }
-.ov-gauge.is-neutral { --ov-tone: var(--ss-idle); }
-
-.ov-gauge svg { display: block; inline-size: 100%; block-size: 100%; }
-
-.ov-gauge-track,
-.ov-gauge-value {
-  fill: none;
-  stroke-width: 10;
-}
-
-.ov-gauge-track { stroke: var(--ss-border); }
-.ov-gauge-value {
-  stroke: var(--ov-tone);
-  stroke-linecap: round;
-}
-
-.ov-gauge-readout {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  line-height: 1.1;
-}
-
-.ov-gauge-readout strong {
-  font-size: 1.35rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-gauge-readout span {
-  color: var(--ss-text-secondary);
-  font-size: 0.75rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .ov-factors { display: grid; gap: 0.45rem; min-inline-size: 0; }
@@ -296,16 +380,6 @@
 .ov-fill.is-warn { background: var(--ss-warning); }
 .ov-fill.is-bad { background: var(--ss-error); }
 .ov-fill.is-neutral { background: var(--ss-idle); }
-
-.ov-output {
-  display: grid;
-  gap: 0.35rem;
-  margin: 0;
-}
-
-.ov-output div { display: flex; justify-content: space-between; gap: 0.75rem; }
-.ov-output dt { color: var(--ss-text-secondary); }
-.ov-output dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; }
 
 .ov-pills {
   display: flex;
@@ -557,13 +631,32 @@
   align-items: center;
 }
 
-@container overview (inline-size < 960px) {
-  .ov-actuals { grid-template-columns: 1fr; }
+@container overview (inline-size < 900px) {
+  .ov-hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "kpis"
+      "foot";
+  }
+  .ov-hero-kpis { min-inline-size: 0; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+}
+
+@container overview (inline-size < 620px) {
+  .ov-hero-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "name"
+      "oee"
+      "factors";
+  }
+  .ov-hero-oee { justify-items: start; }
+  .ov-hero-reason { text-align: start; max-inline-size: none; }
+  .ov-hero-value { font-size: clamp(2.6rem, 14cqi, 3.4rem); }
+  .ov-hero-kpis { grid-template-columns: minmax(0, 1fr); }
 }
 
 @container overview (inline-size > 1400px) {
-  .ov-gauge { inline-size: 88px; block-size: 88px; }
-  .ov-gauge-readout strong { font-size: 1.15rem; }
   .ov-tile h3,
   .ov-card h3 { font-size: 1.05rem; }
 }

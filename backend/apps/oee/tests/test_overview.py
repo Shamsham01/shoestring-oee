@@ -1,7 +1,7 @@
 """Live Site → Department → Area → Workstation overview."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 import pytest
@@ -237,3 +237,60 @@ def test_custom_range_uses_site_dates(api_client, make_user, operator, job, stat
     assert_error(_open(api_client, OVERVIEW, {"period": "week"}), 400, "validation_error")
     assert_error(_open(api_client, OVERVIEW, {"period": "custom", "start": "2026-06-03",
                                               "end": "2026-06-02"}), 400, "validation_error")
+
+
+@pytest.mark.django_db
+def test_the_headline_carries_good_output_and_manning_for_every_viewer(
+        api_client, make_user, operator, job, station):
+    """The hero cards are the Home board's figures, from the same engine rollup."""
+
+    _attach(job.site, job, station, "CUT", "Cutting")
+    _calendar(job.site, station)
+    _standard(job, operator.user, cycle_ms=120_000, effective=datetime(2026, 6, 1, tzinfo=UTC))
+    _run(operator, job, station)
+    person = make_user("headline-ada", "operator")
+    person.first_name = "Ada"
+    person.last_name = "Lovelace"
+    person.save(update_fields=["first_name", "last_name"])
+    ParticipationInterval.objects.create(
+        operator=person,
+        scheduled_shift=Shift.objects.filter(site=job.site).order_by("name").first(),
+        started_at=AS_OF - timedelta(hours=1), workstation=station, job=job,
+        data_quality="CONFIRMED")
+
+    for username, role in (
+        ("headline-op", "operator"),
+        ("headline-rep", "reporting"),
+        ("headline-sup", "supervisor"),
+        ("headline-admin", "administrator"),
+    ):
+        login(api_client, make_user(username, role))
+        body = _open(api_client, OVERVIEW, {"period": "today"}).json()
+        headline = body["headline"]
+        assert headline["oee"] == body["site"]["oee"]
+        assert headline["good_output"]["output"] == body["site"]["counts"]["good"]
+        assert headline["manning"]["stations"] == 1
+        assert headline["manning"]["active"] == 1
+        assert headline["workstations"] == 1
+        if role in {"supervisor", "administrator"}:
+            # Money only for the roles that already see costs elsewhere.
+            assert "sales_value" in headline
+            assert "gross_margin" in headline
+        else:
+            assert "sales_value" not in headline
+            assert "gross_margin" not in headline
+            assert "costs" not in body["site"]
+
+
+@pytest.mark.django_db
+def test_the_headline_is_empty_when_the_selection_has_nothing_to_show(
+        api_client, make_user, operator, job, station):
+    _attach(job.site, job, station, "CUT", "Cutting")
+    _calendar(job.site, station)
+    _run(operator, job, station)
+    login(api_client, make_user("overview-sup7", "supervisor"))
+    missing = _open(api_client, OVERVIEW, {
+        "period": "today", "department": "00000000-0000-4000-8000-000000000099",
+    }).json()
+    assert missing["empty_reason"] == "unknown_department"
+    assert missing["headline"] == {}
