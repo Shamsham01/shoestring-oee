@@ -690,21 +690,28 @@ describe('operator screen', () => {
       if (pathname === '/api/v1/oee/workstations/st-1/jobs/') {
         const date = parsed.searchParams.get('date') || '2026-12-09'
         const rows = world.dayJobs?.[date] || []
+        const next = new Date(`${date}T00:00:00.000Z`)
+        next.setUTCDate(next.getUTCDate() + 1)
         return json(200, {
           date,
+          window: {
+            start: `${date}T00:00:00.000Z`,
+            end: next.toISOString(),
+          },
           rule: 'A job is listed when it had a production session on this day.',
           jobs: rows,
         })
       }
+      const lossDay = (parsed.searchParams.get('date_from') || '').slice(0, 10)
       if (pathname === '/api/v1/interruptions/summary/') {
-        return json(200, world.interruptionSummary || {
+        return json(200, world.interruptionSummaryByDay?.[lossDay] || world.interruptionSummary || {
           by_reason: [{
             id: 'reason-wait', code: 'WAIT', name: 'Waiting for material', seconds: 180, count: 2,
           }],
         })
       }
       if (pathname === '/api/v1/quality/summary/') {
-        return json(200, world.qualitySummary || { by_reason: [] })
+        return json(200, world.qualitySummaryByDay?.[lossDay] || world.qualitySummary || { by_reason: [] })
       }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
@@ -1034,6 +1041,22 @@ describe('operator screen', () => {
         { reason: 'r5', name: 'Assembly defect', disposition: 'REWORK_REQUIRED', quantity: 4 },
       ],
     }
+    // Earlier days recorded their own losses, so a card showing today's would be wrong.
+    world.interruptionSummaryByDay = {
+      '2026-12-08': {
+        by_reason: [
+          { id: 'old-mat', name: 'Waiting on the old line', seconds: 12 * 60, count: 1 },
+        ],
+      },
+    }
+    world.qualitySummaryByDay = {
+      '2026-12-08': {
+        by_reason: [
+          { reason: 'old-r1', name: 'Old day scratch', disposition: 'FIRST_PASS_SCRAP', quantity: 3 },
+          { reason: 'old-r2', name: 'Old day fit', disposition: 'REWORK_REQUIRED', quantity: 1 },
+        ],
+      },
+    }
     // The 9th holds today's job; the 8th holds one from the day before.
     world.dayJobs = {
       '2026-12-09': [
@@ -1118,13 +1141,14 @@ describe('operator screen', () => {
       'Surface scratch',
     ])
 
-    // The loss cards say "today", so the reads behind them must be limited to today.
+    // The loss cards follow the page's date control, so the reads behind them
+    // must be limited to the selected day's window.
     for (const endpoint of ['/api/v1/interruptions/summary/', '/api/v1/quality/summary/']) {
       const call = gets.filter((row) => row.pathname === endpoint).at(-1)
       expect(call, endpoint).toBeTruthy()
       const search = new URLSearchParams(call.search)
       expect(new Date(search.get('date_from')).toISOString(), endpoint).toBe('2026-12-09T00:00:00.000Z')
-      expect(new Date(search.get('date_to')).toISOString(), endpoint).toBe('2026-12-09T23:59:59.000Z')
+      expect(new Date(search.get('date_to')).toISOString(), endpoint).toBe('2026-12-10T00:00:00.000Z')
     }
     expect(scrap).not.toHaveTextContent('Assembly defect')
     const rework = screen.getByTestId('ws-rework')
@@ -1145,6 +1169,24 @@ describe('operator screen', () => {
     const earlier = await screen.findByRole('table', { name: 'Jobs on 2026-12-08' })
     expect(within(earlier).getByText('J-999')).toBeInTheDocument()
     expect(within(earlier).queryByText('J-100')).not.toBeInTheDocument()
+
+    // The loss cards follow the same control, so they show the earlier day's
+    // losses instead of today's.
+    const earlierDowntime = screen.getByTestId('ws-downtime')
+    await waitFor(() => expect(earlierDowntime).toHaveTextContent('Waiting on the old line'))
+    expect(earlierDowntime).not.toHaveTextContent('Waiting for material')
+    const earlierScrap = screen.getByTestId('ws-scrap')
+    await waitFor(() => expect(earlierScrap).toHaveTextContent('Old day scratch'))
+    expect(earlierScrap).not.toHaveTextContent('Dimensional')
+    const earlierRework = screen.getByTestId('ws-rework')
+    expect(earlierRework).toHaveTextContent('Old day fit')
+    expect(earlierRework).not.toHaveTextContent('Assembly defect')
+    for (const endpoint of ['/api/v1/interruptions/summary/', '/api/v1/quality/summary/']) {
+      const call = gets.filter((row) => row.pathname === endpoint).at(-1)
+      const search = new URLSearchParams(call.search)
+      expect(new Date(search.get('date_from')).toISOString(), endpoint).toBe('2026-12-08T00:00:00.000Z')
+      expect(new Date(search.get('date_to')).toISOString(), endpoint).toBe('2026-12-09T00:00:00.000Z')
+    }
 
     await user.click(screen.getByRole('tab', { name: 'Live Cockpit' }))
     expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
