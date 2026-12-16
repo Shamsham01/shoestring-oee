@@ -8,6 +8,8 @@ import CalendarAdmin from '../pages/CalendarAdmin'
 const SITE_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
 const STATION_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
 const SHIFT_ID = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+const DEPARTMENT_ID = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
+const AREA_ID = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'
 
 function json(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -41,8 +43,37 @@ const STATION = {
   is_active: true,
 }
 
+const DEPARTMENT = {
+  id: DEPARTMENT_ID,
+  site: SITE_ID,
+  code: 'ASM',
+  name: 'Assembly',
+  is_active: true,
+}
+
+const AREA = {
+  id: AREA_ID,
+  site: SITE_ID,
+  code: 'AR-1',
+  name: 'Line 1',
+  department: DEPARTMENT_ID,
+  is_active: true,
+}
+
+function levelFor(body) {
+  if (body.workstation) return 'workstation'
+  if (body.assembly_area) return 'assembly_area'
+  if (body.department) return 'department'
+  return 'site'
+}
+
 describe('shift calendar admin screen', () => {
+  let assignmentBodies
+  let assignmentRows
+
   beforeEach(() => {
+    assignmentBodies = []
+    assignmentRows = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
       const parsed = new URL(String(url), 'http://test')
       const path = parsed.pathname
@@ -55,6 +86,8 @@ describe('shift calendar admin screen', () => {
           results: [STATION],
         })
       }
+      if (path === '/api/v1/departments/') return json(200, list([DEPARTMENT]))
+      if (path === '/api/v1/areas/') return json(200, list([AREA]))
       if (path === '/api/v1/calendar/shifts/') {
         if (options.method === 'POST') {
           const body = JSON.parse(options.body)
@@ -62,7 +95,20 @@ describe('shift calendar admin screen', () => {
         }
         return json(200, list([SHIFT]))
       }
-      if (path === '/api/v1/calendar/assignments/') return json(200, list([]))
+      if (path === '/api/v1/calendar/assignments/') {
+        if (options.method === 'POST') {
+          const body = JSON.parse(options.body)
+          assignmentBodies.push(body)
+          const row = {
+            ...body,
+            id: `assign-${assignmentBodies.length}`,
+            level: levelFor(body),
+          }
+          assignmentRows = [...assignmentRows, row]
+          return json(201, row)
+        }
+        return json(200, list(assignmentRows))
+      }
       if (path === '/api/v1/calendar/breaks/') return json(200, list([]))
       if (path === '/api/v1/calendar/holidays/') return json(200, list([]))
       if (path === '/api/v1/calendar/exceptions/') return json(200, list([]))
@@ -99,6 +145,22 @@ describe('shift calendar admin screen', () => {
     )
   }
 
+  async function openAssignments() {
+    renderCalendar()
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-shifts-table')).toBeInTheDocument()
+    })
+    await userEvent.click(screen.getByRole('tab', { name: 'Assignments' }))
+    await userEvent.click(screen.getByRole('button', { name: 'New assignment' }))
+  }
+
+  async function fillCommonFields(name) {
+    await userEvent.selectOptions(document.getElementById('calendar-assignment-site'), SITE_ID)
+    await userEvent.selectOptions(document.getElementById('calendar-assignment-shift'), SHIFT_ID)
+    await userEvent.type(document.getElementById('calendar-assignment-name'), name)
+    await userEvent.type(document.getElementById('calendar-assignment-from'), '2026-01-01')
+  }
+
   it('lists shifts and loads planned time preview', async () => {
     renderCalendar()
     await waitFor(() => {
@@ -119,5 +181,119 @@ describe('shift calendar admin screen', () => {
     const segments = within(result).getByTestId('calendar-planned-segments')
     expect(within(segments).getByText('Planned production')).toBeInTheDocument()
     expect(within(result).getByText('ok')).toBeInTheDocument()
+  })
+
+  it('creates a whole site assignment by default', async () => {
+    await openAssignments()
+    expect(screen.getByTestId('calendar-assignment-scope')).toHaveValue('site')
+    expect(screen.queryByTestId('calendar-assignment-workstation')).not.toBeInTheDocument()
+
+    await fillCommonFields('Site days')
+    await userEvent.click(screen.getByRole('button', { name: 'Create assignment' }))
+
+    await waitFor(() => {
+      expect(assignmentBodies).toHaveLength(1)
+    })
+    expect(assignmentBodies[0]).toMatchObject({
+      site: SITE_ID,
+      shift: SHIFT_ID,
+      name: 'Site days',
+      department: null,
+      assembly_area: null,
+      workstation: null,
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-assignments-table')).toBeInTheDocument()
+    })
+    expect(within(screen.getByTestId('calendar-assignments-table')).getByText('Whole site'))
+      .toBeInTheDocument()
+  })
+
+  it('creates a department assignment with only the department id set', async () => {
+    await openAssignments()
+    await userEvent.selectOptions(screen.getByTestId('calendar-assignment-scope'), 'department')
+    await fillCommonFields('Department days')
+    await userEvent.selectOptions(screen.getByTestId('calendar-assignment-department'), DEPARTMENT_ID)
+    await userEvent.click(screen.getByRole('button', { name: 'Create assignment' }))
+
+    await waitFor(() => {
+      expect(assignmentBodies).toHaveLength(1)
+    })
+    expect(assignmentBodies[0]).toMatchObject({
+      department: DEPARTMENT_ID,
+      assembly_area: null,
+      workstation: null,
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-assignments-table')).toBeInTheDocument()
+    })
+    const table = screen.getByTestId('calendar-assignments-table')
+    expect(within(table).getByText('ASM — Assembly')).toBeInTheDocument()
+    expect(within(table).queryByText('Whole site')).not.toBeInTheDocument()
+  })
+
+  it('creates an assembly area assignment with only the area id set', async () => {
+    await openAssignments()
+    await userEvent.selectOptions(screen.getByTestId('calendar-assignment-scope'), 'assembly_area')
+    await fillCommonFields('Line 1 days')
+    await userEvent.selectOptions(screen.getByTestId('calendar-assignment-area'), AREA_ID)
+    await userEvent.click(screen.getByRole('button', { name: 'Create assignment' }))
+
+    await waitFor(() => {
+      expect(assignmentBodies).toHaveLength(1)
+    })
+    expect(assignmentBodies[0]).toMatchObject({
+      department: null,
+      assembly_area: AREA_ID,
+      workstation: null,
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-assignments-table')).toBeInTheDocument()
+    })
+    const table = screen.getByTestId('calendar-assignments-table')
+    expect(within(table).getByText('AR-1 — Line 1')).toBeInTheDocument()
+    expect(within(table).queryByText('Whole site')).not.toBeInTheDocument()
+  })
+
+  it('creates a workstation assignment with only the workstation id set', async () => {
+    await openAssignments()
+    await userEvent.selectOptions(screen.getByTestId('calendar-assignment-scope'), 'workstation')
+    await fillCommonFields('Bench days')
+    await userEvent.selectOptions(screen.getByTestId('calendar-assignment-workstation'), STATION_ID)
+    await userEvent.click(screen.getByRole('button', { name: 'Create assignment' }))
+
+    await waitFor(() => {
+      expect(assignmentBodies).toHaveLength(1)
+    })
+    expect(assignmentBodies[0]).toMatchObject({
+      department: null,
+      assembly_area: null,
+      workstation: STATION_ID,
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-assignments-table')).toBeInTheDocument()
+    })
+    const table = screen.getByTestId('calendar-assignments-table')
+    expect(within(table).getByText('ST-01 — Bench 1')).toBeInTheDocument()
+  })
+
+  it('keeps the selected scope when the shift is chosen before the scope', async () => {
+    await openAssignments()
+    await fillCommonFields('Area pick order')
+    await userEvent.selectOptions(screen.getByTestId('calendar-assignment-scope'), 'assembly_area')
+    await userEvent.selectOptions(screen.getByTestId('calendar-assignment-area'), AREA_ID)
+    await userEvent.click(screen.getByRole('button', { name: 'Create assignment' }))
+
+    await waitFor(() => {
+      expect(assignmentBodies).toHaveLength(1)
+    })
+    expect(assignmentBodies[0].assembly_area).toBe(AREA_ID)
+    expect(assignmentBodies[0].department).toBeNull()
+  })
+
+  it('explains that a workstation with no assembly area inherits nothing', async () => {
+    await openAssignments()
+    const hints = screen.getAllByText(/A workstation with no assembly area does not inherit/)
+    expect(hints.length).toBeGreaterThan(0)
   })
 })

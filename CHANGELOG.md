@@ -11,6 +11,14 @@ described below.
 
 ### Added
 
+- **Shift assignments for a department or an assembly area.** The Shift calendar
+  Assignments tab now has a Scope choice on New assignment: whole site, one
+  department, one assembly area, or one workstation. Before, the form could only
+  cover the whole site or a single workstation, so an administrator had to add
+  one assignment per workstation. The assignments table names the department or
+  assembly area a row covers, and the help text notes that a workstation with no
+  assembly area does not inherit a department or area assignment. Whole-site and
+  workstation assignments behave as before.
 - Andon TV department and zone views. A saved view can now cover any mix of whole
   departments and single zones (assembly areas), filtered on the server, so a
   shop-floor screen can show one department or zone from its own kiosk URL
