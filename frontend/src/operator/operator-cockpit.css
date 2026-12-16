@@ -1826,6 +1826,34 @@
   }
 }
 
+/* The shortest band that still holds the two columns (a 1280x720 laptop with
+   browser chrome and a taskbar). Tighten gaps and the footer only: the action
+   buttons keep their 44px touch size, and the hour-by-hour list keeps another
+   row before it has to scroll. */
+@media (min-width: 1100px) and (min-height: 560px) and (max-height: 639px) {
+  .op-cockpit-actions {
+    gap: 3px;
+  }
+
+  .op-cockpit-action-grid,
+  .op-cockpit-quality-row {
+    gap: 4px;
+  }
+
+  .op-cockpit-right {
+    gap: 5px;
+    padding: 7px;
+  }
+
+  .op-cockpit-footer-actions .btn {
+    min-block-size: 30px;
+  }
+
+  .op-cockpit-audit {
+    margin-top: 2px;
+  }
+}
+
 /* Phones (~400px Android): four OEE tiles side by side leave each tile too
    narrow, so the figures (e.g. 146.4%) and labels (PERFORMANCE) spill past
    the tile edges. Use a 2x2 grid and let labels and captions wrap. Desktop

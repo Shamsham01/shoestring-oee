@@ -123,6 +123,15 @@ describe('operator responsive scroll CSS', () => {
     expect(shortDesktop).toMatch(/\.op-cockpit-eta-track[\s\S]*height:\s*30px/)
     // Compacting must not collapse the two columns back into one.
     expect(shortDesktop).not.toMatch(/\.op-cockpit-body[\s\S]*grid-template-columns:\s*1fr/)
+
+    // The shortest band tightens gaps only; the action buttons keep their 44px
+    // touch size from the block above (only the small footer buttons shrink).
+    const shortest = mediaBlocks(
+      cockpitCss,
+      '@media (min-width: 1100px) and (min-height: 560px) and (max-height: 639px)',
+    ).join('\n')
+    expect(shortest).toMatch(/\.op-cockpit-actions[\s\S]*gap:\s*3px/)
+    expect(shortest).not.toMatch(/\.op-cockpit-btn-[a-z-]+[^{]*\{[^}]*min-block-size/)
   })
 
   it('keeps the four workstation KPI cards in a row down to 900px', () => {
