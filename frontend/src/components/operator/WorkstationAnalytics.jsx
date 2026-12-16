@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
@@ -218,8 +219,11 @@ function recentNumber(value) {
 }
 
 export default function WorkstationAnalytics({
-  workstationId, stationName, stationCode, jobs = [], canReview = false, jobId = null,
+  workstationId, stationName, stationCode, canReview = false, jobId = null,
 }) {
+  // The page's single date control. It is the shift timeline's day navigator, so
+  // the day lives here and both the timeline and the job list read it.
+  const [day, setDay] = useState(null)
   const overview = useQuery({
     queryKey: ['workstation-analytics', workstationId],
     queryFn: ({ signal }) => api.dashboardOverview({ period: 'today' }, signal),
@@ -249,6 +253,12 @@ export default function WorkstationAnalytics({
     queryFn: ({ signal }) => api.operatorPanel(jobId, workstationId, 'shift', signal),
     enabled: Boolean(workstationId) && Boolean(jobId),
   })
+  // An empty date asks for the site's today, which is the day the page opens on.
+  const dayRow = useQuery({
+    queryKey: ['workstation-analytics', 'day-jobs', workstationId, day],
+    queryFn: ({ signal }) => api.workstationDayJobs(workstationId, day, signal),
+    enabled: Boolean(workstationId),
+  })
 
   const station = (overview.data?.workstations || []).find((row) => row.id === workstationId)
   const reasons = downtime.error ? [] : downtimeRows(downtime.data?.by_reason)
@@ -256,6 +266,8 @@ export default function WorkstationAnalytics({
   const todaySplit = timeBreakdown(station?.availability, 'Today')
   const split = todaySplit || (!shift.isError ? shiftTimeBreakdown(shift.data?.bars) : null)
   const hours = shift.isError ? null : shiftHourChart(shift.data?.hourly)
+  const dayJobs = dayRow.data?.jobs || []
+  const dayShown = dayRow.data?.date || day || ''
 
   return (
     <div className="ws-analytics" data-testid="workstation-analytics">
@@ -290,7 +302,12 @@ export default function WorkstationAnalytics({
         })}
       </div>
       <TimeBreakdown split={split} />
-      <ShiftTimeline workstationId={workstationId} operatorOnly={!canReview} />
+      <ShiftTimeline
+        workstationId={workstationId}
+        operatorOnly={!canReview}
+        day={day}
+        onDayChange={setDay}
+      />
       <HourChart chart={hours} />
       <div className="ws-analytics-grid">
         <ParetoList
@@ -316,16 +333,16 @@ export default function WorkstationAnalytics({
             empty=""
           />
         )}
-        <section className="ws-jobs" aria-labelledby="ws-recent-jobs">
-          <h3 id="ws-recent-jobs">Jobs at this workstation</h3>
+        <section className="ws-jobs" aria-labelledby="ws-day-jobs">
+          <h3 id="ws-day-jobs">Jobs on this day</h3>
           <p className="ws-jobs-note">
-            Open and completed work at this workstation, including earlier days.
-            This list is not limited to today.
+            Jobs that ran on this day, or were on this workstation&apos;s schedule for it.
+            Follow the day control in the shift timeline to see another day.
           </p>
           <div className="ws-jobs-scroll">
             <table>
               <caption className="visually-hidden">
-                Jobs at this workstation, including earlier days
+                {dayShown ? `Jobs on ${dayShown}` : 'Jobs on this day'}
               </caption>
               <thead>
                 <tr>
@@ -337,10 +354,16 @@ export default function WorkstationAnalytics({
                 </tr>
               </thead>
               <tbody>
-                {jobs.length === 0 && (
-                  <tr><td colSpan={5}>No recent jobs for this workstation.</td></tr>
+                {dayRow.isPending && (
+                  <tr><td colSpan={5}>Loading jobs for this day.</td></tr>
                 )}
-                {jobs.map((job) => (
+                {dayRow.error && (
+                  <tr><td colSpan={5}><ErrorAlert error={dayRow.error} onRetry={() => dayRow.refetch()} /></td></tr>
+                )}
+                {!dayRow.isPending && !dayRow.error && dayJobs.length === 0 && (
+                  <tr><td colSpan={5}>No jobs ran or were scheduled on this day.</td></tr>
+                )}
+                {dayJobs.map((job) => (
                   <tr key={job.id}>
                     <td className="ss-mono">{job.job_number}</td>
                     <td><StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge></td>

@@ -674,6 +674,28 @@ describe('operator screen', () => {
           }],
         })
       }
+      if (pathname === '/api/v1/oee/workstations/st-1/timeline/') {
+        const date = parsed.searchParams.get('date') || '2026-12-09'
+        return json(200, {
+          date,
+          calendar_status: 'ok',
+          window: { start: `${date}T00:00:00.000Z`, end: `${date}T23:59:59.000Z` },
+          shifts: [],
+          segments: [],
+          markers: [],
+          gaps: [],
+          totals: {},
+        })
+      }
+      if (pathname === '/api/v1/oee/workstations/st-1/jobs/') {
+        const date = parsed.searchParams.get('date') || '2026-12-09'
+        const rows = world.dayJobs?.[date] || []
+        return json(200, {
+          date,
+          rule: 'A job is listed when it had a production session on this day.',
+          jobs: rows,
+        })
+      }
       if (pathname === '/api/v1/interruptions/summary/') {
         return json(200, world.interruptionSummary || {
           by_reason: [{
@@ -1012,6 +1034,28 @@ describe('operator screen', () => {
         { reason: 'r5', name: 'Assembly defect', disposition: 'REWORK_REQUIRED', quantity: 4 },
       ],
     }
+    // The 9th holds today's job; the 8th holds one from the day before.
+    world.dayJobs = {
+      '2026-12-09': [
+        {
+          id: 'job-1', job_number: 'J-100', status: 'IN_PROGRESS',
+          current_session_status: 'ACTIVE', operation_name: 'Assemble',
+          planned_quantity: 40, current_planned_quantity: 40, processed_total: 12,
+        },
+        {
+          id: 'job-2', job_number: 'J-200', status: 'NOT_STARTED',
+          current_session_status: null, operation_name: 'Assemble',
+          planned_quantity: 25, current_planned_quantity: 25, processed_total: 0,
+        },
+      ],
+      '2026-12-08': [
+        {
+          id: 'job-old', job_number: 'J-999', status: 'COMPLETED',
+          current_session_status: null, operation_name: 'Assemble',
+          planned_quantity: 10, current_planned_quantity: 10, processed_total: 10,
+        },
+      ],
+    }
     world.operatorPanel = {
       shift: {
         hourly: [
@@ -1089,12 +1133,18 @@ describe('operator screen', () => {
       'Fit issue',
     ])
 
-    const jobs = screen.getByRole('table', {
-      name: 'Jobs at this workstation, including earlier days',
-    })
+    const jobs = await screen.findByRole('table', { name: 'Jobs on 2026-12-09' })
     expect(within(jobs).getByText('Running')).toBeInTheDocument()
+    expect(within(jobs).getByText('J-200')).toBeInTheDocument()
+    expect(within(jobs).queryByText('J-999')).not.toBeInTheDocument()
     expect(within(jobs).getByRole('columnheader', { name: 'Planned' })).toBeInTheDocument()
     expect(within(jobs).getByRole('columnheader', { name: 'Processed' })).toBeInTheDocument()
+
+    // The list follows the page's date control, so the previous day shows that day.
+    await user.click(screen.getByRole('button', { name: 'Previous day' }))
+    const earlier = await screen.findByRole('table', { name: 'Jobs on 2026-12-08' })
+    expect(within(earlier).getByText('J-999')).toBeInTheDocument()
+    expect(within(earlier).queryByText('J-100')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Live Cockpit' }))
     expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
