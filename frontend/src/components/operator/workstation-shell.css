@@ -471,6 +471,12 @@
   padding: 0.55rem 0.7rem;
 }
 
+.ws-jobs-note {
+  margin: 0.15rem 0 0.35rem;
+  color: var(--ss-text-secondary);
+  font-size: 0.75rem;
+}
+
 .ws-bars {
   min-height: 0;
   overflow: visible;

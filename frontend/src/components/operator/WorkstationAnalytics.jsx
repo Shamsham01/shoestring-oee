@@ -225,15 +225,24 @@ export default function WorkstationAnalytics({
     queryFn: ({ signal }) => api.dashboardOverview({ period: 'today' }, signal),
     enabled: Boolean(workstationId),
   })
+  // The loss breakdowns are labelled "today", so they must be asked for today.
+  // Without a window the summaries return every recorded pause and scrap.
+  const todayFrom = overview.data?.period?.start || null
+  const todayTo = overview.data?.period?.end || null
+  const lossWindow = todayFrom && todayTo ? { date_from: todayFrom, date_to: todayTo } : null
   const downtime = useQuery({
-    queryKey: ['workstation-analytics', 'downtime', workstationId],
-    queryFn: ({ signal }) => api.interruptionSummary({ workstation: workstationId }, signal),
-    enabled: Boolean(workstationId),
+    queryKey: ['workstation-analytics', 'downtime', workstationId, todayFrom, todayTo],
+    queryFn: ({ signal }) => api.interruptionSummary(
+      { workstation: workstationId, ...lossWindow }, signal,
+    ),
+    enabled: Boolean(workstationId) && Boolean(lossWindow),
   })
   const scrap = useQuery({
-    queryKey: ['workstation-analytics', 'scrap', workstationId],
-    queryFn: ({ signal }) => api.qualitySummary({ workstation: workstationId }, signal),
-    enabled: Boolean(workstationId) && canReview,
+    queryKey: ['workstation-analytics', 'scrap', workstationId, todayFrom, todayTo],
+    queryFn: ({ signal }) => api.qualitySummary(
+      { workstation: workstationId, ...lossWindow }, signal,
+    ),
+    enabled: Boolean(workstationId) && Boolean(canReview) && Boolean(lossWindow),
   })
   const shift = useQuery({
     queryKey: ['workstation-analytics', 'shift-hours', workstationId, jobId],
@@ -308,10 +317,16 @@ export default function WorkstationAnalytics({
           />
         )}
         <section className="ws-jobs" aria-labelledby="ws-recent-jobs">
-          <h3 id="ws-recent-jobs">Recent jobs</h3>
+          <h3 id="ws-recent-jobs">Jobs at this workstation</h3>
+          <p className="ws-jobs-note">
+            Open and completed work at this workstation, including earlier days.
+            This list is not limited to today.
+          </p>
           <div className="ws-jobs-scroll">
             <table>
-              <caption className="visually-hidden">Recent jobs at this workstation</caption>
+              <caption className="visually-hidden">
+                Jobs at this workstation, including earlier days
+              </caption>
               <thead>
                 <tr>
                   <th scope="col">Job</th>

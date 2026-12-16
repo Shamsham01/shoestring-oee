@@ -157,8 +157,10 @@ export default function HourByHourBoard({ hours, unit = 'pcs', now = Date.now() 
             )}
             {row.scrap > 0 && (
               <span className="op-hour-loss op-hour-loss-scrap" title={scrapTitle(row.scrap)}>
-                {row.scrap}s
-                <span className="visually-hidden"> scrap</span>
+                {row.scrap} scrap
+                <span className="visually-hidden">
+                  {row.scrap === 1 ? ' piece' : ' pieces'}
+                </span>
               </span>
             )}
           </li>

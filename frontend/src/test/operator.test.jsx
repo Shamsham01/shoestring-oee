@@ -160,6 +160,7 @@ function renderApp(path) {
 describe('operator screen', () => {
   let world
   let posts
+  let gets
   let failNext
   let currentUser
   const originalNow = clock.now
@@ -173,6 +174,7 @@ describe('operator screen', () => {
     clock.now = () => new Date(stamps[Math.min(tick++, stamps.length - 1)])
     currentUser = OPERATOR
     posts = []
+    gets = []
     failNext = null
     const first = job()
     const second = job({ id: 'job-2', job_number: 'J-200', status: 'NOT_STARTED' })
@@ -234,6 +236,9 @@ describe('operator screen', () => {
       }
       const parsed = new URL(path, 'http://test')
       const pathname = parsed.pathname
+      if (!options.method || options.method === 'GET') {
+        gets.push({ pathname, search: parsed.search })
+      }
       if (pathname === '/api/v1/stations/') return json(200, page([world.station]))
       if (pathname === '/api/v1/stations/st-1/') return json(200, world.station)
       if (pathname === '/api/v1/jobs/') {
@@ -651,6 +656,13 @@ describe('operator screen', () => {
           available: true, numerator, denominator,
         })
         return json(200, {
+          period: world.overviewPeriod || {
+            key: 'today',
+            label: 'Today',
+            start: '2026-12-09T00:00:00.000Z',
+            end: '2026-12-09T23:59:59.000Z',
+            time_zone: 'UTC',
+          },
           workstations: world.overviewWorkstations || [{
             id: 'st-1',
             name: 'Bench 1',
@@ -1061,6 +1073,15 @@ describe('operator screen', () => {
       'Wrong component',
       'Surface scratch',
     ])
+
+    // The loss cards say "today", so the reads behind them must be limited to today.
+    for (const endpoint of ['/api/v1/interruptions/summary/', '/api/v1/quality/summary/']) {
+      const call = gets.filter((row) => row.pathname === endpoint).at(-1)
+      expect(call, endpoint).toBeTruthy()
+      const search = new URLSearchParams(call.search)
+      expect(new Date(search.get('date_from')).toISOString(), endpoint).toBe('2026-12-09T00:00:00.000Z')
+      expect(new Date(search.get('date_to')).toISOString(), endpoint).toBe('2026-12-09T23:59:59.000Z')
+    }
     expect(scrap).not.toHaveTextContent('Assembly defect')
     const rework = screen.getByTestId('ws-rework')
     expect([...rework.querySelectorAll('.ws-bar-label')].map((node) => node.textContent)).toEqual([
@@ -1068,7 +1089,9 @@ describe('operator screen', () => {
       'Fit issue',
     ])
 
-    const jobs = screen.getByRole('table', { name: 'Recent jobs at this workstation' })
+    const jobs = screen.getByRole('table', {
+      name: 'Jobs at this workstation, including earlier days',
+    })
     expect(within(jobs).getByText('Running')).toBeInTheDocument()
     expect(within(jobs).getByRole('columnheader', { name: 'Planned' })).toBeInTheDocument()
     expect(within(jobs).getByRole('columnheader', { name: 'Processed' })).toBeInTheDocument()
