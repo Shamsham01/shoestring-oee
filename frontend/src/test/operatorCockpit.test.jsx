@@ -302,6 +302,51 @@ describe('computeRaceMetrics', () => {
     expect(card).toHaveTextContent('2 scrap')
   })
 
+  // Owner report, 16 Dec 2026: the Job progress card said 33 good while the
+  // audit line beside Suspend/Complete said 28 good, and the gap equalled the
+  // rework count. Both were right about different things: the card counts parts
+  // accepted toward the plan (rework-accepted parts included), the audit line is
+  // the quality ledger (first-pass good). The ledger line now says so.
+  it('distinguishes plan progress good from the ledger first-pass good', () => {
+    const panel = performancePanel()
+    panel.performance.progress = { done: 33, planned: 55, remaining: 22 }
+    panel.bars.quality = { processed: 36, good: 33, rework: 5, scrap: 3 }
+    renderCockpit({
+      performancePanel: panel,
+      job: baseJob({
+        planned_quantity: 55,
+        current_planned_quantity: 55,
+        processed_total: 36,
+        good_total: 33,
+      }),
+      quality: {
+        processed: 36,
+        first_pass_good: 28,
+        first_pass_scrap: 3,
+        rework_required: 5,
+        rework_scrap: 0,
+        rework_accepted: 5,
+        scrap: 3,
+        quality_definition: 'GOOD_BY_DEFAULT_V1',
+      },
+    })
+    const card = screen.getByTestId('cockpit-progress')
+    expect(card).toHaveTextContent('33 pcs / 55 pcs')
+    expect(card).toHaveTextContent('60%')
+    expect(card).toHaveTextContent('33 good')
+    expect(card).toHaveTextContent('3 scrap')
+    expect(card).toHaveTextContent('5 rework')
+
+    const audit = screen.getByText(/^Logged:/)
+    expect(audit).toHaveTextContent(
+      'Logged: 28 first-pass good · 3 scrap · 5 rework · 0m run',
+    )
+    // The ledger reconciles with processed; the card's good count does not,
+    // because the reworked parts are inside it.
+    expect(28 + 3 + 5).toBe(36)
+    expect(audit).not.toHaveTextContent('33 good')
+  })
+
   it('computes actual progress percentage from job output', () => {
     const race = computeRaceMetrics({
       progress: { done: 100, planned: 150, remaining: 50 },

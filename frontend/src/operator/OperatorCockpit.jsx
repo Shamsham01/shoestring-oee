@@ -399,7 +399,18 @@ export default function OperatorCockpit({
     if (shiftProps?.notice) setShiftToastDismissed(false)
   }, [shiftProps?.notice])
   const runMinutes = totals ? Math.floor(totals.net / 60) : 0
-  const goodLogged = quality?.first_pass_good ?? goodQty
+  // Two different counts sit close together here. The Job progress card counts
+  // parts toward the plan: scrap is deducted, but a part that needed rework is
+  // not lost -- it counts once it is accepted, and under Good by Default it
+  // counts until it is scrapped. The quality account's first-pass good leaves
+  // every reworked part out, so first-pass good + scrap + rework reconciles with
+  // processed. The audit line is that ledger, so it is labelled for what it
+  // counts instead of repeating the card's word "good".
+  const firstPassGood = Number.isInteger(quality?.first_pass_good) ? quality.first_pass_good : null
+  const goodLogged = firstPassGood ?? goodQty
+  const goodLoggedLabel = firstPassGood == null
+    ? 'good'
+    : (goodByDefault(quality) ? 'first-pass good' : 'first-pass accepted')
   const scrapLogged = (quality?.first_pass_scrap || 0) + (quality?.rework_scrap || 0)
   const reworkLogged = quality?.rework_required || pareto?.rework_quantity || 0
 
@@ -557,7 +568,12 @@ export default function OperatorCockpit({
               <p className="op-cockpit-progress-meta tabular-nums">
                 Planned {planned} · Remaining {remaining}
                 <span className="op-cockpit-legend">
-                  <span className="op-cockpit-legend-good">{goodQty} good</span>
+                  <span
+                    className="op-cockpit-legend-good"
+                    title="Parts that count toward the plan. Scrap does not count. A part that needed rework counts once it is accepted (under Good by Default, until it is scrapped)."
+                  >
+                    {goodQty} good
+                  </span>
                   <span className="op-cockpit-legend-scrap">{scrapQty} scrap</span>
                   {reworkQty > 0 && (
                     <span className="op-cockpit-legend-rework">{reworkQty} rework</span>
@@ -787,8 +803,11 @@ export default function OperatorCockpit({
               <Button type="button" variant="outline-success" aria-label="Complete job" onClick={onComplete} disabled={blocked || mode === 'suspended'}>Complete</Button>
               <Button type="button" variant="outline-secondary" aria-label="Switch job" onClick={onSwitch} disabled={blocked}>Switch job</Button>
             </div>
-            <p className="op-cockpit-audit tabular-nums">
-              Logged: {goodLogged} good · {scrapLogged} scrap · {reworkLogged} rework · {runMinutes}m run
+            <p
+              className="op-cockpit-audit tabular-nums"
+              title="Quality ledger for this job: first-pass good, scrap and rework as recorded on the Quality tab. A part accepted after rework counts in Job progress, not in first-pass good."
+            >
+              Logged: {goodLogged} {goodLoggedLabel} · {scrapLogged} scrap · {reworkLogged} rework · {runMinutes}m run
             </p>
           </footer>
         </aside>
