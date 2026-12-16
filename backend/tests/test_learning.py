@@ -30,6 +30,7 @@ from apps.standards.models import (
 )
 from apps.standards.reads import job_status, review_board
 from apps.standards.services import approve_proposal, end_rework_time, start_rework_time
+from apps.standards.validity import valid_count
 from engines import learning as learning_engine
 
 from .test_production_api import login, post
@@ -517,3 +518,95 @@ def test_learning_api_is_for_production_users_and_approval_is_manual(
     login(api_client, actor.user)
     denied = post(api_client, f"/api/v1/learning/proposals/{uuid.uuid4()}/approve/", {})
     assert denied.status_code == 403
+
+
+@pytest.mark.django_db
+def test_an_approved_target_survives_a_handover_to_another_admin(
+        job, station, make_user):
+    """A target is learned once. It belongs to product, operation, and area.
+
+    Admin A establishes it. Admin B signs in, claims the same shift, and joins
+    the job. Admin A comes back. The approved target keeps applying throughout,
+    and B's output is recorded as production rather than as a new target.
+    """
+    from apps.oee.assemble import job_run
+    from apps.participation.services import join_job, start_shift, suggest_shift
+
+    now = timezone.now()
+    shift_at = now - timedelta(seconds=1500)
+    _calendar(job.site)
+    _plan(job, 25)
+    admin_a = Actor(make_user("learn-admin-a", "administrator"))
+    admin_b = Actor(make_user("learn-admin-b", "administrator"))
+    suggested = suggest_shift(workstation=station, at=shift_at)
+    assert suggested["status"] == "ok"
+    shift_id = suggested["shift"]["id"]
+
+    start_shift(operator=admin_a.user, workstation=station, shift_id=shift_id, at=shift_at)
+    session_at = shift_at + timedelta(seconds=20)
+    session = _begin(admin_a, job, station, session_at, now)
+    join_job(operator=admin_a.user, job=job, workstation=station,
+             at=session_at + timedelta(seconds=5))
+    for index in range(10):
+        _quantity(admin_a, session, 1, shift_at + timedelta(seconds=60 * (index + 1)), now)
+    version = StandardVersion.objects.get()
+    assert version.policy == "AUTO"
+    assert job_status(job)["learning_mode"] is False
+    assert job_run(job.id)["performance"]["available"] is True
+
+    # B claims the same shift at the same workstation and joins the job, so two
+    # admins are on the job and the staffing label changes from ONE to TWO_OR_MORE.
+    claim_at = shift_at + timedelta(seconds=660)
+    start_shift(operator=admin_b.user, workstation=station, shift_id=shift_id, at=claim_at)
+    join_job(operator=admin_b.user, job=job, workstation=station, at=claim_at)
+    during = job_status(job)
+    assert during["staffing_arrangement"] == "TWO_OR_MORE"
+    assert during["learning_mode"] is False
+
+    # B records output. It counts as production against the approved target.
+    _quantity(admin_b, session, 1, claim_at + timedelta(seconds=60), now)
+    after_b = job_run(job.id)
+    assert after_b["performance"]["available"] is True
+    assert after_b["performance"]["reason"] is None
+    assert after_b["oee"]["available"] is True
+
+    # A comes back. Nothing was reset, and only one target exists for the scope.
+    assert job_status(job)["learning_mode"] is False
+    assert StandardVersion.objects.filter(version_number=1).count() == 1
+    assert StandardVersion.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_a_second_crew_label_does_not_mint_a_second_initial_target(job, station, make_user):
+    """Ten more observations under a different crew size stay on the manual path.
+
+    The first approved target is the target for the scope. A new staffing label
+    proposes a recalibration for a supervisor and never auto-approves itself.
+    """
+    now = timezone.now()
+    shift_at = now - timedelta(seconds=1500)
+    _calendar(job.site)
+    _plan(job, 40)
+    first = Actor(make_user("learn-crew-a", "administrator"))
+    second = Actor(make_user("learn-crew-b", "administrator"))
+    _staff(job, first.user, station, shift_at)
+    session = _begin(first, job, station, shift_at + timedelta(seconds=20), now)
+    for index in range(10):
+        _quantity(first, session, 1, shift_at + timedelta(seconds=60 * (index + 1)), now)
+    assert StandardVersion.objects.count() == 1
+
+    # A second operator joins, so the label becomes TWO_OR_MORE, and ten more
+    # valid observations arrive under that label.
+    join_at = shift_at + timedelta(seconds=660)
+    _staff(job, second.user, station, join_at)
+    # The confirmation that straddles the join is flagged mixed_staffing, so one
+    # extra unit keeps eleven confirmations and ten valid ones for the new label.
+    for index in range(11):
+        _quantity(
+            first, session, 1, join_at + timedelta(seconds=60 * (index + 1)), now)
+
+    assert valid_count(
+        job.product_id, job.operation_id, job.cell_id, "TWO_OR_MORE") >= 10
+    assert StandardVersion.objects.count() == 1
+    assert StandardVersion.objects.filter(version_number=1).count() == 1
+    assert job_status(job)["learning_mode"] is False

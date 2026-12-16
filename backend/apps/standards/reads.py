@@ -28,7 +28,8 @@ def job_status(job: ProductionJob) -> dict:
         cell_id = job.cell_id
     staffing = _current_staffing(job)
     count = valid_count(job.product_id, job.operation_id, cell_id, staffing)
-    approved = _approved(job.product_id, job.operation_id, cell_id, staffing)
+    approved = _approved(
+        job.product_id, job.operation_id, cell_id, staffing, fallback_staffing=True)
     open_rework = False
     rework_started_at = None
     if session is not None:
@@ -204,11 +205,20 @@ def _standard_row(product_id, operation_id, cell_id, staffing) -> dict:
     }
 
 
-def _approved(product_id, operation_id, cell_id, staffing):
-    return (StandardVersion.objects.filter(
-        product_id=product_id, operation_id=operation_id, cell_id=cell_id,
-        staffing_arrangement=staffing,
-    ).order_by("-version_number").first())
+def _approved(product_id, operation_id, cell_id, staffing, *, fallback_staffing=False):
+    """The newest approved version for a scope.
+
+    ``fallback_staffing`` is for a running job: the staffing label comes from who
+    is signed in, so a handover must not hide an approved target. A review-board
+    row is already one exact key, so there it stays exact.
+    """
+
+    versions = StandardVersion.objects.filter(
+        product_id=product_id, operation_id=operation_id, cell_id=cell_id)
+    exact = versions.filter(staffing_arrangement=staffing).order_by("-version_number").first()
+    if exact is not None or not fallback_staffing:
+        return exact
+    return versions.order_by("-version_number").first()
 
 
 def _current_staffing(job) -> str:

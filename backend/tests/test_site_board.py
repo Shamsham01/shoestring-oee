@@ -120,9 +120,10 @@ def test_home_board_keeps_oee_and_adds_pace_profit_and_manning(
     assert efficiency["available"] is True
     assert efficiency["denominator"] == 1500
     assert efficiency["numerator"] > 0
-    # One operator is staffing ONE. The approved standard is UNSTAFFED, so the
-    # engine withholds the hour target instead of inventing a second formula.
+    # One operator is staffing ONE and the approved standard was approved while
+    # nobody was signed in. The target belongs to the product, operation, and
+    # area, so a crew-size label does not withhold it.
     staffed_hour = _point(staffed["hourly"], "10:00")
     assert staffed_hour["good"] == 7
-    assert staffed_hour["status"] == "learning"
-    assert staffed_hour["target"] is None
+    assert staffed_hour["status"] == "below"
+    assert staffed_hour["target"] == 13
