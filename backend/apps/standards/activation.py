@@ -187,10 +187,15 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
 
 
 def try_auto_activate_initial_standard(*, product_id, operation_id, cell_id, staffing) -> None:
-    """Activate the open proposal when this scope has no approved version yet."""
+    """Activate the open proposal when this scope has no approved version yet.
+
+    The scope is the product, operation, and assembly area. Staffing is a label
+    on who was signed in, so a second crew size does not make a second initial
+    target: the first approved target keeps applying until a supervisor
+    recalibrates it on the manual path.
+    """
     if StandardVersion.objects.filter(
-            product_id=product_id, operation_id=operation_id, cell_id=cell_id,
-            staffing_arrangement=staffing).exists():
+            product_id=product_id, operation_id=operation_id, cell_id=cell_id).exists():
         return
     proposal = ProposedStandard.objects.filter(
         product_id=product_id, operation_id=operation_id, cell_id=cell_id,
