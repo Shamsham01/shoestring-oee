@@ -242,6 +242,9 @@ export const api = {
   workstationTimeline: (workstation, date, signal) => request(
     query(`/oee/workstations/${workstation}/timeline/`, date ? { date } : {}), { signal },
   ),
+  workstationDayJobs: (workstation, date, signal) => request(
+    query(`/oee/workstations/${workstation}/jobs/`, date ? { date } : {}), { signal },
+  ),
   notifications: (signal) => request('/notifications/', { signal }),
   readNotification: (id) => request(`/notifications/${id}/read/`, { method: 'POST' }),
   readAllNotifications: () => request('/notifications/read-all/', { method: 'POST' }),

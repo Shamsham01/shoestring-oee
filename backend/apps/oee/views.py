@@ -14,6 +14,7 @@ from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.oee.assemble import job_run, workstation_period
 from apps.oee.dashboard import PERIODS, _site, charts, home, live
+from apps.oee.day_jobs import day_jobs
 from apps.oee.filters import (
     CHART_QUERY_FIELDS,
     HOME_QUERY_FIELDS,
@@ -60,6 +61,14 @@ class WorkstationTimelineView(_Read):
         station = get_station(station_id)
         day = parse_day(request.query_params.get("date"), station)
         return Response(workstation_timeline(station.id, day))
+
+
+class WorkstationDayJobsView(_Read):
+    """The jobs that belong to one site-local day at this workstation."""
+
+    def get(self, request, station_id):
+        _known(request, {"date"})
+        return Response(day_jobs(station_id, request.query_params.get("date")))
 
 
 class UnexplainedIdleView(_Read):

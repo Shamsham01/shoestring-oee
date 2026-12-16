@@ -99,16 +99,16 @@ def get_station(station_id):
     return station
 
 
-def workstation_timeline(station_id, day: date, *, now=None,
-                         idle_threshold_minutes: int | None = None) -> dict:
-    station = get_station(station_id)
-    as_of = now or timezone.now()
-    zone = ZoneInfo(station.site.time_zone)
-    threshold = (threshold_minutes(station) if idle_threshold_minutes is None
-                 else int(idle_threshold_minutes))
+def day_window(station, day: date, zone) -> tuple:
+    """The window one site-local day covers, plus its calendar and shift runs.
+
+    A shift that started the day before belongs to this day, so the window can
+    start before midnight. The timeline and the day's job list both use this, so
+    they cannot disagree about which day a job ran on.
+    """
+
     day_start = datetime.combine(day, time(0), tzinfo=zone).astimezone(UTC)
     day_end = datetime.combine(day + timedelta(days=1), time(0), tzinfo=zone).astimezone(UTC)
-
     status, calendar = _calendar(station, day_start, day_end, day_start - _LOOKAHEAD,
                                  day_end + _LOOKAHEAD)
     runs = _shift_runs(calendar, zone)
@@ -119,6 +119,17 @@ def workstation_timeline(station_id, day: date, *, now=None,
     window_end = max([day_end, *[row["end"] for row in shifts]])
     calendar = [row for row in calendar if row["end"] > window_start
                 and row["start"] < window_end]
+    return window_start, window_end, status, shifts, calendar
+
+
+def workstation_timeline(station_id, day: date, *, now=None,
+                         idle_threshold_minutes: int | None = None) -> dict:
+    station = get_station(station_id)
+    as_of = now or timezone.now()
+    zone = ZoneInfo(station.site.time_zone)
+    threshold = (threshold_minutes(station) if idle_threshold_minutes is None
+                 else int(idle_threshold_minutes))
+    window_start, window_end, status, shifts, calendar = day_window(station, day, zone)
 
     sessions = list(
         ProductionSession.objects.filter(station=station, started_at__lt=window_end)

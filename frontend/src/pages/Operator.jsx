@@ -1106,7 +1106,6 @@ export default function Operator() {
                     workstationId={station.id}
                     stationName={stationName}
                     stationCode={stationCode}
-                    jobs={recentJobs}
                     canReview={canConfigure}
                     jobId={selectedId || detail?.current_session?.job || recentJobs[0]?.id || null}
                   />

@@ -160,6 +160,7 @@ function renderApp(path) {
 describe('operator screen', () => {
   let world
   let posts
+  let gets
   let failNext
   let currentUser
   const originalNow = clock.now
@@ -173,6 +174,7 @@ describe('operator screen', () => {
     clock.now = () => new Date(stamps[Math.min(tick++, stamps.length - 1)])
     currentUser = OPERATOR
     posts = []
+    gets = []
     failNext = null
     const first = job()
     const second = job({ id: 'job-2', job_number: 'J-200', status: 'NOT_STARTED' })
@@ -234,6 +236,9 @@ describe('operator screen', () => {
       }
       const parsed = new URL(path, 'http://test')
       const pathname = parsed.pathname
+      if (!options.method || options.method === 'GET') {
+        gets.push({ pathname, search: parsed.search })
+      }
       if (pathname === '/api/v1/stations/') return json(200, page([world.station]))
       if (pathname === '/api/v1/stations/st-1/') return json(200, world.station)
       if (pathname === '/api/v1/jobs/') {
@@ -651,6 +656,13 @@ describe('operator screen', () => {
           available: true, numerator, denominator,
         })
         return json(200, {
+          period: world.overviewPeriod || {
+            key: 'today',
+            label: 'Today',
+            start: '2026-12-09T00:00:00.000Z',
+            end: '2026-12-09T23:59:59.000Z',
+            time_zone: 'UTC',
+          },
           workstations: world.overviewWorkstations || [{
             id: 'st-1',
             name: 'Bench 1',
@@ -660,6 +672,28 @@ describe('operator screen', () => {
             performance: factor(4, 5),
             quality: factor(95, 100),
           }],
+        })
+      }
+      if (pathname === '/api/v1/oee/workstations/st-1/timeline/') {
+        const date = parsed.searchParams.get('date') || '2026-12-09'
+        return json(200, {
+          date,
+          calendar_status: 'ok',
+          window: { start: `${date}T00:00:00.000Z`, end: `${date}T23:59:59.000Z` },
+          shifts: [],
+          segments: [],
+          markers: [],
+          gaps: [],
+          totals: {},
+        })
+      }
+      if (pathname === '/api/v1/oee/workstations/st-1/jobs/') {
+        const date = parsed.searchParams.get('date') || '2026-12-09'
+        const rows = world.dayJobs?.[date] || []
+        return json(200, {
+          date,
+          rule: 'A job is listed when it had a production session on this day.',
+          jobs: rows,
         })
       }
       if (pathname === '/api/v1/interruptions/summary/') {
@@ -1000,6 +1034,28 @@ describe('operator screen', () => {
         { reason: 'r5', name: 'Assembly defect', disposition: 'REWORK_REQUIRED', quantity: 4 },
       ],
     }
+    // The 9th holds today's job; the 8th holds one from the day before.
+    world.dayJobs = {
+      '2026-12-09': [
+        {
+          id: 'job-1', job_number: 'J-100', status: 'IN_PROGRESS',
+          current_session_status: 'ACTIVE', operation_name: 'Assemble',
+          planned_quantity: 40, current_planned_quantity: 40, processed_total: 12,
+        },
+        {
+          id: 'job-2', job_number: 'J-200', status: 'NOT_STARTED',
+          current_session_status: null, operation_name: 'Assemble',
+          planned_quantity: 25, current_planned_quantity: 25, processed_total: 0,
+        },
+      ],
+      '2026-12-08': [
+        {
+          id: 'job-old', job_number: 'J-999', status: 'COMPLETED',
+          current_session_status: null, operation_name: 'Assemble',
+          planned_quantity: 10, current_planned_quantity: 10, processed_total: 10,
+        },
+      ],
+    }
     world.operatorPanel = {
       shift: {
         hourly: [
@@ -1061,6 +1117,15 @@ describe('operator screen', () => {
       'Wrong component',
       'Surface scratch',
     ])
+
+    // The loss cards say "today", so the reads behind them must be limited to today.
+    for (const endpoint of ['/api/v1/interruptions/summary/', '/api/v1/quality/summary/']) {
+      const call = gets.filter((row) => row.pathname === endpoint).at(-1)
+      expect(call, endpoint).toBeTruthy()
+      const search = new URLSearchParams(call.search)
+      expect(new Date(search.get('date_from')).toISOString(), endpoint).toBe('2026-12-09T00:00:00.000Z')
+      expect(new Date(search.get('date_to')).toISOString(), endpoint).toBe('2026-12-09T23:59:59.000Z')
+    }
     expect(scrap).not.toHaveTextContent('Assembly defect')
     const rework = screen.getByTestId('ws-rework')
     expect([...rework.querySelectorAll('.ws-bar-label')].map((node) => node.textContent)).toEqual([
@@ -1068,10 +1133,18 @@ describe('operator screen', () => {
       'Fit issue',
     ])
 
-    const jobs = screen.getByRole('table', { name: 'Recent jobs at this workstation' })
+    const jobs = await screen.findByRole('table', { name: 'Jobs on 2026-12-09' })
     expect(within(jobs).getByText('Running')).toBeInTheDocument()
+    expect(within(jobs).getByText('J-200')).toBeInTheDocument()
+    expect(within(jobs).queryByText('J-999')).not.toBeInTheDocument()
     expect(within(jobs).getByRole('columnheader', { name: 'Planned' })).toBeInTheDocument()
     expect(within(jobs).getByRole('columnheader', { name: 'Processed' })).toBeInTheDocument()
+
+    // The list follows the page's date control, so the previous day shows that day.
+    await user.click(screen.getByRole('button', { name: 'Previous day' }))
+    const earlier = await screen.findByRole('table', { name: 'Jobs on 2026-12-08' })
+    expect(within(earlier).getByText('J-999')).toBeInTheDocument()
+    expect(within(earlier).queryByText('J-100')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Live Cockpit' }))
     expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()

@@ -1,12 +1,18 @@
 """Operator panel reads: scoped OEE, hourly buckets, and loss bars."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from unittest import mock
 
 import pytest
 
 from apps.jobs.actor import Actor
-from apps.jobs.services import pause_job, record_quantity, resume_job, start_job
+from apps.jobs.services import (
+    pause_job,
+    record_quantity,
+    resume_job,
+    start_job,
+    suspend_job,
+)
 from apps.masterdata.models import ReasonCode
 from apps.oee.hour_by_hour import _finish_tallies, _rounded_minutes, _target_pieces
 from apps.oee.operator import operator_panel
@@ -14,6 +20,7 @@ from apps.quality.policy import GOOD_BY_DEFAULT, select_policy
 from apps.quality.services import record_disposition
 
 from .test_api_auth import assert_error
+from .test_calendar import _assign, _shift
 from .test_learning import key
 from .test_oee_api import AS_OF, _days, _plan, _run, _standard
 from .test_production_api import login
@@ -210,3 +217,58 @@ def test_hour_by_hour_without_a_shift_starts_at_the_job(operator, job, station):
     assert current["scrap_qty"] == 3
     assert current["target_qty"] == 13
     assert current["downtime_minutes"] == 0
+
+
+@pytest.mark.django_db
+def test_a_shift_hour_is_paced_against_the_job_that_ran_it(operator, job, station):
+    """An earlier job's hour keeps its own standard, not the current job's pace.
+
+    The shift-wide hour list holds more than one job when a job was suspended for
+    want of material and another was started. Pacing every hour with the job on
+    screen marked the earlier hours against the wrong product.
+    """
+
+    shift = _shift(job.site, "AM", time(6, 0), time(14, 0))
+    _assign(job.site, shift, "Site AM")
+    _standard(job, operator.user, cycle_ms=240_000, effective=datetime(2026, 6, 1, tzinfo=UTC))
+    as_of = AS_OF
+
+    early = start_job(
+        actor=operator, idempotency_key=key(), job_id=job.id, station_id=station.id,
+        occurred_at=datetime(2026, 6, 2, 6, 5, tzinfo=UTC), now=as_of)
+    record_quantity(
+        actor=operator, idempotency_key=key(), session_id=early.session.id,
+        method="ADDITIONAL", value=3,
+        occurred_at=datetime(2026, 6, 2, 6, 30, tzinfo=UTC), now=as_of)
+    reason = ReasonCode.objects.create(
+        site_id=job.site_id, kind=ReasonCode.Kind.SUSPEND, code="HBH-SUSP",
+        name="Awaiting components", category="Material", operator_selectable=True)
+    suspend_job(
+        actor=operator, idempotency_key=key(), session_id=early.session.id,
+        reason_id=reason.pk,
+        occurred_at=datetime(2026, 6, 2, 6, 45, tzinfo=UTC), now=as_of)
+
+    other_product = type(job.product).objects.create(
+        site=job.site, code="P2", name="Product 2")
+    later = type(job).objects.create(
+        site=job.site, job_number="J2", product=other_product, operation=job.operation,
+        cell=job.cell, quantity_mode="BATCH", planned_quantity=100)
+    _standard(later, operator.user, cycle_ms=60_000,
+              effective=datetime(2026, 6, 1, tzinfo=UTC))
+    current = start_job(
+        actor=operator, idempotency_key=key(), job_id=later.id, station_id=station.id,
+        occurred_at=datetime(2026, 6, 2, 9, 0, tzinfo=UTC), now=as_of)
+    record_quantity(
+        actor=operator, idempotency_key=key(), session_id=current.session.id,
+        method="ADDITIONAL", value=2,
+        occurred_at=datetime(2026, 6, 2, 9, 20, tzinfo=UTC), now=as_of)
+
+    body = operator_panel(job_id=later.id, station_id=station.id, scope="run", now=as_of)
+    hours = {row["label"]: row for row in body["hour_by_hour"]}
+
+    # 06:00 was the suspended job at 4 min a piece: 60 minutes is 15 pieces.
+    assert hours["06:00"]["good_qty"] == 3
+    assert hours["06:00"]["target_qty"] == 15
+    # 09:00 was the current job at 1 min a piece, for its whole 60 minutes.
+    assert hours["09:00"]["good_qty"] == 2
+    assert hours["09:00"]["target_qty"] == 60

@@ -299,9 +299,14 @@ function Legend({ lanes }) {
   )
 }
 
-export default function ShiftTimeline({ workstationId, initialDate = null, operatorOnly = true }) {
+export default function ShiftTimeline({
+  workstationId, initialDate = null, operatorOnly = true, day: dayProp = null, onDayChange = null,
+}) {
   const [gap, setGap] = useState(null)
-  const [day, setDay] = useState(initialDate)
+  const [ownDay, setOwnDay] = useState(initialDate)
+  const controlled = typeof onDayChange === 'function'
+  const day = controlled ? dayProp : ownDay
+  const setDay = controlled ? onDayChange : setOwnDay
   const [shiftId, setShiftId] = useState('all')
   const [zoom, setZoom] = useState('shift')
   const timeline = useQuery({

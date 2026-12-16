@@ -105,7 +105,10 @@ describe('HourByHourBoard', () => {
       />,
     )
     expect(screen.getByTitle('5 minutes downtime')).toHaveTextContent('5m')
-    expect(screen.getByTitle('1 scrap piece')).toHaveTextContent('1s')
+    // Scrap is a piece count, so it must not borrow the seconds suffix.
+    const scrapBadge = screen.getByTitle('1 scrap piece')
+    expect(scrapBadge).toHaveTextContent('1 scrap')
+    expect(scrapBadge).not.toHaveTextContent('1s')
     expect(screen.getByTestId('hour-row')).toHaveTextContent('24 / 25')
   })
 
