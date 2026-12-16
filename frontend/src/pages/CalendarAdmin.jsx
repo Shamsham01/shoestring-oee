@@ -18,6 +18,13 @@ const WEEKDAYS = [
   { iso: 7, label: 'Sun' },
 ]
 
+const SCOPE_CHOICES = [
+  { value: 'site', label: 'Whole site' },
+  { value: 'department', label: 'One department' },
+  { value: 'assembly_area', label: 'One assembly area' },
+  { value: 'workstation', label: 'One workstation' },
+]
+
 const SEGMENT_LABELS = {
   planned_production: 'Planned production',
   break: 'Break',
@@ -346,13 +353,50 @@ function ShiftSection({ sites, shifts, onRefresh }) {
   )
 }
 
-function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) {
+const EMPTY_ASSIGNMENT = {
+  site: '', name: '', shift: '', effective_from: '', effective_to: '',
+  scope: 'site', department: '', assembly_area: '', workstation: '',
+}
+
+function assignmentScope(form) {
+  if (form.scope === 'department') return { department: form.department || null }
+  if (form.scope === 'assembly_area') return { assembly_area: form.assembly_area || null }
+  if (form.scope === 'workstation') return { workstation: form.workstation || null }
+  return {}
+}
+
+function scopeLabel(row, departmentsById, areasById, stationsById) {
+  if (row.level === 'workstation') {
+    const station = stationsById[String(row.workstation)]
+    return station ? `${station.code} — ${station.name}` : 'One workstation'
+  }
+  if (row.level === 'assembly_area') {
+    const area = areasById[String(row.assembly_area)]
+    return area ? `${area.code} — ${area.name}` : 'One assembly area'
+  }
+  if (row.level === 'department') {
+    const department = departmentsById[String(row.department)]
+    return department ? `${department.code} — ${department.name}` : 'One department'
+  }
+  return 'Whole site'
+}
+
+function AssignmentSection({
+  sites, shifts, assignments, stations, departments, areas, onRefresh,
+}) {
   const [showCreate, setShowCreate] = useState(false)
   const [deleteRow, setDeleteRow] = useState(null)
   const [error, setError] = useState('')
-  const [form, setForm] = useState({
-    site: '', name: '', shift: '', effective_from: '', effective_to: '', workstation: '',
-  })
+  const [form, setForm] = useState(EMPTY_ASSIGNMENT)
+
+  const departmentsById = useMemo(
+    () => Object.fromEntries(departments.map((row) => [String(row.id), row])),
+    [departments],
+  )
+  const areasById = useMemo(
+    () => Object.fromEntries(areas.map((row) => [String(row.id), row])),
+    [areas],
+  )
 
   const create = useMutation({
     mutationFn: () => api.createCalendarAssignment({
@@ -363,14 +407,13 @@ function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) 
       effective_to: form.effective_to || null,
       department: null,
       assembly_area: null,
-      workstation: form.workstation || null,
+      workstation: null,
+      ...assignmentScope(form),
     }),
     onSuccess: () => {
       setShowCreate(false)
       setError('')
-      setForm({
-        site: '', name: '', shift: '', effective_from: '', effective_to: '', workstation: '',
-      })
+      setForm(EMPTY_ASSIGNMENT)
       onRefresh()
     },
     onError: (err) => setError(err.message || 'Could not create the assignment.'),
@@ -395,11 +438,38 @@ function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) 
     [stations, form.site],
   )
 
+  const siteDepartments = useMemo(
+    () => departments.filter((row) => String(row.site) === form.site),
+    [departments, form.site],
+  )
+
+  const siteAreas = useMemo(
+    () => areas.filter((row) => String(row.site) === form.site),
+    [areas, form.site],
+  )
+
+  const stationsById = useMemo(
+    () => Object.fromEntries(stations.map((row) => [String(row.id), row])),
+    [stations],
+  )
+
   function submit(event) {
     event.preventDefault()
     setError('')
     if (!form.site || !form.shift || !form.name.trim() || !form.effective_from) {
       setError('Site, shift, name, and effective from are required.')
+      return
+    }
+    if (form.scope === 'department' && !form.department) {
+      setError('Choose a department.')
+      return
+    }
+    if (form.scope === 'assembly_area' && !form.assembly_area) {
+      setError('Choose an assembly area.')
+      return
+    }
+    if (form.scope === 'workstation' && !form.workstation) {
+      setError('Choose a workstation.')
       return
     }
     create.mutate()
@@ -409,10 +479,19 @@ function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) 
     <section className="d-grid gap-3" aria-labelledby="calendar-assignments-title">
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
         <h2 id="calendar-assignments-title" className="h4 mb-0">Shift assignments</h2>
-        <Button type="button" onClick={() => setShowCreate(true)}>New assignment</Button>
+        <Button type="button" onClick={() => {
+          setError('')
+          setForm(EMPTY_ASSIGNMENT)
+          setShowCreate(true)
+        }}
+        >
+          New assignment
+        </Button>
       </div>
       <p className="adm-lead mb-0">
-        Assign shifts to the whole site or to one workstation. More specific assignments override broader ones.
+        Assign shifts to the whole site, one department, one assembly area, or one workstation.
+        More specific assignments override broader ones. A workstation with no assembly area does
+        not inherit a department or area assignment.
       </p>
       {error && !showCreate && <Alert variant="danger">{error}</Alert>}
       {assignments.length === 0
@@ -434,7 +513,7 @@ function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) 
                   <tr key={row.id}>
                     <th scope="row">{row.name}</th>
                     <td>{shiftById[row.shift]?.name ?? '—'}</td>
-                    <td>{row.level}</td>
+                    <td>{scopeLabel(row, departmentsById, areasById, stationsById)}</td>
                     <td className="ss-mono">
                       {row.effective_from}
                       {row.effective_to ? ` – ${row.effective_to}` : ' – open'}
@@ -461,7 +540,13 @@ function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) 
               <Form.Select
                 value={form.site}
                 onChange={(event) => setForm((current) => (
-                  { ...current, site: event.target.value, workstation: '' }
+                  {
+                    ...current,
+                    site: event.target.value,
+                    department: '',
+                    assembly_area: '',
+                    workstation: '',
+                  }
                 ))}
                 required
               >
@@ -484,21 +569,86 @@ function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) 
                 ))}
               </Form.Select>
             </Form.Group>
-            <Form.Group controlId="calendar-assignment-workstation">
-              <Form.Label>Workstation (optional)</Form.Label>
+            <Form.Group controlId="calendar-assignment-scope">
+              <Form.Label>Scope</Form.Label>
               <Form.Select
-                value={form.workstation}
-                onChange={(event) => setForm((current) => (
-                  { ...current, workstation: event.target.value }
-                ))}
-                disabled={!form.site}
+                value={form.scope}
+                onChange={(event) => setForm((current) => ({
+                  ...current,
+                  scope: event.target.value,
+                  department: '',
+                  assembly_area: '',
+                  workstation: '',
+                }))}
+                data-testid="calendar-assignment-scope"
               >
-                <option value="">Whole site</option>
-                {siteStations.map((row) => (
-                  <option key={row.id} value={row.id}>{row.code} — {row.name}</option>
+                {SCOPE_CHOICES.map((choice) => (
+                  <option key={choice.value} value={choice.value}>{choice.label}</option>
                 ))}
               </Form.Select>
+              <Form.Text>
+                More specific scopes override broader ones: workstation, then assembly area, then
+                department, then the whole site. A workstation with no assembly area does not
+                inherit a department or area assignment.
+              </Form.Text>
             </Form.Group>
+            {form.scope === 'department' && (
+              <Form.Group controlId="calendar-assignment-department">
+                <Form.Label>Department</Form.Label>
+                <Form.Select
+                  value={form.department}
+                  onChange={(event) => setForm((current) => (
+                    { ...current, department: event.target.value }
+                  ))}
+                  disabled={!form.site}
+                  required
+                  data-testid="calendar-assignment-department"
+                >
+                  <option value="">Select a department</option>
+                  {siteDepartments.map((row) => (
+                    <option key={row.id} value={row.id}>{row.code} — {row.name}</option>
+                  ))}
+                </Form.Select>
+              </Form.Group>
+            )}
+            {form.scope === 'assembly_area' && (
+              <Form.Group controlId="calendar-assignment-area">
+                <Form.Label>Assembly area</Form.Label>
+                <Form.Select
+                  value={form.assembly_area}
+                  onChange={(event) => setForm((current) => (
+                    { ...current, assembly_area: event.target.value }
+                  ))}
+                  disabled={!form.site}
+                  required
+                  data-testid="calendar-assignment-area"
+                >
+                  <option value="">Select an assembly area</option>
+                  {siteAreas.map((row) => (
+                    <option key={row.id} value={row.id}>{row.code} — {row.name}</option>
+                  ))}
+                </Form.Select>
+              </Form.Group>
+            )}
+            {form.scope === 'workstation' && (
+              <Form.Group controlId="calendar-assignment-workstation">
+                <Form.Label>Workstation</Form.Label>
+                <Form.Select
+                  value={form.workstation}
+                  onChange={(event) => setForm((current) => (
+                    { ...current, workstation: event.target.value }
+                  ))}
+                  disabled={!form.site}
+                  required
+                  data-testid="calendar-assignment-workstation"
+                >
+                  <option value="">Select a workstation</option>
+                  {siteStations.map((row) => (
+                    <option key={row.id} value={row.id}>{row.code} — {row.name}</option>
+                  ))}
+                </Form.Select>
+              </Form.Group>
+            )}
             <Form.Group controlId="calendar-assignment-name">
               <Form.Label>Name</Form.Label>
               <Form.Control
@@ -507,7 +657,7 @@ function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) 
                 required
               />
             </Form.Group>
-            <motionDateFields form={form} setForm={setForm} idPrefix="calendar-assignment" />
+            <MotionDateFields form={form} setForm={setForm} idPrefix="calendar-assignment" />
           </Modal.Body>
           <Modal.Footer>
             <Button variant="outline-secondary" type="button" onClick={() => setShowCreate(false)}>Cancel</Button>
@@ -527,7 +677,7 @@ function AssignmentSection({ sites, shifts, assignments, stations, onRefresh }) 
   )
 }
 
-function motionDateFields({ form, setForm, idPrefix }) {
+function MotionDateFields({ form, setForm, idPrefix }) {
   return (
     <div className="row g-3">
       <Form.Group className="col-md-6" controlId={`${idPrefix}-from`}>
@@ -614,7 +764,7 @@ function BreakSection({ sites, shifts, breaks, onRefresh }) {
       {breaks.length === 0
         ? <p className="adm-note">No planned breaks yet.</p>
         : (
-          <motionTable
+          <MotionTable
             id="calendar-breaks"
             testId="calendar-breaks-table"
             rows={breaks}
@@ -744,7 +894,7 @@ function HolidaySection({ sites, holidays, onRefresh }) {
       {holidays.length === 0
         ? <p className="adm-note">No holidays or shutdowns yet.</p>
         : (
-          <motionTable
+          <MotionTable
             id="calendar-holidays"
             testId="calendar-holidays-table"
             rows={holidays}
@@ -802,7 +952,7 @@ function HolidaySection({ sites, holidays, onRefresh }) {
                 required
               />
             </Form.Group>
-            <motionDateFields form={form} setForm={setForm} idPrefix="calendar-holiday" />
+            <MotionDateFields form={form} setForm={setForm} idPrefix="calendar-holiday" />
             <Form.Text>For a single day, leave effective to empty or match the start date.</Form.Text>
           </Modal.Body>
           <Modal.Footer>
@@ -886,7 +1036,7 @@ function ExceptionSection({ shifts, exceptions, onRefresh }) {
       {exceptions.length === 0
         ? <p className="adm-note">No exceptions yet.</p>
         : (
-          <motionTable
+          <MotionTable
             id="calendar-exceptions"
             testId="calendar-exceptions-table"
             rows={exceptions}
@@ -949,7 +1099,7 @@ function ExceptionSection({ shifts, exceptions, onRefresh }) {
                 required
               />
             </Form.Group>
-            <motionDateFields form={form} setForm={setForm} idPrefix="calendar-exception" />
+            <MotionDateFields form={form} setForm={setForm} idPrefix="calendar-exception" />
             {form.kind === 'REPLACE' && (
               <div className="row g-3">
                 <Form.Group className="col-md-6" controlId="calendar-exception-start">
@@ -987,7 +1137,7 @@ function ExceptionSection({ shifts, exceptions, onRefresh }) {
   )
 }
 
-function motionTable({
+function MotionTable({
   id, testId, rows, columns, onDelete,
 }) {
   return (
@@ -1176,6 +1326,14 @@ export default function CalendarAdmin() {
     queryKey: ['calendar-exceptions'],
     queryFn: ({ signal }) => api.calendarExceptions(signal),
   })
+  const departmentsQuery = useQuery({
+    queryKey: ['organisation', 'departments'],
+    queryFn: ({ signal }) => api.departments({ page_size: 200 }, signal),
+  })
+  const areasQuery = useQuery({
+    queryKey: ['organisation', 'areas'],
+    queryFn: ({ signal }) => api.areas({ page_size: 200 }, signal),
+  })
 
   const stations = pageRows(stationsQuery.data)
   const sites = useMemo(() => sitesFromStations(stations), [stations])
@@ -1184,12 +1342,16 @@ export default function CalendarAdmin() {
   const breaks = pageRows(breaksQuery.data)
   const holidays = pageRows(holidaysQuery.data)
   const exceptions = pageRows(exceptionsQuery.data)
+  const departments = pageRows(departmentsQuery.data)
+  const areas = pageRows(areasQuery.data)
 
   const loading = [
     stationsQuery, shiftsQuery, assignmentsQuery, breaksQuery, holidaysQuery, exceptionsQuery,
+    departmentsQuery, areasQuery,
   ].some((query) => query.isPending)
   const loadError = [
     stationsQuery, shiftsQuery, assignmentsQuery, breaksQuery, holidaysQuery, exceptionsQuery,
+    departmentsQuery, areasQuery,
   ].find((query) => query.error)?.error
 
   function refreshAll() {
@@ -1205,7 +1367,8 @@ export default function CalendarAdmin() {
       <header className="adm-intro">
         <h1>Shift calendar</h1>
         <p>
-          Define working shifts, assign them across the site, and maintain holidays and exceptions.
+          Define working shifts, assign them to a whole site, a department, an assembly area,
+          or a workstation, and maintain holidays and exceptions.
           Operators use the read model on the floor; changes here take effect on new intervals.
         </p>
       </header>
@@ -1244,6 +1407,8 @@ export default function CalendarAdmin() {
                   shifts={shifts}
                   assignments={assignments}
                   stations={stations}
+                  departments={departments}
+                  areas={areas}
                   onRefresh={refreshAll}
                 />
               </Tab.Pane>
