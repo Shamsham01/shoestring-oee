@@ -475,7 +475,11 @@ export default function Operator() {
   async function onScan(event) {
     event.preventDefault()
     const code = scan.trim()
-    if (!code || !station?.id) return
+    if (!station?.id) return
+    if (!code) {
+      setScanError('Scan or type a job number first.')
+      return
+    }
     const serial = ++scanSerial.current
     setScanError('')
     setCreateError('')
@@ -546,7 +550,11 @@ export default function Operator() {
 
   async function addFromScan() {
     const code = scan.trim()
-    if (!code || !station?.id || scheduleBusy) return
+    if (!station?.id || scheduleBusy) return
+    if (!code) {
+      setScanError('Scan or type a job number first.')
+      return
+    }
     const serial = ++scanSerial.current
     setScanError('')
     setCreateError('')
@@ -1140,7 +1148,7 @@ export default function Operator() {
             </aside>
           </div>
 
-          {draft && !selectedId && (
+          {draft && (
             <Modal
               open
               className="op-dialog op-dialog-draft"
