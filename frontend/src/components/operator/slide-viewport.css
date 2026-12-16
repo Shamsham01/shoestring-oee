@@ -105,7 +105,7 @@
   }
 }
 
-@media (max-width: 1099px), (max-height: 699px) {
+@media (max-width: 1099px), (max-height: 559px) {
   .slide-viewport {
     height: auto;
     max-height: none;

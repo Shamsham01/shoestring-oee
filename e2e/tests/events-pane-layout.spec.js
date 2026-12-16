@@ -220,11 +220,50 @@ test.describe.serial('operator events pane layout', () => {
     await expect(page.locator('.op-location-chat-feed')).toBeVisible()
   })
 
-  test('the events pane stacks below the actions on a short laptop window', async ({ page }) => {
-    // A 1280x720 laptop has about 600-660px of inner height once browser chrome and
-    // the taskbar are taken out. That is where the pane used to float over the
-    // right-hand action buttons.
+  test('a short laptop window keeps the side-by-side cockpit on one screen', async ({ page }) => {
+    // A 1366x768 or 1280x720 laptop has about 560-660px of inner height once
+    // browser chrome and the taskbar are taken out. That used to drop the cockpit
+    // to the stacked layout; it now keeps the two columns and fits the screen.
     await page.setViewportSize({ width: 1280, height: 660 })
+    await signIn(page, bench.username)
+    await ensureStation(page, bench.label)
+    await openCockpitOnARunningJob(page, bench.jobNumber)
+
+    const layout = await page.evaluate(() => {
+      const right = document.querySelector('.op-cockpit-right')
+      const left = document.querySelector('.op-cockpit-left')
+      const footer = document.querySelector('.op-cockpit-footer')
+      const rb = right.getBoundingClientRect()
+      const lb = left.getBoundingClientRect()
+      const fb = footer.getBoundingClientRect()
+      return {
+        sideBySide: rb.left >= lb.right - 2 && Math.abs(rb.top - lb.top) < 2,
+        footerBottom: Math.round(fb.bottom),
+        innerHeight: window.innerHeight,
+        pageScroll: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      }
+    })
+    expect(layout.sideBySide, 'the cockpit keeps its two columns').toBe(true)
+    expect(
+      layout.footerBottom,
+      `the action footer (bottom ${layout.footerBottom}) must stay in a ${layout.innerHeight}px viewport`,
+    ).toBeLessThanOrEqual(layout.innerHeight)
+    expect(layout.pageScroll, 'the cockpit must not push the page into scrolling').toBe(0)
+
+    await openEventsPane(page)
+    await expectPaneClearOfActions(page)
+    await declareGapLater(page)
+    await page.getByRole('button', { name: 'Report downtime' }).click()
+    const dialog = page.locator('dialog')
+    await expect(dialog.getByRole('heading', { name: 'Report downtime' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Skip for now' }).click()
+    await expect(dialog).toBeHidden()
+  })
+
+  test('the events pane stacks below the actions on a very short laptop window', async ({ page }) => {
+    // Below 560px of inner height the cockpit goes back to the stacked, page-
+    // scrolling layout, and the pane becomes a row under the actions.
+    await page.setViewportSize({ width: 1280, height: 540 })
     await signIn(page, bench.username)
     await ensureStation(page, bench.label)
     await openCockpitOnARunningJob(page, bench.jobNumber)

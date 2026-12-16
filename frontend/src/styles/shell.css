@@ -330,23 +330,30 @@
   padding: 0;
 }
 
-@media (min-width: 1100px) and (min-height: 700px) {
+/* The operator workstation fits one screen on shorter viewports than the
+   dashboard and home pages do: it only draws the cockpit, not a full page of
+   cards. A laptop inner height of 560-699 CSS px (a 768px or 720px screen with
+   browser chrome and the taskbar) gets the same side-by-side cockpit as the Pi. */
+@media (min-width: 1100px) and (min-height: 560px) {
   .ss-main:has(> .operator.operator-cockpit-mode),
-  .ss-main:has(> .operator.operator-anchored),
+  .ss-main:has(> .operator.operator-anchored) {
+    overflow: hidden;
+  }
+}
+
+@media (min-width: 1100px) and (min-height: 700px) {
   .ss-main:has(> .screen-fit:not(.ov-page):not(.home-shell)) {
     overflow: hidden;
   }
 }
 
 @media (max-width: 1099px), (max-height: 699px) {
-  .ss-app:has(.operator.operator-anchored),
   .ss-app:has(.screen-fit) {
     height: auto;
     min-height: 100dvh;
     max-height: none;
   }
 
-  .ss-body:has(.operator.operator-anchored),
   .ss-body:has(.screen-fit) {
     flex: none;
     min-height: auto;
@@ -354,9 +361,34 @@
     overflow-y: visible;
   }
 
-  .ss-main:has(> .operator.operator-anchored),
-  .ss-main:has(> .operator.operator-cockpit-mode),
   .ss-main:has(> .screen-fit) {
+    flex: none;
+    width: 100%;
+    min-height: auto;
+    max-height: none;
+    height: auto;
+    overflow-x: clip;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 1099px), (max-height: 559px) {
+  .ss-app:has(.operator.operator-anchored) {
+    height: auto;
+    min-height: 100dvh;
+    max-height: none;
+  }
+
+  .ss-body:has(.operator.operator-anchored) {
+    flex: none;
+    min-height: auto;
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .ss-main:has(> .operator.operator-anchored),
+  .ss-main:has(> .operator.operator-cockpit-mode) {
     flex: none;
     width: 100%;
     min-height: auto;

@@ -373,13 +373,16 @@
   overflow-y: auto;
 }
 
-@media (min-width: 1100px) and (min-height: 700px) {
+@media (min-width: 1100px) and (min-height: 560px) {
   .op-cockpit {
     overflow: hidden;
   }
 
   .op-cockpit-body {
     grid-template-columns: minmax(0, 1fr) minmax(300px, 0.34fr);
+    /* One row track, so the two columns share the body's height and scroll or
+       shrink inside it instead of growing past the viewport. */
+    grid-template-rows: minmax(0, 1fr);
     flex: 1;
     min-height: 0;
     height: auto;
@@ -1681,7 +1684,7 @@
   color: var(--op-text-secondary);
 }
 
-@media (max-width: 1099px), (max-height: 699px) {
+@media (max-width: 1099px), (max-height: 559px) {
   .op-cockpit {
     overflow: visible;
     height: auto;
@@ -1745,6 +1748,112 @@
     min-block-size: 48px;
   }
 }
+
+/* Short desktop windows in the side-by-side layout (a laptop at 100% zoom:
+   roughly 560-660 CSS px of inner height). The two columns still share one
+   screen, so tighten the controls and cards instead of stacking them. */
+@media (min-width: 1100px) and (min-height: 560px) and (max-height: 699px) {
+  .op-cockpit-body {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .op-cockpit-actions {
+    gap: 4px;
+  }
+
+  .op-cockpit-btn-primary,
+  .op-cockpit-btn-downtime,
+  .op-cockpit-btn-downtime-live,
+  .op-cockpit-btn-scrap,
+  .op-cockpit-btn-rework,
+  .op-cockpit-btn-rework-time,
+  .op-cockpit-btn-secondary {
+    min-block-size: 44px;
+    padding-block: 4px;
+  }
+
+  .op-cockpit-btn-primary {
+    min-block-size: 48px;
+    font-size: 14px;
+  }
+
+  .op-cockpit-right {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .op-cockpit-left {
+    gap: 8px;
+  }
+
+  .op-cockpit-row-a {
+    gap: 8px;
+    min-height: 88px;
+  }
+
+  .op-cockpit-row-c {
+    gap: 8px;
+  }
+
+  .op-cockpit-card {
+    padding: 8px 10px;
+  }
+
+  .op-cockpit-eta {
+    padding: 6px 8px 4px;
+  }
+
+  .op-cockpit-eta-head {
+    margin-bottom: 4px;
+  }
+
+  .op-cockpit-eta-lane {
+    min-height: 30px;
+  }
+
+  .op-cockpit-eta-track {
+    height: 30px;
+  }
+
+  .op-cockpit-footer-actions .btn {
+    min-block-size: 32px;
+  }
+
+  .op-hour-row {
+    min-height: 26px;
+    max-height: 28px;
+  }
+}
+
+/* The shortest band that still holds the two columns (a 1280x720 laptop with
+   browser chrome and a taskbar). Tighten gaps and the footer only: the action
+   buttons keep their 44px touch size, and the hour-by-hour list keeps another
+   row before it has to scroll. */
+@media (min-width: 1100px) and (min-height: 560px) and (max-height: 639px) {
+  .op-cockpit-actions {
+    gap: 3px;
+  }
+
+  .op-cockpit-action-grid,
+  .op-cockpit-quality-row {
+    gap: 4px;
+  }
+
+  .op-cockpit-right {
+    gap: 5px;
+    padding: 7px;
+  }
+
+  .op-cockpit-footer-actions .btn {
+    min-block-size: 30px;
+  }
+
+  .op-cockpit-audit {
+    margin-top: 2px;
+  }
+}
+
 /* Phones (~400px Android): four OEE tiles side by side leave each tile too
    narrow, so the figures (e.g. 146.4%) and labels (PERFORMANCE) spill past
    the tile edges. Use a 2x2 grid and let labels and captions wrap. Desktop
