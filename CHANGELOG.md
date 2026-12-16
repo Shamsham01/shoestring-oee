@@ -62,6 +62,17 @@ described below.
 
 ### Fixed
 
+- **Two "good" counts on the operator cockpit now say what they count.** The Job
+  progress card counts parts that complete the plan, which includes parts accepted
+  after rework (each was processed once and is saleable). The audit line beside
+  Suspend / Complete shows the quality ledger, where first-pass good leaves
+  reworked parts out, so first-pass good + scrap + rework equals processed. On a
+  job with 36 processed, 3 scrap, 5 rework accepted and 28 first-pass good the card
+  read 33 good and the line read 28 good, and the gap was always the rework count.
+  Both figures were correct; only the shared word "good" was wrong. The audit line
+  now reads "first-pass good" (or "first-pass accepted" on an explicit-confirmation
+  job) and both counts carry a tooltip naming what they include.
+
 - **Find job always answers.** Scanning or typing a new item code on the operator
   screen did nothing at all once a job had been opened earlier in the session:
   the scan resolved, but the quantity keypad was only rendered when no job was
