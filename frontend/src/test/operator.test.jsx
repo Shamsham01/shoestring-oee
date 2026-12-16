@@ -267,6 +267,11 @@ describe('operator screen', () => {
       }
       if (pathname === '/api/v1/jobs/lookup/' || pathname === '/api/v1/jobs/scan/') {
         const code = parsed.searchParams.get('code')
+        if (world.scanLookupFailure && pathname === '/api/v1/jobs/scan/') {
+          const failure = world.scanLookupFailure
+          world.scanLookupFailure = null
+          return json(failure.status, { error: failure })
+        }
         const release = world.holdLookup?.[code]
         if (release) await new Promise((resolve) => { release.push(resolve) })
         world.lookupFinished?.push(code)
@@ -2335,6 +2340,54 @@ describe('operator screen', () => {
     renderApp('/operator?workstation=st-1')
     expect(await screen.findByRole('region', { name: 'Current workstation' })).toHaveTextContent('Bench 1 (ST-01)')
     expect(screen.queryByText(/Ask a supervisor/)).not.toBeInTheDocument()
+  })
+
+  it('opens the quantity keypad for a new item while a job is still selected', async () => {
+    world.scans = {
+      B100: {
+        outcome: 'item', message: '', job: null,
+        product: {
+          id: 'p-b', code: 'WIDGET-B100', name: 'Widget B100',
+          barcode: 'B100', quantity_mode: 'SINGLE_UNIT',
+        },
+        order: null, choices: [],
+        operation: { id: 'o', code: 'OP20', name: 'Assemble' },
+        operations: [], quantity_mode: 'SINGLE_UNIT', suggested_quantity: 1, can_create: true,
+      },
+    }
+    running()
+    renderScreen()
+    const user = userEvent.setup()
+    // Open the running job, then come back to the jobs list without closing it.
+    await user.click(await screen.findByRole('button', { name: jobCardName('J-100') }))
+    expect(await screen.findByTestId('operator-cockpit')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Jobs & Schedule' }))
+    expect(await screen.findByLabelText('Scan barcode or enter job')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Scan barcode or enter job'), 'B100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByTestId('scan-draft-modal')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Planned quantity keypad' })).toBeInTheDocument()
+  })
+
+  it('shows a visible error when the scan lookup fails', async () => {
+    world.scanLookupFailure = {
+      status: 500, code: 'server_error', message: 'The scanner could not read that code.', details: null,
+    }
+    renderScreen()
+    const user = userEvent.setup()
+    const box = await screen.findByLabelText('Scan barcode or enter job')
+    await user.type(box, 'B100')
+    await user.click(screen.getByRole('button', { name: 'Find job' }))
+    expect(await screen.findByText('The scanner could not read that code.')).toBeInTheDocument()
+    expect(box).toHaveValue('B100')
+  })
+
+  it('says so when Find job is pressed with nothing scanned', async () => {
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Find job' }))
+    expect(await screen.findByText('Scan or type a job number first.')).toBeInTheDocument()
   })
 
   it('opens scan quantity entry in a centered modal', async () => {

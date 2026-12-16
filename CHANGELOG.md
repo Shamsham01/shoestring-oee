@@ -62,6 +62,13 @@ described below.
 
 ### Fixed
 
+- **Find job always answers.** Scanning or typing a new item code on the operator
+  screen did nothing at all once a job had been opened earlier in the session:
+  the scan resolved, but the quantity keypad was only rendered when no job was
+  selected, so the draft was set and never shown. The keypad now opens over the
+  cockpit as well, and an empty scan or a failed lookup shows a message instead
+  of doing nothing.
+
 - The live overview on a laptop-width screen uses the full content width. Zone
   and workstation cards flow across that width, and the Pareto charts sit below
   them, instead of leaving the cards in a narrow left column.
