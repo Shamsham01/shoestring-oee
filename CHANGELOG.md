@@ -62,6 +62,14 @@ described below.
 
 ### Fixed
 
+- **Workstation analytics loss cards follow the selected day.** Scrap, downtime
+  and rework were asked for the overview's "today" window, so a supervisor who
+  stepped the shift timeline back to an earlier day still saw today's figures
+  beside that day's timeline and job list. The three cards now use the same day
+  window the timeline and the "Jobs on this day" list use, including a shift
+  that crossed midnight, so all three agree about which day is selected. The
+  cards' empty text says "on this day" rather than "today".
+
 - **The operator cockpit keeps its side-by-side layout on a laptop at 100% zoom.**
   The one-screen cockpit needed 700 CSS px of viewport height, which a 1366x768
   or 1280x720 laptop misses once browser chrome and the taskbar take their share,

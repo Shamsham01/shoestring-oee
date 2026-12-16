@@ -229,25 +229,6 @@ export default function WorkstationAnalytics({
     queryFn: ({ signal }) => api.dashboardOverview({ period: 'today' }, signal),
     enabled: Boolean(workstationId),
   })
-  // The loss breakdowns are labelled "today", so they must be asked for today.
-  // Without a window the summaries return every recorded pause and scrap.
-  const todayFrom = overview.data?.period?.start || null
-  const todayTo = overview.data?.period?.end || null
-  const lossWindow = todayFrom && todayTo ? { date_from: todayFrom, date_to: todayTo } : null
-  const downtime = useQuery({
-    queryKey: ['workstation-analytics', 'downtime', workstationId, todayFrom, todayTo],
-    queryFn: ({ signal }) => api.interruptionSummary(
-      { workstation: workstationId, ...lossWindow }, signal,
-    ),
-    enabled: Boolean(workstationId) && Boolean(lossWindow),
-  })
-  const scrap = useQuery({
-    queryKey: ['workstation-analytics', 'scrap', workstationId, todayFrom, todayTo],
-    queryFn: ({ signal }) => api.qualitySummary(
-      { workstation: workstationId, ...lossWindow }, signal,
-    ),
-    enabled: Boolean(workstationId) && Boolean(canReview) && Boolean(lossWindow),
-  })
   const shift = useQuery({
     queryKey: ['workstation-analytics', 'shift-hours', workstationId, jobId],
     queryFn: ({ signal }) => api.operatorPanel(jobId, workstationId, 'shift', signal),
@@ -258,6 +239,30 @@ export default function WorkstationAnalytics({
     queryKey: ['workstation-analytics', 'day-jobs', workstationId, day],
     queryFn: ({ signal }) => api.workstationDayJobs(workstationId, day, signal),
     enabled: Boolean(workstationId),
+  })
+  // The loss cards follow the page's date control, so they use the day window the
+  // timeline and the job list use: the site-local day, widened to cover a shift
+  // that started the day before. Without a window the summaries return every
+  // pause and scrap the workstation ever recorded.
+  const dayWindow = dayRow.data?.window || null
+  const lossWindow = dayWindow?.start && dayWindow?.end
+    ? { date_from: dayWindow.start, date_to: dayWindow.end }
+    : null
+  const lossFrom = lossWindow?.date_from || null
+  const lossTo = lossWindow?.date_to || null
+  const downtime = useQuery({
+    queryKey: ['workstation-analytics', 'downtime', workstationId, lossFrom, lossTo],
+    queryFn: ({ signal }) => api.interruptionSummary(
+      { workstation: workstationId, ...lossWindow }, signal,
+    ),
+    enabled: Boolean(workstationId) && Boolean(lossWindow),
+  })
+  const scrap = useQuery({
+    queryKey: ['workstation-analytics', 'scrap', workstationId, lossFrom, lossTo],
+    queryFn: ({ signal }) => api.qualitySummary(
+      { workstation: workstationId, ...lossWindow }, signal,
+    ),
+    enabled: Boolean(workstationId) && Boolean(canReview) && Boolean(lossWindow),
   })
 
   const station = (overview.data?.workstations || []).find((row) => row.id === workstationId)
@@ -315,14 +320,14 @@ export default function WorkstationAnalytics({
           testId="ws-downtime"
           rows={reasons}
           tone="downtime"
-          empty={downtime.error ? 'Downtime reasons are not available.' : 'No downtime recorded today.'}
+          empty={downtime.error ? 'Downtime reasons are not available.' : 'No downtime recorded on this day.'}
         />
         <ParetoList
           title="Scrap by reason"
           testId="ws-scrap"
           rows={losses.scrap}
           tone="scrap"
-          empty={canReview ? 'No scrap recorded for this workstation.' : 'Open a job to code scrap on the live cockpit.'}
+          empty={canReview ? 'No scrap recorded for this workstation on this day.' : 'Open a job to code scrap on the live cockpit.'}
         />
         {losses.rework.length > 0 && (
           <ParetoList
