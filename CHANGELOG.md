@@ -62,6 +62,18 @@ described below.
 
 ### Fixed
 
+- **The operator cockpit keeps its side-by-side layout on a laptop at 100% zoom.**
+  The one-screen cockpit needed 700 CSS px of viewport height, which a 1366x768
+  or 1280x720 laptop misses once browser chrome and the taskbar take their share,
+  so it fell back to the stacked layout until the browser zoom was set to 80%.
+  The operator workstation now fits one screen from 560px of height, and the
+  dashboard and home pages keep their 700px threshold. The cockpit also pins the
+  slide viewport to the stage's one row: before, the panel grew to its content
+  height even in the side-by-side layout, so on a laptop the action buttons and
+  the Suspend/Complete footer sat below the fold. Short screens compact the
+  controls and cards rather than stacking, and phones and portrait tablets still
+  stack because the width threshold is unchanged.
+
 - **Two "good" counts on the operator cockpit now say what they count.** The Job
   progress card counts parts that complete the plan, which includes parts accepted
   after rework (each was processed once and is saleable). The audit line beside

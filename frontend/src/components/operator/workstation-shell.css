@@ -715,7 +715,7 @@
   font-weight: 700;
 }
 
-@media (max-width: 1099px), (max-height: 699px) {
+@media (max-width: 1099px), (max-height: 559px) {
   html:has(.operator.operator-anchored),
   body:has(.operator.operator-anchored) {
     height: auto;
@@ -843,7 +843,7 @@
   }
 }
 
-@media (min-width: 1100px) and (min-height: 700px) {
+@media (min-width: 1100px) and (min-height: 560px) {
   body:has(.operator.operator-anchored) {
     overflow: hidden;
     height: 100dvh;
@@ -872,6 +872,25 @@
   .op-ws-stage {
     flex: 1;
     min-height: 0;
+    /* One row track so the slide viewport is bounded by the stage: a definite
+       height here is what lets the cockpit shrink and keep its footer in view. */
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  /* The viewport, track and panel fill that one row. Left at their content
+     height they grow past the stage, so the action buttons and footer of a
+     side-by-side cockpit fall below the fold on a short laptop window. */
+  .op-ws-stage .slide-viewport,
+  .op-ws-stage .slide-track,
+  .op-ws-stage .slide-panel,
+  .op-ws-stage .op-slide-fill {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .op-ws-stage .slide-panel,
+  .op-ws-stage .op-slide-fill {
     overflow: hidden;
   }
 
@@ -879,12 +898,9 @@
     height: 100%;
     min-height: 0;
   }
+}
 
-  .op-ws-stage .slide-viewport {
-    min-height: 0;
-    height: 100%;
-  }
-
+@media (min-width: 1100px) and (min-height: 700px) {
   .screen-fit {
     flex: 1;
     min-height: 0;
