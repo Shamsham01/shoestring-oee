@@ -42,7 +42,8 @@ def build_hour_by_hour(*, station, job_id, shift_window, now: datetime) -> list[
     hours = _clock_hours(origin, now, zone)
     tallies = _event_tallies(station.id, job_id, origin, now, zone, station_wide=station_wide)
     pauses = _pauses(station.id, job_id, origin, now, station_wide=station_wide)
-    standards, product_id, operation_id, cell_id, staffing = _standard_context(job, now)
+    sessions = _window_sessions(station, job, origin, now, station_wide=station_wide)
+    standards = _standards((), sessions, job)
 
     buckets = []
     for start_local in hours:
@@ -56,13 +57,19 @@ def build_hour_by_hour(*, station, job_id, shift_window, now: datetime) -> list[
         good, scrap = _finish_tallies(tallies.get(start.isoformat(), {}))
         downtime = _rounded_minutes(_pause_seconds(pauses, active_start, active_end))
         moment = active_start if active_start < now else now
-        version = None
-        if standards and product_id and operation_id:
-            version = resolve_standard(
-                standards, product_id, operation_id, moment, cell_id, staffing)
         target = None
-        if version is not None:
-            target = _target_pieces(elapsed, version.cycle_milliseconds)
+        if standards:
+            # A shift-wide hour can belong to an earlier job, so the pace is the
+            # standard of the job that ran that hour, not of the job on screen.
+            owner = _hour_owner(sessions, active_start, active_end) or job
+            if owner is not None:
+                owner_sessions = [row for row in sessions if row.job_id == owner.id]
+                cell_id, staffing = _run_context(owner, owner_sessions, moment)
+                version = resolve_standard(
+                    standards, str(owner.product_id), str(owner.operation_id),
+                    moment, cell_id, staffing)
+                if version is not None:
+                    target = _target_pieces(elapsed, version.cycle_milliseconds)
         buckets.append({
             "hour_start": start.isoformat(),
             "hour_end": end.isoformat(),
@@ -129,14 +136,37 @@ def _job_origin(job, station, now: datetime) -> datetime:
     return session_start or now
 
 
-def _standard_context(job, now):
-    if job is None:
-        return (), None, None, None, None
-    sessions = list(
-        ProductionSession.objects.filter(job=job).select_related("station").order_by("started_at"))
-    cell_id, staffing = _run_context(job, sessions, now)
-    standards = _standards((), sessions, job)
-    return standards, str(job.product_id), str(job.operation_id), cell_id, staffing
+def _window_sessions(station, job, origin, now, *, station_wide: bool):
+    """Sessions that can own an hour: the whole station's when the shift is open."""
+
+    rows = ProductionSession.objects.filter(
+        station=station, started_at__lt=now,
+    ).filter(Q(ended_at__isnull=True) | Q(ended_at__gt=origin))
+    rows = rows.select_related("job", "job__product")
+    if not station_wide:
+        if job is None:
+            return []
+        rows = rows.filter(job=job)
+    return list(rows.order_by("started_at"))
+
+
+def _hour_owner(sessions, start, end):
+    """The job that ran most of this hour, so the hour is paced against its standard.
+
+    A shift-wide list can hold more than one job. Reading the current job's
+    standard would pace an earlier job's hour against the wrong product. An
+    hour no session covers has no owner, and the caller keeps the job on screen.
+    """
+
+    best = None
+    best_seconds = 0
+    for session in sessions:
+        finish = end if session.ended_at is None else min(session.ended_at, end)
+        began = max(session.started_at, start)
+        seconds = (finish - began).total_seconds()
+        if seconds > best_seconds:
+            best, best_seconds = session.job, seconds
+    return best
 
 
 def _event_tallies(station_id, job_id, origin, now, zone, *, station_wide: bool) -> dict:
