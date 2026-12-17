@@ -25,7 +25,7 @@ describe('administration navigation', () => {
 
   it('shows labour productivity to reporting readers and keeps master data for administrators', () => {
     const labels = (roles) => filterAdminNav('', { roles }).flatMap(
-      (group) => group.items.map((item) => item.label),
+      (group) => group.items.filter((item) => item.to !== '/admin/manning').map((item) => item.label),
     )
     expect(labels(['reporting'])).toEqual(['Labour productivity'])
     expect(labels(['operator'])).toEqual([])

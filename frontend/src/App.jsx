@@ -17,12 +17,15 @@ import NotFound from './pages/NotFound'
 import Operator from './pages/Operator'
 import OperatorHistory from './pages/OperatorHistory'
 import AndonTv from './pages/AndonTv'
+import ManningBuilder from './pages/ManningBuilder'
 import LocationChatPage from './pages/LocationChatPage'
 
 export default function App() {
   return (
     <Routes>
       <Route path="/tv" element={<RequireAuth roles={AREA_ROLES.andon}><AndonTv /></RequireAuth>} />
+      <Route path="/tv/manning" element={<RequireAuth roles={AREA_ROLES.andon}><AndonTv manning /></RequireAuth>} />
+      <Route path="/tv/views/:slug" element={<RequireAuth roles={AREA_ROLES.andon}><AndonTv /></RequireAuth>} />
       <Route path="/tv/:slug" element={<RequireAuth roles={AREA_ROLES.andon}><AndonTv /></RequireAuth>} />
       <Route element={<Layout />}>
         <Route index element={<Home />} />
@@ -36,6 +39,7 @@ export default function App() {
         <Route path="interruptions/unexplained" element={<RequireAuth roles={AREA_ROLES.production}><UnexplainedIdle /></RequireAuth>} />
         <Route path="dashboard/records" element={<RequireAuth roles={AREA_ROLES.production}><DashboardRecords /></RequireAuth>} />
         <Route path="reporting/labour" element={<RequireAuth roles={AREA_ROLES.dashboard}><LabourReport /></RequireAuth>} />
+        <Route path="admin/manning" element={<RequireAuth roles={AREA_ROLES.production}><ManningBuilder /></RequireAuth>} />
         <Route path="admin/orders" element={<RequireAuth roles={AREA_ROLES.production}><Orders /></RequireAuth>} />
         <Route path="admin/calendar" element={<RequireAuth roles={AREA_ROLES.admin}><CalendarAdmin /></RequireAuth>} />
         <Route path="admin" element={<RequireAuth roles={AREA_ROLES.admin}><Admin /></RequireAuth>} />

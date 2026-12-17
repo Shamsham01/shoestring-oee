@@ -1,0 +1,203 @@
+.manning-builder {
+  max-inline-size: 92rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.manning-builder-head,
+.manning-builder-station header,
+.manning-builder-slot,
+.manning-builder-actions,
+.manning-block-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.manning-builder-head { justify-content: space-between; padding: 0.5rem 0; }
+.manning-builder-head h1 { margin: 0.2rem 0; font-size: clamp(1.7rem, 3vw, 2.65rem); }
+.manning-builder-head p { margin: 0; color: var(--bs-secondary-color); }
+.manning-builder-head .manning-eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.72rem;
+  font-weight: 750;
+  color: var(--bs-primary-text-emphasis);
+}
+
+.manning-filters,
+.manning-time-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+}
+
+.manning-filters {
+  border: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+  border-radius: 0.85rem;
+  padding: 0.85rem;
+}
+
+.manning-filters .form-label { font-weight: 650; font-size: 0.87rem; margin-bottom: 0.3rem; }
+.manning-builder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 29rem), 1fr));
+  gap: 0.8rem;
+  align-items: start;
+}
+
+.manning-builder-station {
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.85rem;
+  overflow: hidden;
+  background: var(--bs-body-bg);
+}
+
+.manning-builder-station header {
+  justify-content: space-between;
+  padding: 0.75rem 0.85rem;
+  background: var(--bs-tertiary-bg);
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.manning-builder-station h2 { margin: 0; font-size: 1.05rem; }
+.manning-builder-station header p {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--bs-secondary-color);
+}
+
+.manning-inline-editor {
+  border: 1px solid var(--bs-border-color);
+  padding: 0.75rem;
+  border-radius: 0.55rem;
+  background: var(--bs-tertiary-bg);
+}
+.manning-inline-editor h3 { font-size: 1rem; font-weight: 700; margin: 0 0 0.55rem; }
+.manning-inline-actions { display: flex; justify-content: end; gap: 0.55rem; margin-block-start: 0.7rem; }
+.manning-empty { margin: 0; padding: 0.85rem; color: var(--bs-secondary-color); }
+.manning-builder-assignments { list-style: none; padding: 0; margin: 0; }
+.manning-builder-assignments li { display: grid; gap: 0.55rem; padding: 0.65rem 0.85rem; }
+.manning-builder-assignments li + li { border-top: 1px solid var(--bs-border-color); }
+.manning-time-chip, .manning-note { border-radius: 0.4rem; padding: 0.22rem 0.48rem; overflow-wrap: anywhere; }
+.manning-time-chip {
+  color: var(--bs-primary-text-emphasis);
+  background: var(--bs-primary-bg-subtle);
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.manning-note { background: var(--bs-secondary-bg); color: var(--bs-secondary-color); font-size: 0.82rem; }
+
+.andon-toolbar-link {
+  color: var(--andon-text);
+  font-size: 0.84rem;
+  font-weight: 650;
+  padding: 0.25rem 0.45rem;
+  text-underline-offset: 0.2em;
+}
+
+.manning-screen-clock {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--andon-text);
+  font-size: clamp(1.15rem, 2.7vw, 2.3rem);
+  font-weight: 750;
+}
+
+.manning-tv-board {
+  display: grid;
+  gap: clamp(0.8rem, 1.5vw, 1.4rem);
+  align-content: start;
+  padding: clamp(0.35rem, 1vw, 1rem);
+}
+
+.manning-tv-board h2 { margin: 0 0 0.65rem; font-size: clamp(1.15rem, 2vw, 1.9rem); }
+.manning-tv-board h3 { margin: 0; font-size: clamp(1.05rem, 1.45vw, 1.5rem); }
+.manning-tv-board ol, .manning-tv-board ul { list-style: none; padding: 0; margin: 0; }
+.manning-tv-board p { margin: 0; color: var(--andon-muted); font-size: clamp(0.96rem, 1.15vw, 1.2rem); }
+
+.manning-tv-moves, .manning-tv-timeline {
+  background: var(--andon-panel);
+  padding: clamp(0.65rem, 1.3vw, 1.2rem);
+  border: 1px solid var(--andon-border);
+  border-radius: 0.85rem;
+}
+
+.manning-tv-moves { border-inline-start: 0.35rem solid var(--andon-warn); }
+.manning-tv-moves ol, .manning-tv-stations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5rem), 1fr));
+  gap: 0.7rem;
+}
+
+.manning-tv-moves li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.7rem;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+  background: var(--andon-bg);
+  padding: 0.7rem 0.8rem;
+  border-radius: 0.65rem;
+  font-size: clamp(0.92rem, 1.15vw, 1.3rem);
+}
+
+.manning-tv-moves ol + p { margin-top: 0.55rem; }
+.manning-tv-moves time { color: var(--andon-text); font-size: 1.25em; font-weight: 800; }
+.manning-tv-stations article {
+  background: var(--andon-panel);
+  border: 1px solid var(--andon-border);
+  border-block-start: 0.25rem solid var(--andon-border);
+  padding: 0.65rem 0.8rem;
+  border-radius: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.manning-tv-stations article.is-staffed { border-block-start-color: var(--andon-good); }
+.manning-tv-stations header > span {
+  display: block;
+  color: var(--andon-muted);
+  font-size: 0.85em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.manning-tv-stations article p { margin-block-start: 0.45rem; }
+.manning-tv-stations li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 0.65rem;
+  align-items: baseline;
+  padding: 0.45rem 0 0.2rem;
+}
+.manning-tv-stations li + li { border-top: 1px solid var(--andon-border); }
+.manning-tv-stations li strong { font-size: clamp(1.12rem, 1.55vw, 1.7rem); }
+.manning-tv-stations li small { display: block; color: var(--andon-muted); }
+.manning-tv-move-badge {
+  color: var(--andon-text);
+  font-size: 0.88rem;
+  border-radius: 0.35rem;
+  padding: 0.18rem 0.4rem;
+  background: color-mix(in srgb, var(--andon-warn) 20%, var(--andon-panel));
+}
+
+.manning-tv-timeline-title { display: flex; justify-content: space-between; gap: 0.6rem; align-items: baseline; }
+.manning-tv-timeline-title > span { color: var(--andon-muted); }
+.manning-tv-ruler { display: flex; justify-content: space-between; color: var(--andon-muted); gap: 0.35rem; }
+.manning-tv-lanes { border-top: 1px solid var(--andon-border); margin-block-start: 0.65rem; padding-block-start: 0.55rem; }
+.manning-tv-lanes li { display: grid; gap: 0.3rem; margin-block: 0.3rem 0.55rem; }
+.manning-tv-lane-label { display: flex; flex-wrap: wrap; gap: 0.25rem 0.65rem; align-items: baseline; }
+.manning-tv-lane-label > span { color: var(--andon-muted); }
+.manning-tv-track { position: relative; height: 0.5rem; border-radius: 999px; background: var(--andon-bg); }
+.manning-tv-block { position: absolute; inset-block: 0; border-radius: inherit; background: var(--andon-good); }
+.manning-tv-marker { position: absolute; inset-block: -0.15rem; border-left: 2px solid var(--andon-warn); }
+
+@media (prefers-reduced-motion: reduce) {
+  .andon-toolbar:has(.andon-toolbar-link) { transition: none; }
+}

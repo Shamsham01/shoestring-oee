@@ -19,6 +19,7 @@ urlpatterns = [
     path("", include("apps.reporting.urls")),
     path("", include("apps.masterdata.urls")),
     path("", include("apps.notifications.urls")),
+    path("", include("apps.manning.urls")),
     path("system/status/", SystemStatusView.as_view(), name="system-status"),
     path("schema/", SpectacularJSONAPIView.as_view(), name="schema"),
     path("docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="api-docs"),
