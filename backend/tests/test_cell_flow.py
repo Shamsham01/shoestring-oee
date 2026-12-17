@@ -406,3 +406,85 @@ def test_entry_replaces_scrap_without_increasing_plan_or_inventing_wip(
     assert JobState.objects.get(job_id=entry["job_id"]).processed_total == 16
     order.refresh_from_db()
     assert order.current_planned_quantity == 15
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("scrap_step", "initial_steps"), [(1, 2), (1, 5), (5, 5)])
+def test_closed_short_order_can_make_up_one_piece_on_same_order(
+        api_client, job, line, make_user, scrap_step, initial_steps):
+    from apps.events.models import ProductionEvent
+    from apps.orders.quantities import quantity_summary
+
+    select_policy(GOOD_BY_DEFAULT)
+    cell, stations = line
+    operator = make_user("make-up-operator", "operator")
+    order = _order(job, cell, operator, "MAKE-UP", quantity=15)
+    reason = ReasonCode.objects.create(
+        site=job.site, code="REJECT", name="Scrapped part", kind=ReasonCode.Kind.SCRAP,
+        operator_selectable=True, applies_to=["FIRST_PASS_SCRAP"],
+    )
+    login(api_client, operator)
+    sessions = []
+    for number, station in enumerate(stations[:initial_steps], 1):
+        step = _pull(api_client, station, order)
+        sessions.append(step)
+        _quantity(api_client, step, 14 if scrap_step == 1 and number > 1 else 15)
+        if number == scrap_step:
+            _scrap(api_client, station, step, reason, status=201)
+        closed = post(api_client, "/api/v1/production/complete/", {"session": step["session_id"]})
+        assert closed.status_code == 201, closed.content
+
+    assert quantity_summary(order)["outstanding"] == (1 if initial_steps == 5 else 15)
+    entry = stations[0]
+    assert _availability(_queue(api_client, entry), order) == 1
+    assert _queue(api_client, entry)["items"][0]["can_make_up"] is True
+    assert _availability(_queue(api_client, stations[1]), order) == 0
+    early = post(api_client, f"/api/v1/workstations/{stations[1].pk}/pull/",
+                 {"order_id": str(order.pk)})
+    assert early.status_code == 409 and early.json()["error"]["code"] == "no_wip"
+    direct = post(api_client, "/api/v1/production/start/", {
+        "job": sessions[0]["job_id"], "station": str(entry.pk),
+    })
+    assert direct.status_code == 409 and direct.json()["error"]["code"] == "job_completed"
+
+    initial_runs = zip(stations[:initial_steps], sessions, strict=True)
+    for number, (station, initial) in enumerate(initial_runs, 1):
+        item, = _queue(api_client, station)["items"]
+        assert item["available_quantity"] == 1 and item["can_make_up"] is True
+        historical = ProductionSession.objects.get(pk=initial["session_id"])
+        retry_key = uuid.uuid4().hex
+        makeup = _pull(api_client, station, order, retry_key)
+        assert makeup["job_id"] == initial["job_id"]
+        assert makeup["session_id"] != str(historical.id)
+        assert _pull(api_client, station, order, retry_key) == makeup
+        start_event = ProductionEvent.objects.get(
+            session_id=makeup["session_id"], event_type="JOB_STARTED")
+        assert start_event.payload["make_up"] is True
+        historical.refresh_from_db()
+        assert historical.state == "ENDED" and historical.end_reason == "COMPLETED"
+        assert historical.ended_at <= start_event.occurred_at
+        _quantity(api_client, makeup, 2, status=409)
+        _quantity(api_client, makeup, 1)
+        closed = post(api_client, "/api/v1/production/complete/", {
+            "session": makeup["session_id"],
+        })
+        assert closed.status_code == 201, (number, closed.content)
+
+    for station in stations[initial_steps:]:
+        assert _availability(_queue(api_client, station), order) == 15
+        remaining_step = _pull(api_client, station, order)
+        _quantity(api_client, remaining_step, 15)
+        closed = post(api_client, "/api/v1/production/complete/", {
+            "session": remaining_step["session_id"],
+        })
+        assert closed.status_code == 201, closed.content
+
+    summary = quantity_summary(order)
+    assert (summary["current_ordered"], summary["final_accepted"], summary["outstanding"]) == (
+        15, 15, 0)
+    assert summary["scrap"] == 1
+    assert ProductionJob.objects.filter(order=order).count() == 5
+    assert _queue(api_client, entry)["items"] == []
+    blocked = post(api_client, f"/api/v1/workstations/{entry.pk}/pull/",
+                   {"order_id": str(order.pk)})
+    assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "order_fulfilled"

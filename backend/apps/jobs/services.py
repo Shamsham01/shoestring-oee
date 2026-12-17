@@ -554,7 +554,8 @@ def _split_replay(key, fingerprint):
 
 
 def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
-              trigger: str = "MANUAL", occurred_at=None, now=None) -> CommandResult:
+              trigger: str = "MANUAL", occurred_at=None, now=None,
+              make_up: bool = False) -> CommandResult:
     """Start a job, or resume a suspended job at this workstation.
 
     When the job is suspended and ``station_id`` is a different workstation, this
@@ -585,6 +586,9 @@ def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
         from apps.orders.pull_flow import lock_for_job
 
         order = lock_for_job(job_id)
+        if make_up and order is None:
+            raise ApiError("Make-up work must use a pull-cell order.",
+                           code="pull_queue_required", status_code=409)
         # Inactive destinations are distinguished from unknown ones after the
         # lock, so a transfer can say the workstation is inactive.
         station_rows, job_rows = _prepare(station_ids, job_ids, active=set(),
@@ -630,7 +634,7 @@ def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
         transferred_from = str(source_id) if transferring else None
         events = engine.decide(state, engine.Start(
             str(job_id), str(station_id), str(session_id), at, trigger,
-            transferred_from), production_limits())
+            transferred_from, make_up=make_up), production_limits())
         stored = _persist(events, key=key, fingerprint=fingerprint, late=late, actor=actor,
                           source=source, job_rows=job_rows, station_rows=station_rows,
                           client_occurred_at=_client_time(occurred_at))

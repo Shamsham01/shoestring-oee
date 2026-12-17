@@ -18,6 +18,11 @@ described below.
 
 ### Fixed
 
+- **Make up shortages on the same cell order.** A completed step can start a
+  new session for the outstanding quantity. Recorded scrap at any step frees
+  capacity at entry, while downstream stations still require good upstream WIP.
+  The original order quantity and completed sessions are preserved.
+
 - **Pull-cell scrap replacements.** Step 1 can record make-up units for confirmed
   scrap without changing the order quantity. Downstream steps still consume only
   good units released by the previous workstation.

@@ -99,6 +99,19 @@ describe('Pull Queue', () => {
     await waitFor(() => expect(onPulled).toHaveBeenCalledWith('job-2'))
   })
 
+  it('offers a make-up run on the existing order instead of asking for a new job', async () => {
+    api.pullQueue.mockResolvedValue(packet({
+      items: [{ ...order, status: 'COMPLETED', planned_quantity: 15,
+        step_processed: 15, available_quantity: 1, can_make_up: true, job_id: 'existing-job' }],
+    }))
+    api.pullOrder.mockResolvedValue({ job_id: 'existing-job', session_id: 'make-up-session' })
+    const { onPulled, user } = mount()
+    expect(await screen.findByText('15 planned · 15 processed · 1 remaining')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Make up shortage ORD-1' }))
+    expect(api.pullOrder).toHaveBeenCalledWith(first.id, order.id, expect.any(String))
+    await waitFor(() => expect(onPulled).toHaveBeenCalledWith('existing-job'))
+  })
+
   it('lets a supervisor scan into the entry schedule without pulling', async () => {
     api.pullQueue.mockResolvedValue(packet())
     api.operations.mockResolvedValue({ results: [{ id: 'op-1', name: 'Pack' }] })

@@ -922,6 +922,15 @@ stays the parent used by the shift calendar and Manning Board.
    A suspended step with no units left can be reopened to close once its upstream
    step is complete.
 
+**Making up a shortage:** If the order is still short after a workstation was
+completed, start or claim your shift at step 1 and select **Make up shortage**
+on the original order in **Jobs & Schedule**. Record the missing piece, then
+pull it at each downstream workstation as it becomes available. A completed
+step starts a new session on the original job; earlier sessions and their
+counts remain in history. Confirm the gross count if adding a replacement
+takes it above plan. The order quantity does not change, and the order leaves
+the queue after the final step is complete with the required good output.
+
 ### Operator: cell overview and workstation benches
 
 Use **Switch** to choose a production cell by assembly area. A cell with one
