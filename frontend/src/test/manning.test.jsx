@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { filterAdminNav } from '../shell/adminNav'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -201,4 +202,15 @@ describe('Manning board on Andon TV', () => {
     expect(await screen.findByText('Not available for your role')).toBeInTheDocument()
     expect(requests.some((request) => request.path.startsWith(API))).toBe(false)
   })
+})
+
+it('lists the Manning Board under Production for supervisors and administrators only', () => {
+  const entries = (role) => filterAdminNav('', { roles: [role] })
+    .find((group) => group.id === 'production')?.items || []
+  for (const role of ['supervisor', 'administrator']) {
+    expect(entries(role)).toContainEqual(expect.objectContaining({ to: '/admin/manning' }))
+  }
+  for (const role of ['operator', 'reporting']) {
+    expect(entries(role)).not.toContainEqual(expect.objectContaining({ to: '/admin/manning' }))
+  }
 })
