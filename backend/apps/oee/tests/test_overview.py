@@ -40,10 +40,9 @@ def _open(client, path, params=None, as_of=AS_OF):
 
 
 @pytest.mark.django_db
-def test_overview_is_open_to_shop_floor_roles_and_hides_costs(api_client, make_user, site):
+def test_overview_is_open_to_dashboard_roles(api_client, make_user, site):
     assert_error(api_client.get(OVERVIEW), 401, "not_authenticated")
     for username, role in (
-        ("overview-op", "operator"),
         ("overview-rep", "reporting"),
         ("overview-sup", "supervisor"),
         ("overview-admin", "administrator"),
@@ -57,7 +56,7 @@ def test_overview_is_open_to_shop_floor_roles_and_hides_costs(api_client, make_u
         assert "labour_cost" not in json.dumps(body)
     login(api_client, make_user("overview-op2", "operator"))
     assert_error(api_client.get(HOME), 403, "permission_denied")
-    assert_error(api_client.post(OVERVIEW, {}, format="json"), 405, "method_not_allowed")
+    assert_error(api_client.get(OVERVIEW), 403, "permission_denied")
 
 
 @pytest.mark.django_db
@@ -259,7 +258,6 @@ def test_the_headline_carries_good_output_and_manning_for_every_viewer(
         data_quality="CONFIRMED")
 
     for username, role in (
-        ("headline-op", "operator"),
         ("headline-rep", "reporting"),
         ("headline-sup", "supervisor"),
         ("headline-admin", "administrator"),
@@ -272,14 +270,9 @@ def test_the_headline_carries_good_output_and_manning_for_every_viewer(
         assert headline["manning"]["stations"] == 1
         assert headline["manning"]["active"] == 1
         assert headline["workstations"] == 1
-        if role in {"supervisor", "administrator"}:
-            # Money only for the roles that already see costs elsewhere.
-            assert "sales_value" in headline
-            assert "gross_margin" in headline
-        else:
-            assert "sales_value" not in headline
-            assert "gross_margin" not in headline
-            assert "costs" not in body["site"]
+        assert "sales_value" in headline
+        assert "gross_margin" in headline
+        assert "costs" not in body["site"]
 
 
 @pytest.mark.django_db

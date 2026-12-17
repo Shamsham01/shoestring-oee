@@ -226,8 +226,8 @@ test('operators cannot open the quality summary API', async ({ page }) => {
   const refused = await page.request.get('/api/v1/quality/summary/')
   expect(refused.status()).toBe(403)
   await page.goto('/dashboard')
-  await expect(page.getByRole('heading', { name: 'Live overview' })).toBeVisible()
-  await expect(page.getByTestId('actuals-strip')).toBeVisible()
+  await expect(page.getByText('Not available for your role')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveCount(0)
 })
 
 test('a supervisor sees the quality summary for one job', async ({ page }) => {

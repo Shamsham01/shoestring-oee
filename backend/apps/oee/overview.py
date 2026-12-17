@@ -1,6 +1,6 @@
 """One live read of Site, departments, areas, and workstations.
 
-Figures come from the same OEE engine as Home. This payload has no costs.
+Figures come from the same OEE engine as Home. Money is optional on the headline.
 A workstation with no department or area is kept in an Unassigned bucket so
 the shop floor never hides a station.
 """

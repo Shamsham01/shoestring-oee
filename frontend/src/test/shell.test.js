@@ -28,7 +28,7 @@ describe('administration navigation', () => {
       (group) => group.items.map((item) => item.label),
     )
     expect(labels(['reporting'])).toEqual(['Labour productivity'])
-    expect(labels(['operator'])).toEqual(['Labour productivity'])
+    expect(labels(['operator'])).toEqual([])
     expect(labels(['supervisor'])).toEqual(['Production orders', 'Labour productivity'])
     expect(labels(['administrator'])).toContain('Labour productivity')
     expect(labels(['administrator'])).toContain('Sites')

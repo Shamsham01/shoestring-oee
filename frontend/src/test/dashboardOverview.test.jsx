@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import App from '../App'
 import { AuthProvider } from '../auth/AuthContext'
 
+const SUPERVISOR = { username: 'sup', display_name: 'Supervisor', roles: ['supervisor'] }
 const OPERATOR = { username: 'op1', display_name: 'Op One', roles: ['operator'] }
 const REPORTING = { username: 'rep', display_name: 'Report', roles: ['reporting'] }
 
@@ -207,7 +208,7 @@ describe('live overview drill-down', () => {
     localStorage.clear()
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const parsed = new URL(String(url), 'http://test')
-      if (parsed.pathname === '/api/v1/auth/me/') return json(200, OPERATOR)
+      if (parsed.pathname === '/api/v1/auth/me/') return json(200, SUPERVISOR)
       if (parsed.pathname === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
       if (parsed.pathname === '/api/v1/dashboards/overview/') return json(200, overviewBody(parsed.searchParams))
       if (parsed.pathname === '/api/v1/stations/st-1/') {
@@ -250,7 +251,7 @@ describe('live overview drill-down', () => {
     expect(screen.getByTestId('overview-board')).toContainElement(screen.getByTestId('workstations-strip'))
     expect(screen.getByText('Sam Lee')).toBeInTheDocument()
     expect(screen.getAllByText('Equipment fault').length).toBeGreaterThan(0)
-    expect(screen.queryByRole('link', { name: 'Review records' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Review records' })).toBeInTheDocument()
 
     const user = userEvent.setup()
     await user.click(within(screen.getByTestId('departments-strip')).getByRole('link', { name: /Cutting/ }))
@@ -319,13 +320,13 @@ describe('live overview drill-down', () => {
     expect(screen.getByRole('radio', { name: 'Current shift' })).toBeChecked()
   })
 
-  it('does not render a sales card for a role that may not see money', async () => {
+  it('does not render a sales card when the headline does not contain financial figures', async () => {
     const body = overviewBody(new URLSearchParams())
     delete body.headline.sales_value
     delete body.headline.gross_margin
     globalThis.fetch.mockImplementation(async (url) => {
       const parsed = new URL(String(url), 'http://test')
-      if (parsed.pathname === '/api/v1/auth/me/') return json(200, OPERATOR)
+      if (parsed.pathname === '/api/v1/auth/me/') return json(200, SUPERVISOR)
       if (parsed.pathname === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
       if (parsed.pathname === '/api/v1/dashboards/overview/') return json(200, body)
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
@@ -348,7 +349,7 @@ describe('live overview drill-down', () => {
     body.headline.oee = missing
     globalThis.fetch.mockImplementation(async (url) => {
       const parsed = new URL(String(url), 'http://test')
-      if (parsed.pathname === '/api/v1/auth/me/') return json(200, OPERATOR)
+      if (parsed.pathname === '/api/v1/auth/me/') return json(200, SUPERVISOR)
       if (parsed.pathname === '/api/v1/auth/csrf/') return new Response(null, { status: 204 })
       if (parsed.pathname === '/api/v1/dashboards/overview/') return json(200, body)
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
@@ -373,6 +374,9 @@ describe('live overview drill-down', () => {
     expect(screen.queryByText('Not available for your role')).not.toBeInTheDocument()
     expect(await screen.findByTestId('actuals-strip')).toHaveTextContent('Cutting')
     expect(screen.getByTestId('workstations-strip')).toHaveTextContent('Bench 1')
+    expect(screen.getByTestId('hero-sales-value')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Download CSV' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Review records' })).not.toBeInTheDocument()
   })
 
   it('keeps a zones query on the overview request and the workstation grid', async () => {
@@ -419,7 +423,7 @@ describe('live overview drill-down', () => {
     expect(screen.getByRole('button', { name: 'All zones' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('lets an operator open a zone route directly', async () => {
+  it('lets a supervisor open a zone route directly', async () => {
     renderAt('/dashboard/zones/zone-1')
     expect(await screen.findByRole('heading', { name: 'Red Zone' })).toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Red Zone')
@@ -428,5 +432,14 @@ describe('live overview drill-down', () => {
       'href',
       '/operator?workstation=st-1',
     )
+  })
+  it('never renders financial figures or requests the dashboard for an operator', async () => {
+    const backend = fetch.getMockImplementation()
+    fetch.mockImplementation((url, ...args) => (String(url).includes('/auth/me/')
+      ? json(200, OPERATOR) : backend(url, ...args)))
+    renderAt('/dashboard/zones/zone-1')
+    expect(await screen.findByText('Not available for your role')).toBeInTheDocument()
+    expect(screen.queryByTestId('hero-sales-value')).not.toBeInTheDocument()
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/dashboards/'))).toBe(false)
   })
 })

@@ -239,6 +239,9 @@ export const api = {
     }
     return request(query('/dashboards/live/', params || {}), { signal })
   },
+  workstationToday: (workstation, signal) => request(
+    `/oee/workstations/${workstation}/today/`, { signal },
+  ),
   workstationTimeline: (workstation, date, signal) => request(
     query(`/oee/workstations/${workstation}/timeline/`, date ? { date } : {}), { signal },
   ),

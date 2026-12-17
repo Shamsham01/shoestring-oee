@@ -224,9 +224,9 @@ export default function WorkstationAnalytics({
   // The page's single date control. It is the shift timeline's day navigator, so
   // the day lives here and both the timeline and the job list read it.
   const [day, setDay] = useState(null)
-  const overview = useQuery({
-    queryKey: ['workstation-analytics', workstationId],
-    queryFn: ({ signal }) => api.dashboardOverview({ period: 'today' }, signal),
+  const today = useQuery({
+    queryKey: ['workstation-analytics', 'today', workstationId],
+    queryFn: ({ signal }) => api.workstationToday(workstationId, signal),
     enabled: Boolean(workstationId),
   })
   const shift = useQuery({
@@ -265,7 +265,7 @@ export default function WorkstationAnalytics({
     enabled: Boolean(workstationId) && Boolean(canReview) && Boolean(lossWindow),
   })
 
-  const station = (overview.data?.workstations || []).find((row) => row.id === workstationId)
+  const station = today.data
   const reasons = downtime.error ? [] : downtimeRows(downtime.data?.by_reason)
   const losses = scrap.isError ? { scrap: [], rework: [] } : qualityLossRows(scrap.data)
   const todaySplit = timeBreakdown(station?.availability, 'Today')
@@ -286,8 +286,8 @@ export default function WorkstationAnalytics({
           Full history
         </Link>
       </header>
-      {overview.isPending && <Loading label="Loading workstation analytics" />}
-      {overview.error && <ErrorAlert error={overview.error} onRetry={() => overview.refetch()} />}
+      {today.isPending && <Loading label="Loading workstation analytics" />}
+      {today.error && <ErrorAlert error={today.error} onRetry={() => today.refetch()} />}
       <div className="ws-kpi" data-testid="ws-kpi">
         {FACTORS.map(([key, label, testId]) => {
           const factor = station?.[key]

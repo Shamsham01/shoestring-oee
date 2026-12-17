@@ -263,7 +263,7 @@ _LABOUR_FILTERS = {
 class LabourReportView(APIView):
     """Labour minutes, good units, and unit cost. Not an OEE figure.
 
-    Operator, supervisor, administrator, and reporting may read it. A missing
+    Supervisor, administrator, and reporting may read it. A missing
     labour rate or catalogue cost is null. CSV uses the same filters.
     """
 

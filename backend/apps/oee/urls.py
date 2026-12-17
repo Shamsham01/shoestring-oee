@@ -5,6 +5,8 @@ from . import andon_api, views
 urlpatterns = [
     path("oee/workstations/<uuid:station_id>/", views.WorkstationPeriodView.as_view(),
          name="oee-workstation"),
+    path("oee/workstations/<uuid:station_id>/today/", views.WorkstationTodayView.as_view(),
+         name="oee-workstation-today"),
     path("oee/workstations/<uuid:station_id>/timeline/",
          views.WorkstationTimelineView.as_view(), name="oee-workstation-timeline"),
     path("oee/workstations/<uuid:station_id>/jobs/",

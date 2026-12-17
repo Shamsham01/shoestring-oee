@@ -399,11 +399,15 @@ def test_roles_match_the_reporting_readers(api_client, site, make_user):
     assert_error(api_client.get(URL), 401, "not_authenticated")
     api_client.force_login(make_user("plain", ))
     assert_error(api_client.get(URL), 403, "permission_denied")
-    for role in ("operator", "supervisor", "administrator", "reporting"):
+    api_client.force_login(make_user("reader-operator", "operator"))
+    for path in (URL, CSV_URL, f"{URL}?format=csv"):
+        assert_error(api_client.get(path), 403, "permission_denied")
+    for role in ("supervisor", "administrator", "reporting"):
         api_client.force_login(make_user(f"reader-{role}", role))
         response = api_client.get(URL, {"from": "2026-01-13", "to": "2026-01-13"})
         assert response.status_code == 200, (role, response.content)
         assert response.json()["dataset"] == "labour"
+        assert api_client.get(CSV_URL).status_code == 200
 
 
 @pytest.mark.django_db
