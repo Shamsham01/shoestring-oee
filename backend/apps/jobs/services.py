@@ -575,7 +575,10 @@ def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
     replay = _committed_replay(key, fingerprint)
     if replay is not None:
         return replay
-    at, late = _resolve_time(occurred_at, now)
+    # Keep explicit and injected times unchanged; the server's own timestamp
+    # belongs to the serialized start, not to the order requests reached the API.
+    fixed_time = (_resolve_time(occurred_at, now)
+                  if occurred_at is not None or now is not None else None)
     source = "SCANNER" if trigger == "SCAN" else "OPERATOR_UI"
 
     def body(station_ids, job_ids):
@@ -621,6 +624,8 @@ def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
             raise ApiError("The job and the workstation are not at the same site.",
                            code="site_mismatch", status_code=409)
         state = engine_state(job_rows, station_rows)
+        # Lock widening or a retry may find another start already committed.
+        at, late = fixed_time if fixed_time is not None else _resolve_time(None, None)
         session_id = uuid.uuid4()
         transferred_from = str(source_id) if transferring else None
         events = engine.decide(state, engine.Start(

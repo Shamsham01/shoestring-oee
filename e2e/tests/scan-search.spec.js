@@ -10,13 +10,13 @@ test('a scan selects the job and does not start it', async ({ page }) => {
   const box = page.locator('#scan-job')
   await box.fill('E2E-SCAN')
   await box.press('Enter')
-  await expect(page.getByRole('heading', { level: 2, name: 'E2E-SCAN' })).toBeVisible()
+  await expect(page.getByTestId('operator-job-reference').filter({ hasText: 'Job E2E-SCAN' })).toBeVisible()
   await expect(page.getByText('Not started')).toBeVisible()
   await page.getByRole('button', { name: 'All jobs' }).click()
   await page.locator('#scan-job').fill('NO-SUCH-JOB')
   await page.locator('#scan-job').press('Enter')
   await expect(page.getByText('Nothing matches NO-SUCH-JOB. Choose the product from the catalogue.')).toBeVisible()
-  await expect(page.getByRole('heading', { level: 2, name: 'NO-SUCH-JOB' })).toHaveCount(0)
+  await expect(page.getByTestId('operator-job-reference').filter({ hasText: 'Job NO-SUCH-JOB' })).toHaveCount(0)
   const lookups = []
   const noteLookup = (response) => {
     if (response.request().method() !== 'GET' || !response.url().includes('/jobs/scan/')) return
@@ -35,7 +35,7 @@ test('a scan selects the job and does not start it', async ({ page }) => {
   })
   await expect.poll(() => lookups.includes('E2E-SCAN') && lookups.includes('NO-SUCH-JOB')).toBe(true)
   await expect(page.getByText('Nothing matches NO-SUCH-JOB. Choose the product from the catalogue.')).toBeVisible()
-  await expect(page.getByRole('heading', { level: 2, name: 'E2E-SCAN' })).toHaveCount(0)
+  await expect(page.getByTestId('operator-job-reference').filter({ hasText: 'Job E2E-SCAN' })).toHaveCount(0)
   expect(starts).toEqual([])
 })
 

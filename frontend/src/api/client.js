@@ -177,10 +177,22 @@ export const api = {
   chatMentionable: (id, q, signal) => request(query(`/workstations/${id}/chat/mentionable/`, { q: q || '' }), { signal }),
   departments: (params, signal) => request(query('/departments/', params), { signal }),
   areas: (params, signal) => request(query('/areas/', params), { signal }),
+  createDepartment: (body) => request('/departments/', { method: 'POST', body }),
+  updateDepartment: (id, body) => request(`/departments/${id}/`, { method: 'PATCH', body }),
+  createArea: (body) => request('/areas/', { method: 'POST', body }),
+  updateArea: (id, body) => request(`/areas/${id}/`, { method: 'PATCH', body }),
   organisationTree: (params, signal) => request(query('/organisation/tree/', params), { signal }),
   productionCells: (params, signal) => request(query('/cells/', params), { signal }),
   createProductionCell: (body) => request('/cells/', { method: 'POST', body }),
   updateProductionCell: (id, body) => request(`/cells/${id}/`, { method: 'PATCH', body }),
+  deleteProductionCell: (id) => request(`/cells/${id}/`, { method: 'DELETE' }),
+  appendCellWorkstation: (id, body) => request(`/cells/${id}/workstations/`, { method: 'POST', body }),
+  removeWorkstationFromCell: (cellId, stationId) => request(
+    `/cells/${cellId}/workstations/${stationId}/`, { method: 'DELETE' }),
+  reorderCellWorkstations: (id, station_ids) => request(`/cells/${id}/workstation-order/`, {
+    method: 'POST', body: { station_ids },
+  }),
+  deleteOrganisationWorkstation: (id) => request(`/organisation/workstations/${id}/`, { method: 'DELETE' }),
   createOrganisationWorkstation: (body) => request('/organisation/workstations/', {
     method: 'POST', body,
   }),

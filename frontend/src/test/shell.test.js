@@ -5,7 +5,7 @@ import { initials, primaryRole, roleLabels } from '../shell/user'
 describe('administration navigation', () => {
   it('keeps every section when the search is empty', () => {
     expect(filterAdminNav('').map((group) => group.label)).toEqual([
-      'Master data', 'Product catalogue', 'Production', 'Reporting', 'Access',
+      'Master data', 'Product catalogue', 'Production', 'Reporting', 'System / Advanced',
     ])
   })
 
@@ -16,8 +16,8 @@ describe('administration navigation', () => {
       .toEqual(['Production orders'])
     expect(filterAdminNav('jobs').flatMap((group) => group.items.map((item) => item.label)))
       .toEqual(['Production jobs'])
-    expect(filterAdminNav('ACCESS').flatMap((group) => group.items.map((item) => item.label)))
-      .toEqual(['Users', 'Groups'])
+    expect(filterAdminNav('USERS').flatMap((group) => group.items.map((item) => item.label)))
+      .toEqual(['Users'])
     expect(filterAdminNav('labour').flatMap((group) => group.items.map((item) => item.label)))
       .toEqual(['Labour productivity'])
     expect(filterAdminNav('no-such-screen')).toEqual([])

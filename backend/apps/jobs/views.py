@@ -235,7 +235,7 @@ def _open_pause(session):
 
 
 _JOB_WITH = ("state", "state__current_session", "product", "operation", "station",
-             "quality_policy")
+             "quality_policy", "order")
 
 
 def _job_data(job):
@@ -274,6 +274,8 @@ def _job_data(job):
         "quality_policy_version": job.quality_policy.version,
         "quality_policy_effective_at": job.quality_policy.effective_at,
         "order": job.order_id,
+        "order_number": None if job.order_id is None else job.order.order_number,
+        "step_sequence": job.step_sequence,
     }
 
 

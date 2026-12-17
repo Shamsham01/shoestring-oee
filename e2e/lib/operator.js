@@ -80,7 +80,7 @@ export async function findJob(page, number) {
   const box = page.locator('#scan-job')
   await box.fill(number)
   await box.press('Enter')
-  await expect(page.getByRole('heading', { level: 2, name: number })).toBeVisible()
+  await expect(page.getByTestId('operator-job-reference').filter({ hasText: `Job ${number}` })).toBeVisible()
 }
 
 /** Job panel event history (cockpit command bar or legacy tabs). */

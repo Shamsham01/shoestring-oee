@@ -17,6 +17,7 @@ import {
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
+import { identityDetails, itemIdentity, readableReference } from '../operator/jobIdentity'
 import LearningStatus from '../operator/LearningStatus'
 import LocationChat from '../operator/LocationChat'
 import OperatorCockpit from '../operator/OperatorCockpit'
@@ -29,7 +30,7 @@ import { promptGap } from '../components/operator/shiftTimelineModel'
 import ShiftPanel, { openIntervalFor } from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
-import PullQueue from '../operator/PullQueue'
+import { LivePullStatus, PullQueuePanel, usePullQueue } from '../operator/PullQueue'
 import { loadStation, saveStation } from '../operator/queue'
 import { useMatchMedia } from '../shell/media'
 import { useCommandQueue } from '../operator/useCommandQueue'
@@ -98,6 +99,7 @@ function applyResult(queryClient, station, result) {
   queryClient.invalidateQueries({ queryKey: ['learning', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['operator-panel', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['schedule'] })
+  if (station?.id) queryClient.invalidateQueries({ queryKey: ['pull-queue', station.id] })
 }
 
 export default function Operator() {
@@ -244,6 +246,9 @@ export default function Operator() {
   const detail = stationQuery.data
   const pullCell = Boolean(detail?.production_cell)
     && (detail.production_cell.flow_mode ?? detail.flow_mode) === 'pull_cell'
+  const pullQueue = usePullQueue(station?.id, pullCell && !showPicker
+    && (!requestedId || requestedId === station?.id) && panelIndex < 2)
+  const stepCount = pullQueue.data?.steps?.length
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
   const downstreamPullStep = pullCell && Number(detail?.step_sequence) > 1
@@ -311,6 +316,9 @@ export default function Operator() {
   })
 
   const job = jobQuery.data
+  const liveJobId = detail?.current_session?.job
+  const livePullJob = !liveJobId ? null : job?.id === liveJobId ? job
+    : (detail.unfinished_jobs ?? []).find((row) => row.id === liveJobId) || { id: liveJobId }
   const mode = job ? panelMode(job, detail) : 'start'
 
   useLayoutEffect(() => {
@@ -550,8 +558,8 @@ export default function Operator() {
     try {
       const result = await api.addScheduleEntry(station.id, jobRow.id)
       storeSchedule(result)
-      const number = result.schedule?.entries?.find((entry) => entry.job?.id === jobRow.id)?.job?.job_number
-        || jobRow.job_number
+      const scheduled = result.schedule?.entries?.find((entry) => entry.job?.id === jobRow.id)?.job
+      const number = readableReference(scheduled?.job_number) || itemIdentity(jobRow, 'Job')
       const message = result.added
         ? `${number} added to your schedule.`
         : `${number} is already on your schedule.`
@@ -580,7 +588,7 @@ export default function Operator() {
       if (serial !== scanSerial.current) return
       if (found.outcome === 'job' || found.outcome === 'already_open') {
         if (found.job?.status === 'COMPLETED') {
-          setScanError(`${found.job.job_number} is finished. It was not added.`)
+          setScanError(`${itemIdentity(found.job, 'This job')} is finished. It was not added.`)
           return
         }
         setScan('')
@@ -608,7 +616,7 @@ export default function Operator() {
       if (result.job) queryClient.setQueryData(['job', result.job.id], result.job)
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
       setDraft(null)
-      setScheduleNotice(`${result.job.job_number} added to your schedule.`)
+      setScheduleNotice(`${itemIdentity(result.job, 'Job')} added to your schedule.`)
     } catch (error) {
       setCreateError(error.message || 'The job was not added.')
     } finally {
@@ -670,7 +678,7 @@ export default function Operator() {
     const current = detail?.current_session
     if (current && current.job !== target.id && (current.state === 'ACTIVE' || current.state === 'PAUSED')) {
       const other = (detail.unfinished_jobs ?? []).find((item) => item.id === current.job)
-      setDialog({ type: 'switch', job: target, otherNumber: other?.job_number || 'the current job' })
+      setDialog({ type: 'switch', job: target, otherNumber: readableReference(other?.job_number) || itemIdentity(other, 'the current job') })
       return
     }
     const outcome = await commands.perform('/production/start/', {
@@ -718,9 +726,19 @@ export default function Operator() {
     setShiftError('')
     setShiftNotice('')
     try {
-      await api.startShift(station.id, shiftId)
-      await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
-      setShiftNotice('Shift started.')
+      const result = await api.startShift(station.id, shiftId)
+      const previous = result?.transferred_from
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] }),
+        ...(previous?.id ? [
+          queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', previous.id] }),
+        ] : []),
+      ])
+      const describe = (row) => [row.production_cell?.name || row.production_cell?.code,
+        row.name || row.code].filter(Boolean).join(' · ')
+      setShiftNotice(previous
+        ? `Moved your shift from ${describe(previous)} to ${describe(detail || station)}.`
+        : 'Shift started.')
     } catch (error) {
       setShiftError(error.message || 'The shift was not started.')
     } finally {
@@ -833,10 +851,19 @@ export default function Operator() {
           )}
           <header className="op-ws-header">
             <section className="op-ws-identity" aria-label="Current workstation">
-              <p className="op-ws-name">
-                {stationName}{' '}
-                <span className="op-ws-code ss-mono">({stationCode})</span>
-              </p>
+              {pullCell ? (
+                <p className="op-ws-cell-badge" data-testid="pull-workstation-badge">
+                  <span>{detail.production_cell.name || detail.production_cell.code}</span>
+                  <span>Step {detail.step_sequence ?? pullQueue.data?.station?.step_sequence}
+                    {stepCount ? ` of ${stepCount}` : ''}</span>
+                  <strong>{stationName}</strong>
+                </p>
+              ) : (
+                <p className="op-ws-name">
+                  {stationName}{' '}
+                  <span className="op-ws-code ss-mono">({stationCode})</span>
+                </p>
+              )}
             </section>
             {canConfigure && (
               <button type="button" className="btn btn-outline-secondary op-ws-change" aria-label="Change workstation" onClick={() => setPicking(true)}>
@@ -899,7 +926,8 @@ export default function Operator() {
                 {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
                 {detail && (
                   pullCell ? (
-                    <PullQueue
+                    <PullQueuePanel
+                      query={pullQueue}
                       key={station.id}
                       stationId={station.id}
                       canSchedule={canConfigure}
@@ -968,6 +996,10 @@ export default function Operator() {
                 )}
               </div>
               <div className="op-slide-fill">
+          {pullCell && panelIndex === 1 && (
+            <LivePullStatus query={pullQueue} stationId={station.id}
+              job={livePullJob} />
+          )}
           {selectedId && job && (
             <JobPanel
               job={job}
@@ -1874,10 +1906,11 @@ function JobPanel({
       </div>
       <div className="op-panel op-work-card">
         <div className="op-work-head">
-          <h2 className="ss-mono">{job.job_number}</h2>
+          <h2>{itemIdentity(job, 'Production job')}</h2>
           <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
         </div>
-        <p className="op-work-product">{job.product_name} · {job.operation_name}</p>
+        {identityDetails(job) && <p className="op-work-product ss-mono" data-testid="operator-job-reference">{identityDetails(job)}</p>}
+        {job.operation_name && <p className="op-work-product">{job.operation_name}</p>}
         <p className="op-work-where">{job.station_name || 'No workstation'}</p>
         <p className="op-progress" data-testid="progress">{progressText(job)}</p>
         {notice && <Alert variant="info">{notice}</Alert>}
@@ -2362,7 +2395,7 @@ function SuspendDialog({ dialog, job, station, reasons, loading, error, busy, on
       <h1 id={titleId} className="h4">Suspend job</h1>
       <p>This job can be resumed later. Suspending it does not finish the job, and it does not remove the quantity already recorded.</p>
       <dl className="op-figures">
-        <div><dt>Job number</dt><dd>{job.job_number}</dd></div>
+        {readableReference(job.job_number) && <div><dt>Job number</dt><dd>{readableReference(job.job_number)}</dd></div>}
         <div>
           <dt>Processed quantity</dt>
           <dd data-testid="suspend-processed">{quantityWithUnit(job.processed_total, unitLabel(job))}</dd>
@@ -2438,10 +2471,10 @@ function SwitchDialog({ dialog, busy, onDismiss, onConfirm }) {
   return (
     <Modal open labelledBy={titleId} onDismiss={onDismiss}>
       <h1 id={titleId} className="h4">Switch job</h1>
-      <p>{dialog.otherNumber} will be suspended. Start {dialog.job.job_number}?</p>
+      <p>{dialog.otherNumber} will be suspended. Start {readableReference(dialog.job.job_number) || itemIdentity(dialog.job)}?</p>
       <div className="op-dialog-actions">
         <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
-        <Button type="button" variant="primary" disabled={busy} onClick={onConfirm}>Start {dialog.job.job_number}</Button>
+        <Button type="button" variant="primary" disabled={busy} onClick={onConfirm}>Start {readableReference(dialog.job.job_number) || itemIdentity(dialog.job)}</Button>
       </div>
     </Modal>
   )

@@ -1,7 +1,5 @@
 """Schedule and workstation APIs for an opt-in pull routing."""
 
-import hashlib
-
 from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
@@ -30,7 +28,7 @@ from apps.orders.views import _actor, _key
 
 
 class ScheduleFields(serializers.Serializer):
-    order_number = serializers.CharField(max_length=64)
+    order_number = serializers.CharField(max_length=64, required=False)
     product_id = serializers.UUIDField()
     operation_id = serializers.UUIDField(required=False)
     planned_quantity = serializers.IntegerField(min_value=1)
@@ -130,7 +128,7 @@ class ScheduleView(ProductionView):
                            details={"field": "operation_id"})
         result = create_order(
             actor=_actor(request), idempotency_key=_key(request),
-            product_id=product.pk, order_number=fields["order_number"],
+            product_id=product.pk, order_number=fields.get("order_number"),
             planned_quantity=fields["planned_quantity"], priority=fields["priority"],
             production_cell=cell, flow_operation=operation)
         return Response(_order_ref(result.order), status=201 if result.created else 200)
@@ -178,9 +176,6 @@ class ScanScheduleView(ScheduleView):
         if len(matches) != 1:
             raise ApiError("Scan a code resolving to exactly one active item.",
                            code="validation_error", status_code=400, details={"field": "scan"})
-        # Stable across browser/network retries; a separate scan has its own key.
-        code = hashlib.sha256(_key(request).encode()).hexdigest()[:20]
-        fields.setdefault("order_number", f"CELL-{code}")
         fields["product_id"] = matches[0].pk
         return self._create(request, cell, fields)
 
