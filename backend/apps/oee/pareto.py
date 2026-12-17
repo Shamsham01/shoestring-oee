@@ -116,36 +116,42 @@ def _charge_window(start, end, facts, scrap, rework) -> None:
     # The same history the OEE window charge reads: one load serves both when
     # they share a window, and a bucket inside it costs no further query.
     history = quality_window(station_ids, start, end, scope)
-    jobs_by_station: dict = {}
-    for job_id, station_id in history.station_job_pairs():
-        jobs_by_station.setdefault(station_id, []).append(job_id)
-    if not jobs_by_station:
+    for _station, _job, charges in charged_quality_by_station_job(history):
+        for key, amounts in charges.items():
+            scrap[key] = scrap.get(key, 0) + amounts["scrap"]
+            rework[key] = rework.get(key, 0) + amounts["rework"]
+
+
+def charged_quality_by_station_job(history):
+    """Allocate reasons exactly as the Pareto does but retain job and station identity."""
+
+    pairs = history.station_job_pairs()
+    job_ids = {job_id for job_id, _ in pairs}
+    if not job_ids:
         return
-    job_ids = {job_id for pairs in jobs_by_station.values() for job_id in pairs}
     policies = history.policies(job_ids)
-    for station_id, station_jobs in jobs_by_station.items():
-        for job_id in station_jobs:
-            events = []
-            for event in history.events_for({job_id}):
-                in_window = start <= event.occurred_at < end
-                if in_window and event.station_id != station_id:
-                    continue
-                if not event.quantity:
-                    continue
-                events.append(WindowQuantity(
-                    kind=quantity_kind(event),
-                    quantity=event.quantity,
-                    in_window=in_window,
-                    rework_completed=(
-                        (event.payload or {}).get("quality_command") == "rework_completed"),
-                    reason_key="" if event.reason_id is None else str(event.reason_id),
-                ))
-            if not events:
+    by_job: dict = {}
+    for event in history.events_for(job_ids):
+        by_job.setdefault(event.job_id, []).append(event)
+    for job_id, station_id in pairs:
+        events = []
+        for event in by_job.get(job_id, ()):
+            in_window = history.start <= event.occurred_at < history.end
+            if in_window and event.station_id != station_id:
                 continue
+            if not event.quantity:
+                continue
+            events.append(WindowQuantity(
+                kind=quantity_kind(event),
+                quantity=event.quantity,
+                in_window=in_window,
+                rework_completed=(
+                    (event.payload or {}).get("quality_command") == "rework_completed"),
+                reason_key="" if event.reason_id is None else str(event.reason_id),
+            ))
+        if events:
             charges = window_reason_charges(policies.get(job_id) or "", tuple(events))
-            for key, amounts in charges.items():
-                scrap[key] = scrap.get(key, 0) + amounts["scrap"]
-                rework[key] = rework.get(key, 0) + amounts["rework"]
+            yield station_id, job_id, charges
 
 
 def _downtime_rows(facts, as_of) -> list[dict]:

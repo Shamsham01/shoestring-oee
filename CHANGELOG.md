@@ -18,6 +18,11 @@ described below.
 
 ### Changed
 
+- **Cell-first Operator cockpit.** Switch by production cell. Multi-workstation
+  cells open a live shift and flow overview, with one-tap entry to any workstation
+  bench. Single-workstation cells keep their direct cockpit. Dedicated screens
+  can pin a bench without changing anyone's shift.
+
 - **Site organisation.** Manage sites, departments, assembly areas, production
   cells and workstations in one setup screen. Adding from a parent row fills in
   the location and appends the next pull step. Reorder before production; the

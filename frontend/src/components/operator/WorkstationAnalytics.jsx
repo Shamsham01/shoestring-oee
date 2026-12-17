@@ -219,6 +219,7 @@ function recentNumber(value) {
 }
 
 export default function WorkstationAnalytics({
+  historyHref = '/operator/history',
   workstationId, stationName, stationCode, canReview = false, jobId = null,
 }) {
   // The page's single date control. It is the shift timeline's day navigator, so
@@ -282,7 +283,7 @@ export default function WorkstationAnalytics({
           <h2>Workstation analytics</h2>
           <p className="ws-analytics-station">{stationName} ({stationCode})</p>
         </div>
-        <Link className="btn btn-outline-secondary ws-history-link" to="/operator/history">
+        <Link className="btn btn-outline-secondary ws-history-link" to={historyHref}>
           Full history
         </Link>
       </header>

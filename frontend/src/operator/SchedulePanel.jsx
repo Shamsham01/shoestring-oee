@@ -70,6 +70,7 @@ function ScheduleRow({ entry, index, count, busy, onOpen, onMove, onRemove }) {
 }
 
 export default function SchedulePanel({
+  historyHref = '/operator/history',
   schedule, loading, error, onRetry, busy, startNextBlocked = false, station,
   onOpen, onStartNext, onMove, onRemove,
 }) {
@@ -84,7 +85,7 @@ export default function SchedulePanel({
       <div className="op-schedule-head">
         <h2 id="schedule-heading">My schedule</h2>
         <Link
-          to="/operator/history"
+          to={historyHref}
           className="btn btn-outline-secondary op-schedule-history"
         >
           History{completedCount > 0 ? ` (${completedCount})` : ''}

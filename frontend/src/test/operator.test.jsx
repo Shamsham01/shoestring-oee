@@ -135,11 +135,11 @@ function page(results) {
   return { count: results.length, next: null, previous: null, results }
 }
 
-function renderScreen() {
+function renderScreen(path = '/operator') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <AuthProvider><Operator /></AuthProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -239,6 +239,12 @@ describe('operator screen', () => {
       if (!options.method || options.method === 'GET') {
         gets.push({ pathname, search: parsed.search })
       }
+      if (pathname === '/api/v1/cells/operator-directory/') {
+        return json(200, world.cellDirectory || { cells: [], standalone_stations: [world.station] })
+      }
+      if (pathname === '/api/v1/cells/flow-1/cockpit/') return json(200, world.cellCockpit)
+      if (pathname === '/api/v1/stations/st-2/' && world.bench2) return json(200, world.bench2)
+      if (pathname === '/api/v1/stations/st-3/' && world.bench3) return json(200, world.bench3)
       if (pathname === '/api/v1/stations/') return json(200, page([world.station]))
       if (pathname === '/api/v1/stations/st-1/') return json(200, world.station)
       if (pathname === '/api/v1/workstations/st-1/pull-queue/') {
@@ -907,10 +913,108 @@ describe('operator screen', () => {
     localStorage.clear()
     currentUser = SUPERVISOR
     renderScreen()
-    expect(await screen.findByRole('heading', { name: 'Choose a workstation' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Choose a production cell' })).toBeInTheDocument()
     await userEvent.setup().click(await screen.findByRole('button', { name: /Bench 1/ }))
     expect(await screen.findByRole('button', { name: jobCardName('J-100') })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Change workstation' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Change production cell' })).toBeInTheDocument()
+  })
+
+  function setupCellDirectory() {
+    world.bench2 = { ...world.station, id: 'st-2', code: 'WS2', name: 'WS2', step_sequence: 2 }
+    world.bench3 = { ...world.station, id: 'st-3', code: 'WS3', name: 'WS3', step_sequence: 3 }
+    const cell = {
+      id: 'flow-1', code: 'C100', name: 'Cell 100', area_id: 'area-1', area_name: 'Assembly A',
+      stations: [
+        { id: 'st-1', code: 'WS1', name: 'WS1', step_sequence: 1 },
+        world.bench2, { ...world.bench3, is_output_station: true },
+      ],
+    }
+    const solo = {
+      id: 'solo-1', code: 'C13A', name: 'Cell 13A', area_id: 'area-2', area_name: 'Assembly B',
+      stations: [world.station],
+    }
+    world.cellDirectory = { cells: [cell], standalone_stations: [] }
+    world.cellCockpit = {
+      cell, shift: { name: 'Morning', starts_at: '2026-12-09T06:00:00Z', ends_at: '2026-12-09T14:00:00Z' },
+      stations: cell.stations.map((station, index) => ({
+        ...station, status: ['running', 'down', 'idle'][index],
+        operators: index === 1 ? ['Sam Lee'] : [],
+        job: index === 1 ? { product_code: 'WIDGET-A100', good_quantity: 8, planned_quantity: 10 } : null,
+      })),
+      wip: [{ from_station_id: 'st-1', to_station_id: 'st-2', available: 3 },
+        { from_station_id: 'st-2', to_station_id: 'st-3', available: 0 }],
+      orders: [{ id: 'order-1', product_code: 'WIDGET-A100', planned_quantity: 10, good_quantity: 5, steps: [] }],
+      metrics: { oee: 82, good_quantity: 5, planned_quantity: 7, downtime_seconds: 120, scrap_quantity: 1 },
+      downtime: [{ reason: 'Waiting for material', seconds: 120, stations: [{ station_id: 'st-2', seconds: 120 }] }],
+      scrap: [{ reason: 'Damaged', quantity: 1, unit: 'pcs', stations: [{ station_id: 'st-1', quantity: 1 }] }],
+      hourly: [{ starts_at: '2026-12-09T06:00:00Z', ends_at: '2026-12-09T07:00:00Z', good_quantity: 5 }],
+      messages: [{ id: 'message-1', station_name: 'WS3', author: 'Sam Lee', body: 'Ready for handover', created_at: '2026-12-09T08:00:00Z' }],
+      events: [{ id: 'event-1', station_name: 'WS2', description: 'Downtime started', occurred_at: '2026-12-09T09:00:00Z' }],
+    }
+    return { cell, solo }
+  }
+
+  it('groups single-workstation cells by area and opens the existing direct cockpit', async () => {
+    localStorage.clear()
+    currentUser = SUPERVISOR
+    const { solo } = setupCellDirectory()
+    world.cellDirectory.cells = [solo]
+    const user = userEvent.setup()
+    renderScreen()
+    expect(await screen.findByRole('heading', { name: 'Assembly B' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Cell 13A · 1 station' }))
+    expect(await screen.findByRole('heading', { name: 'Job Scanner' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Cell live cockpit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Workstation benches' })).not.toBeInTheDocument()
+    expect(gets.some(({ pathname }) => pathname.endsWith('/cockpit/'))).toBe(false)
+  })
+
+  it('opens the multi-workstation overview with live data and lets operators navigate benches without posting', async () => {
+    localStorage.clear()
+    currentUser = SUPERVISOR
+    setupCellDirectory()
+    const user = userEvent.setup()
+    renderScreen()
+    expect(await screen.findByRole('heading', { name: 'Assembly A' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Cell 100 · 3 stations' }))
+    const flow = await screen.findByRole('region', { name: 'Workstation flow' })
+    expect(within(flow).getByText('3 WIP')).toBeVisible()
+    expect(within(flow).getByText('0 WIP')).toBeVisible()
+    expect(within(flow).getByText('Down')).toBeVisible()
+    expect(within(flow).getByText('Sam Lee')).toBeVisible()
+    expect(screen.getByText('82%')).toBeVisible()
+    expect(screen.getByText('WS2: 2 min')).toBeVisible()
+    expect(screen.getByText('WS1: 1 pcs')).toBeVisible()
+    expect(screen.getByText('Ready for handover')).toBeVisible()
+    expect(screen.getByText('Downtime started')).toBeVisible()
+    await user.click(within(flow).getByRole('button', { name: 'Open WS3 bench' }))
+    let nav = await screen.findByRole('navigation', { name: 'Workstation benches' })
+    expect(within(nav).getByRole('button', { name: 'WS3' })).toHaveAttribute('aria-current', 'location')
+    await user.click(within(nav).getByRole('button', { name: 'WS2' }))
+    nav = await screen.findByRole('navigation', { name: 'Workstation benches' })
+    expect(within(nav).getByRole('button', { name: 'WS2' })).toHaveAttribute('aria-current', 'location')
+    await user.click(within(nav).getByRole('button', { name: /Cell 100 Overview/ }))
+    expect(await screen.findByRole('heading', { name: 'Cell 100' })).toBeVisible()
+    expect(posts).toHaveLength(0)
+  })
+
+  it('cannot open a station outside the linked cell and respects a browser bench pin on reload', async () => {
+    currentUser = SUPERVISOR
+    setupCellDirectory()
+    const unauthorized = renderScreen('/operator?cell=flow-1&station=other')
+    expect(await screen.findByText('This cell or workstation is not available.')).toBeVisible()
+    expect(gets.some(({ pathname }) => pathname === '/api/v1/stations/other/')).toBe(false)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Choose a production cell' }))
+    expect(await screen.findByRole('heading', { name: 'Choose a production cell' })).toBeVisible()
+    unauthorized.unmount()
+    const pinned = renderScreen('/operator?cell=flow-1&station=st-3')
+    await user.click(await screen.findByRole('button', { name: 'Pin this workstation on this screen' }))
+    expect(screen.getByRole('button', { name: 'Unpin this workstation' })).toHaveAttribute('aria-pressed', 'true')
+    pinned.unmount()
+    renderScreen()
+    const nav = await screen.findByRole('navigation', { name: 'Workstation benches' })
+    expect(within(nav).getByRole('button', { name: 'WS3' })).toHaveAttribute('aria-current', 'location')
   })
 
   it('lays the home screen out for a scan and active job groups', async () => {
@@ -920,12 +1024,12 @@ describe('operator screen', () => {
     expect(screen.getByPlaceholderText('Scan barcode or enter job')).toBe(screen.getByLabelText('Scan barcode or enter job'))
     expect(screen.getByText(/Scanning a job selects it. Start begins it/)).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Current workstation' })).toHaveTextContent('Bench 1 (ST-01)')
-    expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change production cell' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Active' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Suspended' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Completed' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'My schedule' })).toBeInTheDocument()
-    expect(screen.getByText('No jobs on this list yet.')).toBeInTheDocument()
+    expect(await screen.findByText('No jobs on this list yet.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add to schedule' })).toBeInTheDocument()
     expect(await screen.findByTestId('count-active')).toHaveTextContent('2')
     expect(screen.getByTestId('count-suspended')).toHaveTextContent('0')
@@ -1250,7 +1354,7 @@ describe('operator screen', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/Ask a supervisor to choose the workstation/)
     expect(alert.textContent).not.toMatch(/create a job|add a job|cannot add/i)
-    expect(screen.queryByRole('button', { name: 'Change workstation' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change production cell' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /create job/i })).not.toBeInTheDocument()
   })
 
@@ -1480,7 +1584,7 @@ describe('operator screen', () => {
     expect(badge).toHaveTextContent('Assembly Cell')
     await waitFor(() => expect(badge).toHaveTextContent('Step 2 of 3'))
     expect(badge).toHaveTextContent('Bench 1')
-    expect(screen.getByRole('button', { name: 'Change workstation' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Change production cell' })).toBeVisible()
     await userEvent.setup().click(screen.getByRole('tab', { name: 'Live Cockpit' }))
     const flow = await screen.findByRole('region', { name: 'Live cell flow' })
     expect(flow).toHaveTextContent('Available WIP from WS1:')

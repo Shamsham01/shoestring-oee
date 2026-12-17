@@ -125,8 +125,8 @@ def _order_ref(order):
     }
 
 
-def board(cell, number=None):
-    steps = route(cell)
+def scheduled_orders(cell, steps):
+    """Active schedule rows and their step jobs, loaded in two queries."""
     finished = ProductionJob.objects.filter(
         order_id=OuterRef("pk"), step_sequence=len(steps), state__status=JobStatus.COMPLETED)
     orders = list(cell.orders.filter(status=OrderStatus.OPEN).filter(~Exists(finished))
@@ -134,6 +134,12 @@ def board(cell, number=None):
     by_order = defaultdict(dict)
     for job in step_jobs([order.pk for order in orders]):
         by_order[job.order_id][job.step_sequence] = job
+    return orders, by_order
+
+
+def board(cell, number=None):
+    steps = route(cell)
+    orders, by_order = scheduled_orders(cell, steps)
     links = [{"from": _station_ref(left), "to": _station_ref(right), "available_quantity": 0}
              for left, right in zip(steps, steps[1:], strict=False)]
     items = []

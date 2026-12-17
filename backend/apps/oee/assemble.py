@@ -6,6 +6,7 @@ store a period cache and it has no command that sets an OEE figure.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import replace
 from datetime import timedelta
 from fractions import Fraction
@@ -91,7 +92,7 @@ class StationRead:
     """
 
     def __init__(self, station_id, start, end, scope=None):
-        self.station = _station(station_id)
+        self.station = station_id if isinstance(station_id, Station) else _station(station_id)
         self.scope = scope
         self.start = start
         self.end = end
@@ -274,6 +275,52 @@ class StationRead:
             self._history = quality_window(
                 {self.station.id}, self.start, self.end, self.scope)
         return self._history.window(start, end, {self.station.id})
+
+
+def cell_station_reads(stations, start, end, *, as_of):
+    """Hydrate OEE reads for a shared cell window without per-station SQL."""
+
+    reads = {station.pk: StationRead(station, start, end) for station in stations}
+    if not reads:
+        return reads
+    sessions = list(
+        ProductionSession.objects.filter(station_id__in=reads)
+        .filter(started_at__lt=end + _SESSION_CONTEXT)
+        .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start - _SESSION_CONTEXT))
+        .select_related("job", "job__quality_policy", "job__product")
+    )
+    by_station = defaultdict(list)
+    for session in sessions:
+        by_station[session.station_id].append(session)
+    pauses = defaultdict(list)
+    for pause in PauseInterval.objects.filter(session__in=sessions).select_related("reason"):
+        pauses[pause.session_id].append(pause)
+    by_output = defaultdict(list)
+    for event in _processed(start=start, end=end).filter(station_id__in=reads):
+        by_output[event.station_id].append(event)
+    jobs = {session.job_id: session.job for session in sessions}
+    jobs.update({event.job_id: event.job for output in by_output.values() for event in output})
+    states = {row.job_id: row for row in JobState.objects.filter(job_id__in=jobs)}
+    participation_for(jobs)
+    standards = list(StandardVersion.objects.filter(
+        Q(station_id__in=reads) | Q(station_id__isnull=True),
+        product_id__in={job.product_id for job in jobs.values()},
+        operation_id__in={job.operation_id for job in jobs.values()},
+    ))
+    history = quality_window(reads, start, end)
+    history.projections(history.job_ids())
+    for station_id, read in reads.items():
+        read.as_of = as_of
+        read._sessions = by_station[station_id]
+        read._pauses = [pause for row in read._sessions for pause in pauses[row.pk]]
+        read._processed = by_output[station_id]
+        read._states = states
+        read._standards = _standard_rows(
+            row for row in standards if row.station_id in {None, station_id})
+        read._history = history
+        # A shift snapshot needs neither per-station nor per-hour ETA forecasts.
+        read._future = ()
+    return reads
 
 
 def _shift_target(sessions, calendar, standards, presence, start, end, done):
@@ -802,6 +849,10 @@ def _standards(outputs, sessions, job=None, *, station=None) -> tuple[Standard, 
         rows = rows.filter(Q(station_id=station.id) | Q(station_id__isnull=True))
     else:
         rows = rows.filter(station_id__isnull=True)
+    return _standard_rows(rows)
+
+
+def _standard_rows(rows):
     return tuple(
         Standard(
             version_id=str(row.id),

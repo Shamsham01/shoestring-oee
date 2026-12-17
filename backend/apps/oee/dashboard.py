@@ -291,7 +291,7 @@ def _window_fact(station, start, end, scope=None) -> _Fact:
         station, (start, end), parts, False, parts["result"].calendar_status, scope, read=read)
 
 
-def current_shift_window(station, now):
+def current_shift_window(station, now, *, include_breaks=False):
     probe_start = now - timedelta(hours=36)
     probe_end = now + timedelta(hours=36)
     try:
@@ -311,8 +311,11 @@ def current_shift_window(station, now):
             continue
         parsed.append((segment["kind"], start, end, shift.get("id")))
     containing = None
+    allowed = {KIND_PRODUCTION, KIND_OVERTIME}
+    if include_breaks:
+        allowed.add(KIND_BREAK)
     for kind, start, end, shift_id in parsed:
-        if kind in {KIND_PRODUCTION, KIND_OVERTIME} and start <= now < end:
+        if kind in allowed and start <= now < end:
             containing = (start, end, shift_id)
             break
     if containing is None:
