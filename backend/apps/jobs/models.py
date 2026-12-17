@@ -480,3 +480,27 @@ class GapDeclaration(models.Model):
 
     def __str__(self):
         return f"{self.station_id} {self.started_at}-{self.ended_at}"
+
+
+class CellMessage(models.Model):
+    """A shared message owned by the production cell, not a workstation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    production_cell = models.ForeignKey(
+        "masterdata.ProductionCell", on_delete=models.CASCADE, related_name="messages")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="cell_messages")
+    body = models.TextField(blank=True, default="")
+    image_path = models.CharField(max_length=512, blank=True, default="")
+    image_width = models.PositiveIntegerField(null=True, blank=True)
+    image_height = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["production_cell", "-created_at"],
+                         name="jobs_cell_message_recent"),
+        ]
+
+    def __str__(self):
+        return f"{self.production_cell_id}: {self.created_at}"

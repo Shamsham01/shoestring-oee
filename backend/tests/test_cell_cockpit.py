@@ -172,4 +172,11 @@ def test_live_cockpit_rolls_up_scope_and_preserves_flow(api_client, line, job, m
     }
     assert {row["station_id"] for row in body["events"]} == {str(s.pk) for s in stations}
     # Queries stay fixed for the populated line, including history and calendar reads.
-    assert len(qs) <= 35, f"Expected at most 35 queries, got {len(qs)}"
+    assert len(qs) <= 37, f"Expected at most 37 queries, got {len(qs)}"
+    timeline = {lane["station_id"]: lane["segments"] for lane in body["timeline"]}
+    assert list(timeline) == [str(row.pk) for row in stations]
+    assert [segment["state"] for segment in timeline[str(first.pk)]] == [
+        "idle", "running", "downtime", "future",
+    ]
+    assert timeline[str(first.pk)][2]["reason"]["name"] == fault.name
+    assert timeline[str(first.pk)][0]["local_start"].startswith("2026-12-17T03:00")

@@ -991,7 +991,7 @@ function OperatorBench({ initialStation, requestedId, onSwitch, benchNavigation,
               labels={WORKSTATION_LABELS}
               onIndexChange={setPanelIndex}
             />
-            {!railWide && panelIndex === 1 && (
+            {!benchNavigation && !railWide && panelIndex === 1 && (
               <button
                 type="button"
                 className="btn btn-outline-secondary op-rail-toggle"
@@ -1008,7 +1008,7 @@ function OperatorBench({ initialStation, requestedId, onSwitch, benchNavigation,
               Batch complete. This workstation session ended. Pull this step again when more units are ready.
             </Alert>
           )}
-          <div className={`op-ws-stage${panelIndex === 0 ? ' op-ws-stage-jobs' : ''}${panelIndex === 2 ? ' op-ws-stage-analytics' : ''}`}>
+          <div className={`op-ws-stage${benchNavigation ? ' op-ws-stage-cell-bench' : ''}${panelIndex === 0 ? ' op-ws-stage-jobs' : ''}${panelIndex === 2 ? ' op-ws-stage-analytics' : ''}`}>
             <SlideTrack
               index={panelIndex}
               onIndexChange={setPanelIndex}
@@ -1289,7 +1289,7 @@ function OperatorBench({ initialStation, requestedId, onSwitch, benchNavigation,
                 )}
               </div>
             </SlideTrack>
-            <aside
+            {!benchNavigation && <aside
               id="operator-rail"
               className={`op-ws-rail${panelIndex === 1 && (railWide || railOpen) ? '' : ' is-collapsed'}`}
               aria-label="Location chat and shift events"
@@ -1321,7 +1321,7 @@ function OperatorBench({ initialStation, requestedId, onSwitch, benchNavigation,
                   if (selectedId) historyQuery.refetch()
                 }}
               />
-            </aside>
+            </aside>}
           </div>
 
           {draft && (

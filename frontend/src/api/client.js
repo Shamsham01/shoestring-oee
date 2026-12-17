@@ -152,6 +152,10 @@ export const api = {
   stations: (params, signal) => request(query('/stations/', params), { signal }),
   station: (id, signal) => request(`/stations/${id}/`, { signal }),
   operatorCellDirectory: (signal) => request('/cells/operator-directory/', { signal }),
+  postCellChat: (id, { body, image }) => {
+    const path = `/cells/${encodeURIComponent(id)}/chat/`
+    return image ? postMultipart(path, { body, image }) : request(path, { method: 'POST', body: { body } })
+  },
   operatorCellCockpit: (id, signal) => request(`/cells/${encodeURIComponent(id)}/cockpit/`, { signal }),
   pullQueue: (id, signal) => request(`/workstations/${id}/pull-queue/`, { signal }),
   pullOrder: (id, orderId, idempotencyKey) => request(`/workstations/${id}/pull/`, {

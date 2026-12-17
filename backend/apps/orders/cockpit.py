@@ -7,10 +7,9 @@ from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 
-from apps.calendar.services import prime_calendar_rows
+from apps.calendar.services import planned_time, prime_calendar_rows
 from apps.events.models import ProductionEvent
-from apps.jobs.models import LocationMessage, ProductionJob
-from apps.jobs.views import _operator_name
+from apps.jobs.models import GapDeclaration, ProductionJob
 from apps.masterdata.models import ProductionCell, ReasonCode
 from apps.oee.assemble import (
     _calendar,
@@ -27,6 +26,8 @@ from apps.oee.pull_rollup import _rows as step_standard_rows
 from apps.oee.pull_rollup import is_exit, rolled_result, step_targets
 from apps.oee.quality_history import quality_window
 from apps.oee.read_cache import read_scope
+from apps.oee.timeline import _calendar_rows, _merge, _pieces, _segment_payload, _shift_runs
+from apps.orders.cell_chat import cell_messages
 from apps.orders.pull_flow import _available, _order_ref, quantities, scheduled_orders
 from apps.participation.services import suggest_shift
 from engines.oee import to_public_dict
@@ -56,7 +57,8 @@ def cockpit(cell, stations, *, now=None):
         )
         if window is None or now <= window[0]:
             performance = {
-                "shift": None, "shift_status": status, "hourly": [], "downtime": [], "scrap": [],
+                "shift": None, "shift_status": status, "hourly": [],
+                "timeline": [], "downtime": [], "scrap": [],
                 "metrics": {
                     "oee": None, "oee_reason": status, "planned_quantity": None,
                     "good_quantity": None,
@@ -68,7 +70,7 @@ def cockpit(cell, stations, *, now=None):
             performance = _shift(stations, exit_stations, anchor, window, now)
     return {
         **performance, "stations": tiles, "orders": orders, "wip": wip,
-        "events": _events(cell, stations), "messages": _messages(stations),
+        "events": _events(cell, stations), "messages": cell_messages(cell, stations),
     }
 
 
@@ -187,6 +189,7 @@ def _shift(stations, exits, anchor, window, now):
             "mixed_units": mixed_units,
             "downtime_seconds": sum(row["seconds"] for row in downtime),
         },
+        "timeline": _timeline(reads, start, end, horizon, zone),
         "hourly": [] if mixed_units else _hourly_good(exits, reads, start, horizon, zone),
         "downtime": downtime, "scrap": scrap,
     }
@@ -315,13 +318,24 @@ def _events(cell, stations):
     } for row in rows]
 
 
-def _messages(stations):
-    names = {row.pk: row.name for row in stations}
-    rows = (LocationMessage.objects.filter(workstation_id__in=names)
-            .select_related("author").order_by("-created_at", "-id")[:_FEED_LIMIT])
-    return [{
-        "id": row.pk, "station_id": row.workstation_id, "station_name": names[row.workstation_id],
-        "author": _operator_name(row.author), "body": row.body, "created_at": row.created_at,
-        "image_url": (f"/api/v1/workstations/{row.workstation_id}/chat/{row.pk}/image/"
-                      if row.image_path else None),
-    } for row in rows]
+def _timeline(reads, start, end, as_of, zone):
+    """Use the existing segment classifier with already-batched shift rows."""
+
+    timeline = []
+    declarations = defaultdict(list)
+    for row in GapDeclaration.objects.filter(
+        station_id__in=reads, started_at__lt=as_of, ended_at__gt=start,
+    ).select_related("reason"):
+        declarations[row.station_id].append(row)
+    for station_id, read in reads.items():
+        calendar = _calendar_rows(planned_time(workstation=read.station, start=start, end=end))
+        sessions = read.sessions_between(start, as_of)
+        pieces = _pieces(
+            start, end, as_of, calendar, sessions, read.pauses_between(sessions),
+            _shift_runs(calendar, zone), declarations[station_id],
+        )
+        timeline.append({
+            "station_id": station_id,
+            "segments": [_segment_payload(part, zone) for part in _merge(pieces)],
+        })
+    return timeline

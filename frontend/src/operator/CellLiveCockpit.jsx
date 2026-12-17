@@ -1,8 +1,9 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import ErrorAlert from '../components/ErrorAlert'
 import Loading from '../components/Loading'
+import { resizeImageFile } from './locationChatImage'
 import './cellCockpit.css'
 
 const LIVE_INTERVAL = 12_000
@@ -111,17 +112,42 @@ function Orders({ orders, stationNames, openSchedule }) {
   )
 }
 
-function ActivityRail({ data, timezone, stations, cellId }) {
+function ActivityRail({ data, timezone, cellId }) {
   const client = useQueryClient()
-  const [filter, setFilter] = useState('all')
+  const [filter, setFilter] = useState('chat')
   const [message, setMessage] = useState('')
-  const [stationId, setStationId] = useState('')
+  const [photo, setPhoto] = useState(null)
+  const [preview, setPreview] = useState('')
+  const [preparing, setPreparing] = useState(false)
+  const [photoError, setPhotoError] = useState(null)
+  useEffect(() => {
+    if (!photo) return
+    const url = URL.createObjectURL(photo)
+    const release = URL.revokeObjectURL.bind(URL)
+    setPreview(url)
+    return () => release(url)
+  }, [photo])
+
+  async function attachPhoto(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setPreparing(true)
+    setPhotoError(null)
+    try {
+      setPhoto(await resizeImageFile(file))
+    } catch {
+      setPhotoError({ message: 'Could not read that photo. Try a JPEG or PNG.' })
+    } finally {
+      setPreparing(false)
+    }
+  }
   const post = useMutation({
-    mutationFn: () => api.postWorkstationChat(stationId, { body: message.trim() }),
+    mutationFn: () => api.postCellChat(cellId, { body: message.trim(), image: photo }),
     onSuccess: () => {
       setMessage('')
+      setPhoto(null)
       client.invalidateQueries({ queryKey: ['operator-cell-cockpit', cellId] })
-      client.invalidateQueries({ queryKey: ['location-chat', stationId] })
     },
   })
   const feed = useMemo(() => [
@@ -144,34 +170,93 @@ function ActivityRail({ data, timezone, stations, cellId }) {
         {selected.map((row) => (
           <li key={`${row.kind}:${row.id}`}>
             <span className="op-cell-muted">
-              <span className="op-cell-station-tag">{row.station_name}</span>{' '}
+              <span className="op-cell-station-tag">{row.scope === 'cell' ? 'Cell' : row.station_name}</span>{' '}
               <time dateTime={row.timestamp}>{clock(row.timestamp, timezone)}</time>{' '}
               {row.kind === 'chat' && (typeof row.author === 'string' ? row.author : row.author?.display_name || row.author_name)}
             </span>
             <p>{row.kind === 'chat' ? row.body : (row.description || row.type)}</p>
-            {row.image_url && <a href={row.image_url} target="_blank" rel="noreferrer">View attached photo</a>}
+            {row.image_url && <a href={row.image_url} target="_blank" rel="noreferrer"><img className="op-cell-chat-photo" src={row.image_url} alt="Photo attached to message" loading="lazy" /></a>}
           </li>
         ))}
       </ol> : <p className="op-cell-muted">Nothing to show yet.</p>}
       <form className="op-cell-handover" onSubmit={(event) => {
         event.preventDefault()
-        if (stationId && message.trim() && !post.isPending) post.mutate()
+        if ((photo || message.trim()) && !post.isPending && !preparing) post.mutate()
       }}>
         <h3 className="h6">Leave a handover note</h3>
-        <label htmlFor="cell-chat-station">Workstation</label>
-        <select className="form-select form-select-sm" id="cell-chat-station" value={stationId}
-          disabled={post.isPending} onChange={(event) => setStationId(event.target.value)}>
-          <option value="">Choose a workstation</option>
-          {stations.map((station) => <option value={station.id} key={station.id}>{station.name}</option>)}
-        </select>
         <label htmlFor="cell-handover-note">Message</label>
         <textarea id="cell-handover-note" className="form-control" rows={2} value={message} maxLength={2000}
           disabled={post.isPending} onChange={(event) => setMessage(event.target.value)} />
+        <label htmlFor="cell-handover-photo">Attach photo</label>
+        <input type="file" accept="image/*" id="cell-handover-photo" className="form-control form-control-sm"
+          onChange={attachPhoto} disabled={post.isPending || preparing} />
+        {photo && <div className="op-cell-chat-attachment">
+          {preview && <img className="op-cell-chat-photo" src={preview} alt="Photo preview" />}
+          <button type="button" className="btn btn-sm btn-outline-secondary" disabled={post.isPending || preparing}
+            onClick={() => setPhoto(null)}>Remove photo</button>
+        </div>}
+        {preparing && <span role="status">Preparing photo…</span>}
+        {photoError && <ErrorAlert error={photoError} />}
         {post.error && <ErrorAlert error={post.error} />}
         <button type="submit" className="btn btn-sm btn-primary"
-          disabled={!stationId || !message.trim() || post.isPending}>Post note</button>
+          disabled={(!photo && !message.trim()) || post.isPending || preparing}>Post note</button>
       </form>
     </aside>
+  )
+}
+
+const TIMELINE_LABELS = {
+  ...STATUSES, downtime: 'Downtime', downtime_uncoded: 'Reason needed',
+  paused_planned: 'Planned stop', planned_break: 'Break', break: 'Break',
+  off_shift: 'Off shift', planned_stop: 'Planned stop', holiday: 'Holiday',
+  future: 'Upcoming', scheduled: 'Upcoming',
+}
+
+function ShiftTimeline({ timeline, shift, timezone, names }) {
+  const start = Date.parse(shift?.starts_at)
+  const finish = Date.parse(shift?.ends_at)
+  const span = finish - start
+  const available = span > 0 && timeline?.length > 0
+  const legend = [
+    ['running', 'Running'], ['downtime', 'Downtime'], ['idle', 'Idle'],
+    ['paused_planned', 'Break / planned stop'], ['future', 'Upcoming / off shift'],
+  ]
+  const percentage = (at) => Math.min(100, Math.max(0, 100 * (Date.parse(at) - start) / span))
+  return (
+    <section className="op-cell-section op-cell-timeline" aria-labelledby="cell-timeline-heading">
+      <header className="op-cell-section-header">
+        <h2 id="cell-timeline-heading">Shift timeline</h2>
+        {available && <span className="op-cell-muted">{clock(shift.starts_at, timezone)}–{clock(shift.ends_at, timezone)}</span>}
+      </header>
+      {!available && <p className="op-cell-muted mb-0">A scheduled shift is needed to show the workstation timeline.</p>}
+      {available && <ul className="op-cell-timeline-legend" aria-label="Timeline legend">
+        {legend.map(([state, text]) => <li key={state}><i aria-hidden="true" data-state={state} />{text}</li>)}
+      </ul>}
+      {available && <div className="op-cell-timeline-row op-cell-timeline-axis" aria-hidden="true">
+        <span />
+        <div>{[0, .25, .5, .75, 1].map((tick) => (
+          <span key={tick}>{clock(start + span * tick, timezone)}</span>
+        ))}</div>
+      </div>}
+      {available && timeline.map((row) => (
+        <div className="op-cell-timeline-row" key={row.station_id}>
+          <strong>{names.get(row.station_id) || 'Workstation'}</strong>
+          <div className="op-cell-timeline-track" role="list">
+            {(row.segments || []).map((item, i) => {
+              const left = percentage(item.start)
+              const width = percentage(item.end) - left
+              const label = TIMELINE_LABELS[item.state] || item.state?.replaceAll('_', ' ') || 'Unknown'
+              if (!(width > 0)) return null
+              const reason = typeof item.reason === 'string' ? item.reason : item.reason?.name
+              const title = `${clock(item.start, timezone)}–${clock(item.end, timezone)} · ${label}${reason ? ` · ${reason}` : ''}`
+              return <span className="op-cell-timeline-segment" key={i} role="listitem" tabIndex={0}
+                data-state={item.state} aria-label={title} title={title}
+                style={{ left: `${left}%`, width: `${width}%` }} />
+            })}
+          </div>
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -213,6 +298,7 @@ export default function CellLiveCockpit({ cell, onSwitch, onBench }) {
       {data && (
         <>
           <FlowStrip stations={stations} wip={data.wip || []} onBench={onBench} />
+          <ShiftTimeline timeline={data.timeline} shift={shift} timezone={timezone} names={stationNames} />
           <div className="op-cell-columns">
             <div className="op-cell-content">
               <section className="op-cell-section">
@@ -250,7 +336,7 @@ export default function CellLiveCockpit({ cell, onSwitch, onBench }) {
                 </div> : <p className="op-cell-muted">No hourly data for this shift.</p>}
               </section>
             </div>
-            <ActivityRail data={data} timezone={timezone} stations={stations} cellId={cell.id} />
+            <ActivityRail data={data} timezone={timezone} cellId={cell.id} />
           </div>
         </>
       )}

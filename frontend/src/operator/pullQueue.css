@@ -24,7 +24,8 @@
 .op-cell-flow li,
 .op-pull-orders > li {
   border: 1px solid var(--bs-border-color);
-  background: var(--bs-tertiary-bg);
+  background: var(--ss-card);
+  color: var(--ss-text);
   border-radius: .55rem;
   padding: .65rem .8rem;
 }

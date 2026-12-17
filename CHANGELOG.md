@@ -18,6 +18,11 @@ described below.
 
 ### Changed
 
+- **Cell Overview.** Multi-workstation cells have one shared chat with photo
+  attachments and a shift timeline across all workstations. Historic bench
+  messages retain their station labels. The overview and pull queues use the
+  same theme colours as the rest of Operator.
+
 - **Cell-first Operator cockpit.** Switch by production cell. Multi-workstation
   cells open a live shift and flow overview, with one-tap entry to any workstation
   bench. Single-workstation cells keep their direct cockpit. Dedicated screens

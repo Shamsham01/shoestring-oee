@@ -1,8 +1,13 @@
 from django.urls import path
 
-from . import cockpit_views, import_views, pull_views, views
+from . import cell_chat, cockpit_views, import_views, pull_views, views
 
 urlpatterns = [
+    path("cells/<uuid:cell_id>/chat/", cell_chat.CellChatView.as_view(),
+         name="operator-cell-chat"),
+    path("cells/<uuid:cell_id>/chat/<uuid:message_id>/image/",
+         cell_chat.CellChatImageView.as_view(),
+         name="operator-cell-chat-image"),
     path("cells/operator-directory/", cockpit_views.OperatorDirectoryView.as_view(),
          name="operator-cell-directory"),
     path("cells/<uuid:cell_id>/cockpit/", cockpit_views.CellCockpitView.as_view(),
