@@ -6,7 +6,7 @@ operators keep using the read-only workstation list on ``/stations/``.
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
@@ -16,14 +16,25 @@ from rest_framework.views import APIView
 from apps.accounts.permissions import IsAdministrator, IsProduction, IsSupervisor
 from apps.catalogue.services import installation_site
 from apps.core.errors import ApiError
+from apps.masterdata.cell_workstations import (
+    append_workstation,
+    delete_workstation,
+    ensure_no_dependants,
+    locked_cell,
+    remove_from_cell,
+    reorder_workstations,
+)
 from apps.masterdata.hierarchy import area_payload, workstation_payload
 from apps.masterdata.models import AssemblyCell, Department, ProductionCell, Station
 from apps.masterdata.serializers import (
     AreaSerializer,
+    CellWorkstationSerializer,
     DepartmentSerializer,
     ProductionCellSerializer,
+    WorkstationOrderSerializer,
     WorkstationWriteSerializer,
 )
+from apps.orders.models import ProductionOrder
 
 
 class OrgPagination(PageNumberPagination):
@@ -187,13 +198,55 @@ class ProductionCellView(_OrgRow):
     serializer_class = ProductionCellSerializer
 
     def _queryset(self):
-        return ProductionCell.objects.filter(site=installation_site())
+        return ProductionCell.objects.filter(site=installation_site()).annotate(
+            route_locked=Exists(ProductionOrder.objects.filter(production_cell_id=OuterRef("pk"))),
+        )
 
     def _load(self, row_id):
         row = self._queryset().filter(pk=row_id).first()
         if row is None:
             raise ApiError("Unknown production cell.", code="not_found", status_code=404)
         return row
+
+
+    @transaction.atomic
+    def delete(self, request, row_id):
+        cell = locked_cell(row_id, site=installation_site())
+        ensure_no_dependants(cell)
+        cell.delete()
+        return Response(status=204)
+
+
+class CellWorkstationView(_Hierarchy):
+    @extend_schema(request=CellWorkstationSerializer, responses={201: dict})
+    def post(self, request, row_id):
+        serializer = CellWorkstationSerializer(
+            data=_body(request, ("code", "name", "station_id")))
+        serializer.is_valid(raise_exception=True)
+        try:
+            station = append_workstation(row_id, site=installation_site(),
+                                         **serializer.validated_data)
+        except (ValidationError, IntegrityError) as exc:
+            raise ApiError("The workstation could not be added. Check its code and route.",
+                           code="validation_error", status_code=400) from exc
+        return Response(workstation_payload(station), status=201)
+
+
+class CellWorkstationDetailView(_Hierarchy):
+    @extend_schema(summary="Remove an unused workstation from a cell", responses={204: None})
+    def delete(self, request, row_id, station_id):
+        remove_from_cell(row_id, station_id, site=installation_site())
+        return Response(status=204)
+
+
+class CellWorkstationOrderView(_Hierarchy):
+    @extend_schema(request=WorkstationOrderSerializer, responses={200: dict})
+    def post(self, request, row_id):
+        serializer = WorkstationOrderSerializer(data=_body(request, ("station_ids",)))
+        serializer.is_valid(raise_exception=True)
+        stations = reorder_workstations(row_id, site=installation_site(),
+                                        **serializer.validated_data)
+        return Response({"workstations": [workstation_payload(row) for row in stations]})
 
 
 class WorkstationOrganisationView(_Hierarchy):
@@ -236,6 +289,11 @@ class WorkstationOrganisationDetailView(_Hierarchy):
         return Response(workstation_payload(station))
 
 
+    def delete(self, request, station_id):
+        delete_workstation(station_id, site=installation_site())
+        return Response(status=204)
+
+
 class OrganisationTreeView(_Hierarchy):
     @extend_schema(summary="Site organisation tree",
                    parameters=[
@@ -246,7 +304,9 @@ class OrganisationTreeView(_Hierarchy):
         include_inactive = request.query_params.get("include_inactive") == "true"
         departments = Department.objects.filter(site=site).order_by("code")
         areas = AssemblyCell.objects.filter(site=site).select_related("department").order_by("code")
-        production_cells = ProductionCell.objects.filter(site=site).order_by("code")
+        production_cells = ProductionCell.objects.filter(site=site).annotate(
+            route_locked=Exists(ProductionOrder.objects.filter(production_cell_id=OuterRef("pk"))),
+        ).order_by("code")
         stations = Station.objects.filter(site=site).select_related(
             "cell", "cell__department", "production_cell")
         if not include_inactive:
@@ -266,7 +326,10 @@ class OrganisationTreeView(_Hierarchy):
         cell_map = {}
         for cell in production_cells:
             if cell.area_id in area_map:
-                bucket = {**_ref(cell), "flow_mode": cell.flow_mode, "workstations": []}
+                bucket = {
+                    **_ref(cell), "flow_mode": cell.flow_mode, "is_active": cell.is_active,
+                    "route_locked": cell.route_locked, "workstations": [],
+                }
                 cell_map[cell.id] = bucket
                 area_map[cell.area_id]["production_cells"].append(bucket)
         unassigned_areas = []

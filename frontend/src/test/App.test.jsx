@@ -143,7 +143,7 @@ describe('App shell', () => {
     expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Catalogue imports')
     expect(screen.getByRole('link', { name: 'Catalogue imports' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: 'Site organisation' })).toHaveAttribute('href', '/admin/setup')
-    expect(screen.getByRole('link', { name: 'Workstations' })).toHaveAttribute('href', '/django-admin/masterdata/station/')
+    expect(screen.getByRole('link', { name: 'Workstations' })).toHaveAttribute('href', '/admin/setup#workstations')
     const user = userEvent.setup()
     await user.type(screen.getByLabelText('Search admin'), 'sites')
     expect(screen.getByRole('link', { name: 'Sites' })).toBeInTheDocument()

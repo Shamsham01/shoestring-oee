@@ -5,6 +5,12 @@ from . import views
 urlpatterns = [
     path("cells/", views.ProductionCellView.as_view(), name="production-cells"),
     path("cells/<uuid:row_id>/", views.ProductionCellView.as_view(), name="production-cell-detail"),
+    path("cells/<uuid:row_id>/workstations/", views.CellWorkstationView.as_view(),
+         name="production-cell-workstations"),
+    path("cells/<uuid:row_id>/workstations/<uuid:station_id>/",
+         views.CellWorkstationDetailView.as_view(), name="production-cell-workstation-detail"),
+    path("cells/<uuid:row_id>/workstation-order/", views.CellWorkstationOrderView.as_view(),
+         name="production-cell-workstation-order"),
     path("departments/", views.DepartmentListView.as_view(), name="departments"),
     path(
         "departments/<uuid:row_id>/",

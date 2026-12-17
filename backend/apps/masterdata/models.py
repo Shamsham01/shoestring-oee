@@ -233,27 +233,60 @@ class Station(SiteScopedModel):
             ),
         ]
 
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None:
+            self._inherit_cell_location()
+        else:
+            update_fields = set(update_fields)
+            parents = {"production_cell", "production_cell_id"}
+            location = {"site", "site_id", "cell", "cell_id"}
+            if update_fields & location and not update_fields & parents and not self._state.adding:
+                # A partial location write cannot implicitly move a workstation to a
+                # different cell that was changed only on this Python instance.
+                self.production_cell_id = type(self)._base_manager.using(
+                    kwargs.get("using") or self._state.db
+                ).values_list("production_cell_id", flat=True).get(pk=self.pk)
+            self._inherit_cell_location()
+            if self.production_cell_id and update_fields & (parents | location):
+                kwargs["update_fields"] = update_fields | {"site", "cell"}
+        return super().save(*args, **kwargs)
+
     @property
     def is_pull_step(self):
         return bool(self.production_cell_id
                     and self.production_cell.flow_mode == ProductionCell.FlowMode.PULL)
 
+    def _inherit_cell_location(self):
+        if self.production_cell_id:
+            self.site_id = self.production_cell.site_id
+            self.cell_id = self.production_cell.area_id
+
+    def full_clean(self, *args, **kwargs):
+        # Field-level validation runs before clean(), including required site.
+        self._inherit_cell_location()
+        return super().full_clean(*args, **kwargs)
+
     def clean(self):
         super().clean()
+        self._inherit_cell_location()
         reject_non_positive_money(self, ("labour_cost_per_hour",))
         reject_non_positive_manning(self)
         if self.cell_id is not None and self.cell.site_id != self.site_id:
             raise ValidationError({"cell": "The assembly area belongs to another site."})
-
-        if self.production_cell_id and (self.production_cell.site_id != self.site_id
-                                        or self.production_cell.area_id != self.cell_id):
-            raise ValidationError({
-                "production_cell": "Choose a cell within the workstation's area."})
         if self.is_pull_step and not self.step_sequence:
             raise ValidationError({"step_sequence": "A pull-cell step must be a positive integer."})
         if not self.is_pull_step and (self.step_sequence is not None or not self.is_output_station):
             raise ValidationError("Standalone workstations always count as output workstations.")
         old = Station.objects.filter(pk=self.pk).select_related("production_cell").first()
+        if old and old.is_active != self.is_active and (old.is_pull_step or self.is_pull_step):
+            raise ValidationError({
+                "is_active": "Delete an unused step or deactivate the entire production cell.",
+            })
+        if old and self.is_pull_step and not old.is_pull_step and (
+            old.sessions.exists() or old.assigned_jobs.exists()
+        ):
+            raise ValidationError("Use a workstation without job history for a new pull route.")
         route_fields = ("production_cell_id", "step_sequence", "is_output_station",
                         "cell_id", "site_id", "is_active")
         if old and any(getattr(old, field) != getattr(self, field) for field in route_fields):
