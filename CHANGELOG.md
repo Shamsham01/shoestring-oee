@@ -16,6 +16,12 @@ described below.
   downstream operators pull released units without rescanning. Each step learns
   its own target. Reports count the final step once and keep scrap from all steps.
 
+### Fixed
+
+- **Pull-cell scrap replacements.** Step 1 can record make-up units for confirmed
+  scrap without changing the order quantity. Downstream steps still consume only
+  good units released by the previous workstation.
+
 ### Changed
 
 - **Cell-first staffing and reporting.** Manning plans are grouped by area and
