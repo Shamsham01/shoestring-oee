@@ -162,7 +162,11 @@ def _event_data(event):
     station = event.station
     reason = event.reason
     method = payload.get("method")
+    batch_complete = (event.event_type == "SESSION_SUSPENDED"
+                      and payload.get("batch_complete") is True)
     reason_name = None if reason is None else reason.name
+    if batch_complete:
+        reason_name = "Step batch complete"
     note = payload.get("suspend_reason_note")
     if isinstance(note, str) and note.strip():
         if reason is not None and reason.code == "S-OTH":
@@ -194,6 +198,7 @@ def _event_data(event):
         "quantity_entered": _whole_payload_value(payload, "entered"),
         "supersedes": event.supersedes_id,
         "client_occurred_at": payload.get("client_occurred_at"),
+        **({"batch_complete": True} if batch_complete else {}),
     }
 
 

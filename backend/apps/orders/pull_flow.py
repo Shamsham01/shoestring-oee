@@ -111,7 +111,7 @@ def _can_reopen_to_close(order, number, by_step):
         return quantities(job)[0] >= order.current_planned_quantity
     upstream = by_step.get(number - 1)
     return bool(upstream and upstream.state.status == JobStatus.COMPLETED
-                and quantities(job)[0] == quantities(upstream)[1])
+                and 0 < quantities(job)[0] == quantities(upstream)[1])
 
 
 def _order_ref(order):
@@ -218,6 +218,18 @@ def _join_if_on_shift(actor, job, station, at):
         join_job(operator=actor.user, job=job, workstation=station, at=at)
 
 
+def final_upstream_quantity(order, job):
+    """Known final supply for a downstream step, or None if more could arrive.
+
+    Only used under the cell order lock. This determines whether a short step
+    can finish permanently, not whether the operator can end today's session.
+    """
+    upstream = step_jobs([order.pk]).filter(step_sequence=job.step_sequence - 1).first()
+    if upstream is not None and upstream.state.status == JobStatus.COMPLETED:
+        return quantities(upstream)[1]
+    return None
+
+
 def validate_production(order, job, events):
     if order is None:
         return
@@ -234,10 +246,6 @@ def validate_production(order, job, events):
         conflict("This quantity exceeds the units released to this step.", "wip_limit",
                  available=max(0, cap - processed))
     if any(event.type.value == EventType.JOB_COMPLETED for event in events):
-        if number > 1 and (upstream is None or upstream.state.status != JobStatus.COMPLETED
-                           or processed + addition != cap):
-            conflict("Leave this step open until upstream is complete and all WIP is processed.",
-                     "upstream_incomplete")
         # Existing unclassified/rework units must be resolved before closing.
         # The new final quantity is only implicit-good under the default policy.
         from apps.quality.policy import GOOD_BY_DEFAULT

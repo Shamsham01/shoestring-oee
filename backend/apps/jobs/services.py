@@ -20,7 +20,7 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
@@ -857,8 +857,9 @@ def record_quantity(*, actor: Actor, idempotency_key: str, session_id, method, v
 def complete_job(*, actor: Actor, idempotency_key: str, session_id, final_quantity=None,
                  short_close_reason: str = "", confirm_over_production: bool = False,
                  occurred_at=None, now=None) -> CommandResult:
-    """Complete the job. Below plan needs a reason. Above plan needs confirmation.
+    """Complete a job or end the current block of downstream pull work.
 
+    Short closure normally needs a reason and above plan needs confirmation.
     Neither changes the planned quantity.
     """
     _require_actor(actor)
@@ -924,7 +925,7 @@ def _run_session(key, fingerprint, session_id, at, late, actor, build, *, client
     job_id = session.job_id if session is not None else event.job_id
 
     def body(station_ids, job_ids):
-        from apps.orders.pull_flow import lock_for_job, validate_production
+        from apps.orders.pull_flow import final_upstream_quantity, lock_for_job, validate_production
 
         order = lock_for_job(job_id)
         station_rows, job_rows = _prepare(station_ids, job_ids, active=set(),
@@ -934,7 +935,12 @@ def _run_session(key, fingerprint, session_id, at, late, actor, build, *, client
             raise ApiError("Unknown session.", code="not_found", status_code=404,
                            details={"field": "session"})
         state = engine_state(job_rows, station_rows, extra_session_id=current.pk)
-        events = engine.decide(state, build(current, at), production_limits())
+        command = build(current, at)
+        if order is not None and current.job.step_sequence > 1 and isinstance(
+                command, engine.Complete):
+            command = replace(command, downstream_pull=True,
+                              final_upstream_quantity=final_upstream_quantity(order, current.job))
+        events = engine.decide(state, command, production_limits())
         validate_production(order, current.job, events)
         stored = _persist(events, key=key, fingerprint=fingerprint, late=late, actor=actor,
                           source="OPERATOR_UI", job_rows=job_rows, station_rows=station_rows,
