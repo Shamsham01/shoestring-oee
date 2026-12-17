@@ -577,36 +577,116 @@ def test_an_approved_target_survives_a_handover_to_another_admin(
 
 
 @pytest.mark.django_db
-def test_a_second_crew_label_does_not_mint_a_second_initial_target(job, station, make_user):
-    """Ten more observations under a different crew size stay on the manual path.
+@pytest.mark.parametrize("handover", [False, True], ids=["overlap", "handover"])
+def test_the_tenth_confirmation_activates_one_target_across_crew_changes(
+        job, station, make_user, actor, handover):
+    from apps.oee.assemble import job_run
+    from apps.participation.services import join_job, leave_job, start_shift, suggest_shift
 
-    The first approved target is the target for the scope. A new staffing label
-    proposes a recalibration for a supervisor and never auto-approves itself.
-    """
     now = timezone.now()
-    shift_at = now - timedelta(seconds=1500)
+    start = now - timedelta(seconds=900)
     _calendar(job.site)
-    _plan(job, 40)
-    first = Actor(make_user("learn-crew-a", "administrator"))
-    second = Actor(make_user("learn-crew-b", "administrator"))
-    _staff(job, first.user, station, shift_at)
-    session = _begin(first, job, station, shift_at + timedelta(seconds=20), now)
-    for index in range(10):
-        _quantity(first, session, 1, shift_at + timedelta(seconds=60 * (index + 1)), now)
-    assert StandardVersion.objects.count() == 1
+    _plan(job, 30)
+    other = make_user("learn-other-operator", "operator")
+    shift_id = suggest_shift(workstation=station, at=start)["shift"]["id"]
+    start_shift(operator=actor.user, workstation=station, shift_id=shift_id, at=start)
+    session = _begin(actor, job, station, start, now)
+    join_job(operator=actor.user, job=job, workstation=station, at=start)
+    for index in range(1, 10):
+        _quantity(actor, session, 1, start + timedelta(seconds=60 * index), now)
+    assert job_status(job)["valid_observations"] == 9
+    assert not StandardVersion.objects.exists()
 
-    # A second operator joins, so the label becomes TWO_OR_MORE, and ten more
-    # valid observations arrive under that label.
-    join_at = shift_at + timedelta(seconds=660)
-    _staff(job, second.user, station, join_at)
-    # The confirmation that straddles the join is flagged mixed_staffing, so one
-    # extra unit keeps eleven confirmations and ten valid ones for the new label.
-    for index in range(11):
-        _quantity(
-            first, session, 1, join_at + timedelta(seconds=60 * (index + 1)), now)
+    join_at = start + timedelta(seconds=565)
+    start_shift(operator=other, workstation=station, shift_id=shift_id, at=join_at)
+    if handover:
+        leave_job(operator=actor.user, job=job, at=join_at)
+    join_job(operator=other, job=job, workstation=station, at=join_at)
+    assert job_status(job)["valid_observations"] == 9
 
-    assert valid_count(
-        job.product_id, job.operation_id, job.cell_id, "TWO_OR_MORE") >= 10
-    assert StandardVersion.objects.count() == 1
-    assert StandardVersion.objects.filter(version_number=1).count() == 1
+    confirm_at = start + timedelta(seconds=600)
+    _quantity(Actor(other), session, 1, confirm_at, now)
+    row = CycleTimeObservation.objects.get(occurred_at=confirm_at)
+    assert row.engine_valid
+    assert row.staffing_arrangement == learning_engine.STAFFED
+    assert row.operator_count == (1 if handover else 2)
+    assert row.productive_seconds == 60
+    assert job_status(job)["valid_observations"] == 10
     assert job_status(job)["learning_mode"] is False
+    assert job_run(job.id)["performance"]["available"]
+    standard = StandardVersion.objects.get()
+    assert standard.version_number == 1
+    assert standard.cycle_milliseconds == 60_000
+    assert str(row.id) in standard.observation_ids
+    assert len(review_board()["standards"]) == 1
+
+
+@pytest.mark.django_db
+def test_legacy_observations_and_proposal_join_one_stream(job, station, actor):
+    now = timezone.now()
+    start = now - timedelta(seconds=900)
+    _calendar(job.site)
+    _plan(job, 20)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    for index in range(1, 10):
+        _quantity(actor, session, 1, start + timedelta(seconds=60 * index), now)
+    first = CycleTimeObservation.objects.order_by("occurred_at").first()
+    CycleTimeObservation.objects.exclude(id=first.id).update(staffing_arrangement="TWO_OR_MORE")
+    # Older batch captures could record split slices for the same event.
+    first.id = uuid.uuid4()
+    first.slice_index = 1
+    first.staffing_arrangement = "TWO_OR_MORE"
+    first.save(force_insert=True)
+    scope = dict(product_id=job.product_id, operation_id=job.operation_id, cell_id=job.cell_id)
+    legacy = ProposedStandard.objects.create(
+        **scope, id=uuid.uuid4(), staffing_arrangement="TWO_OR_MORE", opened_at=start)
+    assert valid_count(**scope) == 9
+    assert len(review_board()["standards"]) == 1
+
+    _quantity(actor, session, 1, start + timedelta(seconds=600), now)
+    standard = StandardVersion.objects.get()
+    assert standard.proposal_id == legacy.id
+    assert standard.staffing_arrangement == learning_engine.STAFFED
+    assert len(standard.observation_ids) == 10
+    assert ProposedStandard.objects.count() == 1
+    assert job_status(job)["learning_mode"] is False
+
+
+@pytest.mark.django_db
+def test_legacy_approved_targets_remain_shared_on_upgrade(job, station, actor, reviewer):
+    from apps.oee.assemble import job_run
+
+    now = timezone.now()
+    start = now - timedelta(seconds=900)
+    _calendar(job.site)
+    _plan(job, 20)
+    _staff(job, actor.user, station, start)
+    session = _begin(actor, job, station, start, now)
+    scope = dict(product_id=job.product_id, operation_id=job.operation_id, cell_id=job.cell_id)
+    for index, label, cycle in [(1, "ONE", 30_000), (2, "TWO_OR_MORE", 90_000)]:
+        approved_at = start - timedelta(minutes=3-index)
+        StandardVersion.objects.create(
+            **scope, staffing_arrangement=label, version_number=1, cycle_milliseconds=cycle,
+            effective_from=approved_at, approved_at=approved_at, approved_by=reviewer.user,
+            approval_key=key())
+    for index in range(1, 11):
+        _quantity(actor, session, 1, start + timedelta(seconds=60 * index), now)
+
+    assert job_status(job)["staffing_arrangement"] == "ONE"
+    assert job_status(job)["learning_mode"] is False
+    assert job_run(job.id)["performance"]["available"]
+    board_row, = review_board()["standards"]
+    assert board_row["approved_cycle_seconds"] == "90.000"
+    assert StandardVersion.objects.count() == 2  # no competing auto-approval
+
+    proposal = ProposedStandard.objects.get()
+    duplicate = ProposedStandard.objects.create(
+        **scope, id=uuid.uuid4(), staffing_arrangement="TWO_OR_MORE", opened_at=now)
+    version, created = approve_proposal(
+        actor=reviewer, idempotency_key=key(), proposal_id=proposal.id)
+    assert created
+    assert version.version_number == 2
+    duplicate.refresh_from_db()
+    assert duplicate.status == ProposedStandard.Status.SUPERSEDED
+    assert StandardVersion.objects.filter(version_number=1).count() == 2

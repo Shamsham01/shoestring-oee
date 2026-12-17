@@ -19,6 +19,9 @@ from decimal import Decimal
 ONE = "ONE"
 TWO_OR_MORE = "TWO_OR_MORE"
 UNSTAFFED = "UNSTAFFED"
+# Persist the existing ONE label for the unified staffed stream.
+STAFFED = ONE
+STAFFED_LABELS = (ONE, TWO_OR_MORE)
 WEIGHT = 1
 
 EXCLUSION_FLAGS = frozenset({
@@ -28,7 +31,8 @@ EXCLUSION_FLAGS = frozenset({
     "unassigned_downtime",
     "below_min_quantity",
     "multi_unit_entry",
-    "mixed_staffing",
+    "mixed_staffing",  # Legacy audit rows; new captures use mixed_learning_context.
+    "mixed_learning_context",
     "staffing_unknown",
     "uncertain_participation",
     "no_productive_time",
@@ -158,11 +162,7 @@ def subtract_work(spans: list[WorkSpan], cuts) -> list[WorkSpan]:
 
 def partition_staffing(spans: list[WorkSpan], presence: list[Presence],
                        window_end: datetime) -> list[Slice]:
-    """Split productive spans where the staffing arrangement changes.
-
-    Two or more operators are one arrangement. Exact head count above one is
-    not a separate key.
-    """
+    """Split only where presence or its certainty changes, not by crew size."""
     pieces: list[Slice] = []
     for span in spans:
         if span.end <= span.start:
@@ -186,12 +186,7 @@ def partition_staffing(spans: list[WorkSpan], presence: list[Presence],
                     uncertain = uncertain or person.uncertain
             unique = list(dict.fromkeys(operators))
             count = len(unique)
-            if count <= 0:
-                staffing = UNSTAFFED
-            elif count == 1:
-                staffing = ONE
-            else:
-                staffing = TWO_OR_MORE
+            staffing = STAFFED if count else UNSTAFFED
             pieces.append(Slice(
                 start=left, end=right, station_id=span.station_id, cell_id=span.cell_id,
                 productive_seconds=seconds_between(left, right), staffing=staffing,
@@ -207,7 +202,7 @@ def _merge_slices(pieces: list[Slice]) -> list[Slice]:
     for piece in pieces[1:]:
         prev = merged[-1]
         same = (
-            prev.end == piece.start
+            prev.end <= piece.start
             and prev.station_id == piece.station_id
             and prev.cell_id == piece.cell_id
             and prev.staffing == piece.staffing
@@ -230,12 +225,9 @@ def _merge_slices(pieces: list[Slice]) -> list[Slice]:
 def observations_from_window(window: Window) -> tuple[Draft, ...]:
     """Close one quantity confirmation.
 
-    A batch quantity stays one observation when the window has one slice.
-    A staffing change can yield one observation per arrangement. Their
-    quantities sum to the confirmation and each has weight 1. A slice that
-    would receive no whole unit is joined to a neighbour so a unit is not
-    invented, and that join is flagged ``mixed_staffing`` when the
-    arrangements differ. Quantity below 1 closes nothing.
+    A continuously staffed confirmation in the same place is one observation,
+    even when people swap or overlap. Split only for genuinely different
+    contexts. Fractional allocations never invent a unit.
     """
     if window.quantity < 1:
         return ()
@@ -271,7 +263,7 @@ def observations_from_window(window: Window) -> tuple[Draft, ...]:
         if sliver.participation_uncertain:
             flags.append("uncertain_participation")
         if mixed:
-            flags.append("mixed_staffing")
+            flags.append("mixed_learning_context")
         if window.quantity_mode == "SINGLE_UNIT" and quantity > 1:
             flags.append("multi_unit_entry")
         if quantity < window.min_quantity:
@@ -279,7 +271,7 @@ def observations_from_window(window: Window) -> tuple[Draft, ...]:
         if sliver.productive_seconds < 1:
             flags.append("no_productive_time")
         if split:
-            flags.append("staffing_split")
+            flags.append("context_split")
         ordered = _ordered(flags)
         cycle = cycle_milliseconds(sliver.productive_seconds, quantity)
         drafts.append(Draft(
@@ -442,15 +434,15 @@ def _allocate(slices: list[Slice], quantity: int):
 def _combine(slices: list[Slice]) -> tuple[Slice, bool]:
     staffing = {item.staffing for item in slices}
     uncertain = any(item.participation_uncertain for item in slices)
-    mixed = len(staffing) > 1 or uncertain != slices[-1].participation_uncertain
+    mixed = len(staffing) > 1 or len({item.participation_uncertain for item in slices}) > 1
     last = slices[-1]
     return Slice(
         start=slices[0].start, end=last.end, station_id=last.station_id,
         cell_id=last.cell_id if len({item.cell_id for item in slices}) == 1 else None,
         productive_seconds=sum(item.productive_seconds for item in slices),
-        staffing=last.staffing,
+        staffing=UNSTAFFED if UNSTAFFED in staffing else STAFFED,
         operator_count=max(item.operator_count for item in slices),
-        participation_uncertain=any(item.participation_uncertain for item in slices),
+        participation_uncertain=uncertain,
     ), mixed or len({item.station_id for item in slices}) > 1
 
 

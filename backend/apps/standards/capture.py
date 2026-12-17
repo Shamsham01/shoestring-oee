@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from django.conf import settings
+from django.db import transaction
 from django.utils.dateparse import parse_datetime
 
 from apps.calendar.services import (
@@ -25,7 +26,7 @@ from apps.jobs.models import PauseInterval, ProductionSession
 from apps.jobs.projector import ProjectionInconsistent, is_service_event
 from apps.masterdata.models import Product
 from apps.participation.models import DataQuality, ParticipationInterval
-from apps.standards.activation import try_auto_activate_initial_standard
+from apps.standards.activation import open_proposals, try_auto_activate_initial_standard
 from apps.standards.models import (
     CycleTimeObservation,
     ProposedStandard,
@@ -107,12 +108,7 @@ def capture_quantity(event) -> None:
     saved = []
     for index, draft in enumerate(drafts):
         station_id, cell_id = _place(draft, event, job, sessions, had_slices)
-        prior = _prior_cycles(
-            product_id, operation_id, cell_id, draft.staffing, event.occurred_at)
-        for earlier in saved:
-            if earlier.cell_id == cell_id and earlier.staffing_arrangement == draft.staffing:
-                if earlier.cycle_milliseconds is not None:
-                    prior.append(earlier.cycle_milliseconds)
+        prior = _prior_cycles(product_id, operation_id, cell_id, event.occurred_at)
         draft = engine.apply_outlier(
             draft, prior, k=settings.LEARNING_OUTLIER_K,
             minimum_sample=settings.LEARNING_OUTLIER_MIN_SAMPLE)
@@ -146,69 +142,46 @@ def capture_quantity(event) -> None:
         _ensure_proposal(row)
 
 
+@transaction.atomic
 def _ensure_proposal(row: CycleTimeObservation) -> None:
-    """Open one proposal when the sample is ready, then auto-activate the first version.
-
-    The id is the key plus how many versions already exist, so a rebuild finds
-    the same row. A later version does not open a new proposal for an
-    observation that was already in the approved sample. Recalibration stays on
-    the manual supervisor path once a version exists.
-    """
-    rows = valid_rows(row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement)
+    """Open one recalibration proposal per scope, with automatic first approval."""
+    if row.staffing_arrangement not in engine.STAFFED_LABELS:
+        return
+    scope = dict(product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id)
+    Product.objects.select_for_update(no_key=True).get(pk=row.product_id)
+    rows = valid_rows(**scope)
     if len(rows) < settings.LEARNING_MIN_OBSERVATIONS:
         return
     cycles = [item.cycle_milliseconds for item in rows if item.cycle_milliseconds is not None]
     if not engine.within_cv(cycles, settings.LEARNING_MAX_CV_FOR_PROPOSAL):
         return
-    if ProposedStandard.objects.filter(
-            product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id,
-            staffing_arrangement=row.staffing_arrangement,
-            status=ProposedStandard.Status.PROPOSED).exists():
-        try_auto_activate_initial_standard(
-            product_id=row.product_id,
-            operation_id=row.operation_id,
-            cell_id=row.cell_id,
-            staffing=row.staffing_arrangement,
-        )
+    if open_proposals(**scope).exists():
+        try_auto_activate_initial_standard(**scope)
         return
-    version_count = StandardVersion.objects.filter(
-        product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id,
-        staffing_arrangement=row.staffing_arrangement).count()
-    if version_count:
-        latest = StandardVersion.objects.filter(
-            product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id,
-            staffing_arrangement=row.staffing_arrangement,
-        ).order_by("-version_number").first()
-        if latest is not None and row.occurred_at <= latest.approved_at:
-            return
+    versions = StandardVersion.objects.filter(**scope)
+    latest = versions.order_by("-approved_at").first()
+    if latest is not None and row.occurred_at <= latest.approved_at:
+        return
     proposal_id = _proposal_id(
-        row.product_id, row.operation_id, row.cell_id, row.staffing_arrangement, version_count)
+        row.product_id, row.operation_id, row.cell_id, engine.STAFFED, versions.count())
     if ProposedStandard.objects.filter(pk=proposal_id).exists():
         return
     ProposedStandard.objects.create(
-        id=proposal_id,
-        product_id=row.product_id,
-        operation_id=row.operation_id,
-        cell_id=row.cell_id,
-        staffing_arrangement=row.staffing_arrangement,
-        status=ProposedStandard.Status.PROPOSED,
-        opened_at=row.occurred_at,
+        **scope, id=proposal_id, staffing_arrangement=engine.STAFFED,
+        status=ProposedStandard.Status.PROPOSED, opened_at=row.occurred_at,
     )
-    try_auto_activate_initial_standard(
-        product_id=row.product_id,
-        operation_id=row.operation_id,
-        cell_id=row.cell_id,
-        staffing=row.staffing_arrangement,
-    )
+    try_auto_activate_initial_standard(**scope)
 
 
-def _prior_cycles(product_id, operation_id, cell_id, staffing, occurred_at):
+def _prior_cycles(product_id, operation_id, cell_id, occurred_at):
+    # Keep the existing outlier baseline (including flagged numeric cycles),
+    # but do not split by crew size or double-count a historical confirmation.
     rows = CycleTimeObservation.objects.filter(
         product_id=product_id, operation_id=operation_id, cell_id=cell_id,
-        staffing_arrangement=staffing, occurred_at__lt=occurred_at,
+        staffing_arrangement__in=engine.STAFFED_LABELS, occurred_at__lt=occurred_at,
         cycle_milliseconds__isnull=False,
-    ).order_by("occurred_at", "slice_index")
-    return [row.cycle_milliseconds for row in rows]
+    ).order_by("closing_event_id", "-productive_seconds", "slice_index")
+    return list(rows.distinct("closing_event_id").values_list("cycle_milliseconds", flat=True))
 
 
 def _place(draft, event, job, sessions, had_slices):

@@ -3,6 +3,8 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import pytest
+
 from engines import learning as engine
 
 T0 = datetime(2026, 6, 2, 10, 0, tzinfo=UTC)
@@ -42,25 +44,45 @@ def test_a_batch_of_twenty_is_one_observation():
     assert drafts[0].valid is True
 
 
-def test_two_arrangements_share_one_confirmation():
+@pytest.mark.parametrize(("first_end", "second_start", "peak"), [
+    (None, 60, 2),  # overlapping operators
+    (60, 60, 1),    # back-to-back handover
+])
+@pytest.mark.parametrize(("quantity", "mode"), [(1, "SINGLE_UNIT"), (20, "BATCH")])
+def test_crew_changes_are_one_clean_confirmation(first_end, second_start, peak, quantity, mode):
     slices = engine.partition_staffing(
-        [span(0, 120)],
-        [presence(0, None, "op-a"), presence(60, None, "op-b")],
-        at(120),
+        [span(0, 120)], [presence(0, first_end, "op-a"),
+                          presence(second_start, None, "op-b")], at(120),
     )
     drafts = engine.observations_from_window(engine.Window(
-        quantity=20, quantity_mode="BATCH", window_start=at(0), window_end=at(120),
+        quantity=quantity, quantity_mode=mode, window_start=at(0), window_end=at(120),
         slices=tuple(slices), pause_spans=(), rework_spans=(), calendar_spans=(),
         calendar_resolved=True, shift_ids=("shift-1",), concurrent_jobs=False,
         unclosed_rework=False, min_quantity=1, unassigned_pause_seconds=0,
         unassigned_fraction=Decimal(0),
     ))
-    assert [item.staffing for item in drafts] == [engine.ONE, engine.TWO_OR_MORE]
-    assert [item.quantity for item in drafts] == [10, 10]
-    assert [item.weight for item in drafts] == [1, 1]
-    assert sum(item.productive_seconds for item in drafts) == 120
-    assert drafts[0].window_end == drafts[1].window_start
-    assert "staffing_split" in drafts[0].flags
+    draft, = drafts
+    assert draft.staffing == engine.STAFFED
+    assert draft.operator_count == peak
+    assert draft.quantity == quantity
+    assert draft.weight == 1
+    assert draft.productive_seconds == 120
+    assert draft.valid
+    assert draft.flags == ()
+
+
+def test_unstaffed_productive_gap_still_blocks_a_single_unit():
+    slices = engine.partition_staffing(
+        [span(0, 120)], [presence(0, 50, "op-a"), presence(60, None, "op-b")], at(120))
+    draft, = engine.observations_from_window(engine.Window(
+        quantity=1, quantity_mode="SINGLE_UNIT", window_start=at(0), window_end=at(120),
+        slices=tuple(slices), pause_spans=(), rework_spans=(), calendar_spans=(),
+        calendar_resolved=True, shift_ids=("shift-1",), concurrent_jobs=False,
+        unclosed_rework=False, min_quantity=1, unassigned_pause_seconds=0,
+        unassigned_fraction=Decimal(0),
+    ))
+    assert "staffing_unknown" in draft.flags
+    assert not draft.valid
 
 
 def test_pause_and_rework_seconds_are_not_productive():

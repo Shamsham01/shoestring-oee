@@ -14,12 +14,14 @@ from django.utils import timezone
 
 from apps.events.models import EventType, ProductionEvent, QuantityCategory
 from apps.jobs.models import JobState, JobStatus, ProductionSession
+from apps.masterdata.models import Product
 from apps.standards.models import (
     CycleTimeObservation,
     ProposedStandard,
     StandardVersion,
 )
-from apps.standards.validity import observation_is_valid, rolling_for, valid_count
+from apps.standards.validity import rolling_for, valid_count, valid_rows
+from engines.learning import STAFFED
 
 AUTO_APPROVAL_KEY_PREFIX = "auto-activate:"
 
@@ -47,11 +49,7 @@ def auto_approval_key(proposal_id) -> str:
 
 
 def sample_ids(proposal) -> list[str]:
-    rows = CycleTimeObservation.objects.filter(
-        product_id=proposal.product_id, operation_id=proposal.operation_id,
-        cell_id=proposal.cell_id, staffing_arrangement=proposal.staffing_arrangement,
-    ).order_by("occurred_at", "slice_index")
-    valid = [row for row in rows if observation_is_valid(row)]
+    valid = valid_rows(proposal.product_id, proposal.operation_id, proposal.cell_id)
     chosen = valid[-settings.LEARNING_ROLLING_SAMPLE_SIZE:]
     return [str(row.id) for row in chosen]
 
@@ -116,8 +114,16 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
         existing = StandardVersion.objects.filter(approval_key=approval_key).first()
         if existing is not None:
             return existing, False
-        proposal = (ProposedStandard.objects.select_for_update()
-                    .filter(pk=proposal_id).first())
+        product_id = ProposedStandard.objects.filter(pk=proposal_id).values_list(
+            "product_id", flat=True).first()
+        if product_id is None:
+            return None, False
+        # Capture and manual approval share this lock, even for old proposal labels.
+        Product.objects.select_for_update(no_key=True).get(pk=product_id)
+        existing = StandardVersion.objects.filter(approval_key=approval_key).first()
+        if existing is not None:
+            return existing, False
+        proposal = ProposedStandard.objects.filter(pk=proposal_id).first()
         if proposal is None:
             return None, False
         if proposal.status != ProposedStandard.Status.PROPOSED:
@@ -125,20 +131,15 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
             if linked is not None:
                 return linked, False
             return None, False
-        previous = (StandardVersion.objects.filter(
-            product_id=proposal.product_id, operation_id=proposal.operation_id,
-            cell_id=proposal.cell_id, staffing_arrangement=proposal.staffing_arrangement,
-        ).order_by("-version_number").first())
+        scope = dict(product_id=product_id, operation_id=proposal.operation_id,
+                     cell_id=proposal.cell_id)
+        previous = StandardVersion.objects.filter(**scope).order_by("-version_number").first()
         if initial_only and previous is not None:
             return None, False
-        count = valid_count(
-            proposal.product_id, proposal.operation_id, proposal.cell_id,
-            proposal.staffing_arrangement)
+        count = valid_count(**scope)
         if count < settings.LEARNING_MIN_OBSERVATIONS:
             return None, False
-        rolling = rolling_for(
-            proposal.product_id, proposal.operation_id, proposal.cell_id,
-            proposal.staffing_arrangement)
+        rolling = rolling_for(**scope)
         if rolling is None:
             return None, False
         version_number = 1 if previous is None else previous.version_number + 1
@@ -154,25 +155,26 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
         else:
             effective_from = now
         try:
-            version = StandardVersion.objects.create(
-                product_id=proposal.product_id,
-                operation_id=proposal.operation_id,
-                cell_id=proposal.cell_id,
-                staffing_arrangement=proposal.staffing_arrangement,
-                version_number=version_number,
-                cycle_milliseconds=rolling,
-                effective_from=effective_from,
-                approved_by=approved_by,
-                approved_at=now,
-                policy=policy,
-                observation_ids=observations,
-                proposal=proposal,
-                approval_key=approval_key,
-            )
+            with transaction.atomic():
+                version = StandardVersion.objects.create(
+                    product_id=proposal.product_id,
+                    operation_id=proposal.operation_id,
+                    cell_id=proposal.cell_id,
+                    staffing_arrangement=STAFFED,
+                    version_number=version_number,
+                    cycle_milliseconds=rolling,
+                    effective_from=effective_from,
+                    approved_by=approved_by,
+                    approved_at=now,
+                    policy=policy,
+                    observation_ids=observations,
+                    proposal=proposal,
+                    approval_key=approval_key,
+                )
         except IntegrityError:
             raced = StandardVersion.objects.filter(
                 product_id=proposal.product_id, operation_id=proposal.operation_id,
-                cell_id=proposal.cell_id, staffing_arrangement=proposal.staffing_arrangement,
+                cell_id=proposal.cell_id, staffing_arrangement=STAFFED,
                 version_number=version_number,
             ).first()
             if raced is not None:
@@ -181,25 +183,24 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
             if raced is not None:
                 return raced, False
             raise
-        proposal.status = ProposedStandard.Status.SUPERSEDED
-        proposal.save(update_fields=["status"])
+        # Old databases may have two open proposals for the same target.
+        open_proposals(**scope).update(status=ProposedStandard.Status.SUPERSEDED)
         return version, True
 
 
-def try_auto_activate_initial_standard(*, product_id, operation_id, cell_id, staffing) -> None:
-    """Activate the open proposal when this scope has no approved version yet.
-
-    The scope is the product, operation, and assembly area. Staffing is a label
-    on who was signed in, so a second crew size does not make a second initial
-    target: the first approved target keeps applying until a supervisor
-    recalibrates it on the manual path.
-    """
-    if StandardVersion.objects.filter(
-            product_id=product_id, operation_id=operation_id, cell_id=cell_id).exists():
-        return
-    proposal = ProposedStandard.objects.filter(
+def open_proposals(*, product_id, operation_id, cell_id):
+    return ProposedStandard.objects.filter(
         product_id=product_id, operation_id=operation_id, cell_id=cell_id,
-        staffing_arrangement=staffing, status=ProposedStandard.Status.PROPOSED).first()
+        status=ProposedStandard.Status.PROPOSED,
+    ).order_by("opened_at", "id")
+
+
+def try_auto_activate_initial_standard(*, product_id, operation_id, cell_id) -> None:
+    """Activate once per product, operation and assembly area."""
+    scope = dict(product_id=product_id, operation_id=operation_id, cell_id=cell_id)
+    if StandardVersion.objects.filter(**scope).exists():
+        return
+    proposal = open_proposals(**scope).first()
     if proposal is None:
         return
     activate_proposal(

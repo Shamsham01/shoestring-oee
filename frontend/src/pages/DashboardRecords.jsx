@@ -313,15 +313,8 @@ function TrendsBoard() {
 
 const INFO_FLAGS = new Set([
   'no_calendar_exclusion', 'uncertain_shift_attribution', 'crosses_shift',
-  'unclosed_rework', 'staffing_split',
+  'unclosed_rework', 'staffing_split', 'context_split',
 ])
-
-function staffingLabel(value) {
-  if (value === 'ONE') return 'One operator'
-  if (value === 'TWO_OR_MORE') return 'Two or more operators'
-  if (value === 'UNSTAFFED') return 'No operator recorded'
-  return value
-}
 
 function cycleLabel(seconds) {
   if (seconds === null || seconds === undefined || seconds === '') return 'No rolling value'
@@ -351,13 +344,13 @@ function LearningBoard() {
       <h1>Target Learning</h1>
       <p>
         The first standard for an article activates automatically once there are
-        {' '}{body.min_observations} valid observations for that staffing arrangement.
+        {' '}{body.min_observations} valid observations for that product, operation and assembly area.
         A supervisor still approves later recalibration proposals. The numbers below are cycle
         times for that article.
       </p>
       <ul className="learn-bars" aria-label="Articles in learning">
         {(body.standards || []).map((row) => (
-          <li key={`${row.product_code}-${row.operation_name}-${row.assembly_area}-${row.staffing_arrangement}-bar`}>
+          <li key={`${row.product_code}-${row.operation_name}-${row.assembly_area}-bar`}>
             <span className="ss-mono">{row.product_code}</span>
             <span>{row.operation_name}</span>
             <progress
@@ -383,7 +376,6 @@ function LearningBoard() {
         <thead>
           <tr>
             <th>Article</th>
-            <th>Staffing</th>
             <th>Valid observations</th>
             <th>Rolling cycle time</th>
             <th>Approved cycle time</th>
@@ -392,13 +384,12 @@ function LearningBoard() {
         </thead>
         <tbody>
           {(body.standards || []).map((row) => (
-            <tr key={`${row.product_code}-${row.operation_name}-${row.assembly_area}-${row.staffing_arrangement}`}>
+            <tr key={`${row.product_code}-${row.operation_name}-${row.assembly_area}`}>
               <td>
                 {row.product_code} · {row.operation_name}
                 {row.assembly_area ? ` · ${row.assembly_area}` : ''}
                 {row.learning_mode && <div>Learning mode</div>}
               </td>
-              <td>{staffingLabel(row.staffing_arrangement)}</td>
               <td>{row.valid_observations} of {row.min_observations}</td>
               <td>{row.rolling_cycle_seconds == null ? 'No rolling value' : cycleLabel(row.rolling_cycle_seconds)}</td>
               <td>

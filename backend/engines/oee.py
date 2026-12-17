@@ -445,11 +445,8 @@ def resolve_standard(standards: tuple[Standard, ...], product_id: str, operation
     A later version does not apply before its ``effective_from``. A version for
     a different cell is not a fallback. A rolling average is not consulted here.
 
-    The staffing arrangement is derived from who is signed in, so it only
-    narrows the choice among approved versions and never hides one. A handover,
-    a second person claiming the same shift, or an extra body on the job changes
-    the label without un-learning the target: the matching version wins and the
-    newest approved version is used when no version has that label.
+    Staffing is a legacy input, not part of the target. Where older data has
+    multiple crew-labelled versions, use the newest effective approval.
     """
 
     candidates = [
@@ -460,7 +457,6 @@ def resolve_standard(standards: tuple[Standard, ...], product_id: str, operation
         and row.effective_from <= at
     ]
     candidates = _narrow(candidates, cell_id, "cell_id")
-    candidates = _prefer_staffing(candidates, staffing)
     if not candidates:
         return None
     return max(candidates, key=lambda row: (row.effective_from, row.version_id))
@@ -633,22 +629,6 @@ def _narrow(candidates: list[Standard], wanted: str | None, field: str) -> list[
     if specific:
         return specific
     return [row for row in candidates if getattr(row, field) is None]
-
-
-def _prefer_staffing(candidates: list[Standard], staffing: str | None) -> list[Standard]:
-    """Prefer the version approved for this staffing label, then keep the rest.
-
-    Staffing is a label on who happened to be signed in, not part of the target's
-    identity. Filtering it away would turn an approved target into Learning Mode
-    the moment the crew changes, so an unmatched label falls back to the other
-    approved versions for the same product, operation, and cell.
-    """
-
-    if staffing is None:
-        unlabelled = [row for row in candidates if row.staffing is None]
-        return unlabelled or candidates
-    specific = [row for row in candidates if row.staffing == staffing]
-    return specific or candidates
 
 
 def _open(

@@ -1,12 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from 'react-bootstrap'
 
-const STAFFING = {
-  ONE: 'Staffing: one operator.',
-  TWO_OR_MORE: 'Staffing: two or more operators.',
-  UNSTAFFED: 'No operator is on this job, so a new observation is not counted yet.',
-  UNSTAFFED_HINT: 'Use Start my shift in the Shift pill, then join this job.',
-}
+import { learningStaffingText } from './learningLabels'
 
 export default function TargetLearningPopover({
   learning,
@@ -44,8 +39,7 @@ export default function TargetLearningPopover({
   const valid = Number(learning.valid_observations) || 0
   const minimum = Math.max(1, Number(learning.min_observations) || 1)
   const shown = Math.min(valid, minimum)
-  const unstaffed = learning.staffing_arrangement === 'UNSTAFFED'
-  const staffing = unstaffed ? STAFFING.UNSTAFFED : (STAFFING[learning.staffing_arrangement] || '')
+  const staffing = learningStaffingText(learning.staffing_arrangement)
   const targetReady = valid >= minimum
   const showStartRework = learningMode && !targetReady && !learning.open_rework
 
@@ -83,11 +77,10 @@ export default function TargetLearningPopover({
           <p className="op-learning-popover-count">{valid} of {minimum} valid observations</p>
           <progress max={minimum} value={shown} aria-label="Target learning progress" />
           <p className="op-learning-popover-note">
-            When this job reaches {minimum} valid observations, the learned standard activates
+            When this target reaches {minimum} valid observations, the learned standard activates
             automatically and True OEE, Performance, and ETA at standard appear here.
           </p>
           {staffing && <p className="op-learning-popover-staffing">{staffing}</p>}
-          {unstaffed && <p className="op-learning-popover-staffing">{STAFFING.UNSTAFFED_HINT}</p>}
           {showStartRework && (
             <Button
               type="button"
