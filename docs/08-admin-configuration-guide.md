@@ -911,6 +911,26 @@ stays the parent used by the shift calendar and Manning Board.
    A suspended step with no units left can be reopened to close once its upstream
    step is complete.
 
+### Operator: cell overview and workstation benches
+
+Use **Switch** to choose a production cell by assembly area. A cell with one
+active workstation opens the existing workstation cockpit directly. Standalone
+workstations are still listed under their assembly area. A multi-workstation
+cell opens its overview, where the flow strip shows each step, who is clocked in,
+and how many units are waiting between steps.
+
+- Tap a workstation to open its **Bench**. Use the bench navigation to return
+  to the cell overview or move to a sibling workstation. Looking at a bench
+  doesn't clock you in; choose **Start my shift** when you start working there.
+- On a dedicated workstation screen, pin the bench so opening Operator on
+  that browser returns to it. A direct overview or bench link takes precedence
+  over the saved pin. The pin is local to the browser, not to your user account.
+- Review good output, pace, hourly output, and the loss breakdown on the cell
+  overview. Shift loss totals include upstream workstations; overlapping
+  downtime across stations is workstation time, not elapsed cell downtime.
+  Chat and events keep their workstation labels so it's clear where they came
+  from.
+
 **What the counts mean.** Available WIP is upstream accepted output minus units
 already processed at the current step. Processed units with quality still pending
 reserve upstream units but do not release new WIP. Under explicit quality

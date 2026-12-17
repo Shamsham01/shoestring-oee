@@ -14,7 +14,7 @@ from engines.oee import (
     quality_factor,
     rollup,
 )
-from engines.quality import Counts, order_fulfillment_quantity
+from engines.quality import GOOD_BY_DEFAULT_VERSION, Counts, order_fulfillment_quantity
 
 
 def pull_cell(station):
@@ -82,7 +82,13 @@ def _cell_result(pairs):
     # Upstream scrap is a finished-unit loss; intermediate good is not a finished unit.
     scrap = sum(part["quality"].first_pass_scrap + part["quality"].rework_scrap
                 for _, part in pairs)
-    counts = Counts(processed=good + scrap, first_pass_good=good, first_pass_scrap=scrap)
+    counts = Counts(
+        processed=good + scrap,
+        # Good-by-default derives accepted good, so recording it explicitly twice
+        # also subtracts it twice from the first-pass pool.
+        first_pass_good=0 if exit_result.quality_definition == GOOD_BY_DEFAULT_VERSION else good,
+        first_pass_scrap=scrap,
+    )
     quality = quality_factor(counts, quality_definition=exit_result.quality_definition)
     if any(part.get("quality_problems") for _, part in pairs):
         quality = Factor(False, None, "quality_invalid")

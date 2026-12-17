@@ -151,6 +151,8 @@ export const api = {
   systemStatus: (signal) => request('/system/status/', { signal }),
   stations: (params, signal) => request(query('/stations/', params), { signal }),
   station: (id, signal) => request(`/stations/${id}/`, { signal }),
+  operatorCellDirectory: (signal) => request('/cells/operator-directory/', { signal }),
+  operatorCellCockpit: (id, signal) => request(`/cells/${encodeURIComponent(id)}/cockpit/`, { signal }),
   pullQueue: (id, signal) => request(`/workstations/${id}/pull-queue/`, { signal }),
   pullOrder: (id, orderId, idempotencyKey) => request(`/workstations/${id}/pull/`, {
     method: 'POST', body: { order_id: orderId }, headers: { 'Idempotency-Key': idempotencyKey },

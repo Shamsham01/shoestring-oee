@@ -1,8 +1,12 @@
 from django.urls import path
 
-from . import import_views, pull_views, views
+from . import cockpit_views, import_views, pull_views, views
 
 urlpatterns = [
+    path("cells/operator-directory/", cockpit_views.OperatorDirectoryView.as_view(),
+         name="operator-cell-directory"),
+    path("cells/<uuid:cell_id>/cockpit/", cockpit_views.CellCockpitView.as_view(),
+         name="operator-cell-cockpit"),
     path("cells/<uuid:cell_id>/schedule/", pull_views.ScheduleView.as_view(), name="cell-schedule"),
     path("cells/<uuid:cell_id>/schedule/<uuid:order_id>/",
          pull_views.ScheduleView.as_view(), name="cell-schedule-order"),

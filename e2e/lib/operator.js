@@ -50,11 +50,11 @@ export async function signIn(page, username) {
 }
 
 export async function ensureStation(page, label) {
-  const picker = page.getByRole('heading', { name: 'Choose a workstation' })
+  const picker = page.getByRole('heading', { name: 'Choose a production cell' })
   if (await picker.isVisible().catch(() => false)) {
     await page.getByRole('button', { name: label }).click()
   } else if (!(await page.getByText(label).isVisible().catch(() => false))) {
-    await page.getByRole('button', { name: 'Change workstation' }).click()
+    await page.getByRole('button', { name: 'Change production cell' }).click()
     await page.getByRole('button', { name: label }).click()
   }
   await expect(page.getByText(label)).toBeVisible()
@@ -65,7 +65,7 @@ export async function asOperator(page, label = ST01) {
   await ensureStation(page, label)
   await page.getByRole('button', { name: 'Log out' }).click()
   await signIn(page, 'e2e-op')
-  await expect(page.getByRole('button', { name: 'Change workstation' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Change production cell' })).toHaveCount(0)
   await expect(page.getByText(label)).toBeVisible()
   await ensureShiftStarted(page)
 }

@@ -12,7 +12,7 @@ import {
 import WorkstationAnalytics from '../components/operator/WorkstationAnalytics'
 import {
   IconBarcode, IconCheck, IconList,
-  IconPause, IconPlay, IconSearch, IconStation, IconSwap,
+  IconPause, IconPlay, IconSearch, IconSwap,
 } from '../components/icons'
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
@@ -21,6 +21,8 @@ import { identityDetails, itemIdentity, readableReference } from '../operator/jo
 import LearningStatus from '../operator/LearningStatus'
 import LocationChat from '../operator/LocationChat'
 import OperatorCockpit from '../operator/OperatorCockpit'
+import CellLiveCockpit from '../operator/CellLiveCockpit'
+import { BenchNavigation, CellPicker, directoryEntries, readBenchPin, writeBenchPin } from '../operator/CellNavigation'
 import RunPerformancePanel from '../operator/RunPerformancePanel'
 import { QualityDialog, QualityHistory, QualitySummary } from '../operator/QualityPanel'
 import Modal from '../operator/Modal'
@@ -104,29 +106,149 @@ function applyResult(queryClient, station, result) {
 
 export default function Operator() {
   const { user } = useAuth()
+  const canConfigure = hasAnyRole(user, SUPERVISOR)
+  const [params, setParams] = useSearchParams()
+  const [remembered, setRemembered] = useState(() => loadStation(localStorage))
+  const [pin, setPin] = useState(() => readBenchPin(localStorage))
+  const [pinError, setPinError] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const directory = useQuery({
+    queryKey: ['operator-cell-directory', user?.username],
+    queryFn: ({ signal }) => api.operatorCellDirectory(signal),
+    enabled: Boolean(user),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const entries = directoryEntries(directory.data)
+  const cellId = params.get('cell')
+  const stationId = params.get('station') || params.get('workstation')
+  const landing = !cellId && !stationId && !params.get('job')
+  const pinnedCell = landing && entries.find((entry) => entry.id === pin?.cellId && !entry.standalone
+    && entry.stations.some((row) => row.id === pin.stationId))
+  const linkedCell = stationId && entries.find((entry) => !entry.standalone
+    && entry.stations.some((row) => row.id === stationId))
+  const rememberedCell = landing && entries.find((entry) => !entry.standalone
+    && entry.stations.some((row) => row.id === remembered?.id))
+  const cell = (cellId
+    ? entries.find((entry) => !entry.standalone && entry.id === cellId)
+    : pinnedCell || linkedCell || rememberedCell) || null
+  const multi = Boolean(cell && cell.stations.length > 1)
+  const benchId = stationId || (pinnedCell && pin.stationId) || (cell?.stations.length === 1 && cell.stations[0].id)
+  const overview = multi && !benchId
+  const initialStation = benchId
+    ? (cell?.stations.find((row) => row.id === benchId) || entries.flatMap((entry) => entry.stations).find((row) => row.id === benchId))
+    : remembered
+  const isExplicit = Boolean(cellId || stationId)
+  const showPicker = picking || (!cell && !benchId && !remembered && canConfigure)
+  const canSwitch = canConfigure || Boolean(cell) || (Boolean(remembered) && entries.some((entry) => !entry.standalone))
+
+  // Old workstation links deliberately selected the device. The new cell/bench
+  // URLs never rewrite that fallback; a dedicated screen uses the explicit pin.
+  const legacyStation = !params.has('station') && params.has('workstation') && !cell
+    ? initialStation : null
+  useEffect(() => {
+    if (!legacyStation || remembered?.id === legacyStation.id) return
+    saveStation(localStorage, legacyStation)
+    setRemembered(legacyStation)
+  }, [legacyStation, remembered?.id])
+
+  function go(nextCell, nextStation, schedule = false) {
+    const search = new URLSearchParams()
+    if (nextCell) search.set('cell', nextCell)
+    if (nextStation) search.set('station', nextStation)
+    if (schedule) search.set('view', 'schedule')
+    setPinError(false)
+    setParams(search)
+    setPicking(false)
+  }
+
+  function choose(entry) {
+    if (entry.stations.length === 1) {
+      const row = entry.stations[0]
+      if (canConfigure) {
+        saveStation(localStorage, row)
+        setRemembered(row)
+      }
+      go(entry.standalone ? null : entry.id, entry.standalone ? row.id : null)
+    } else {
+      go(entry.id)
+    }
+  }
+
+  function togglePin() {
+    const next = pin?.cellId === cell?.id && pin?.stationId === benchId
+      ? null : { cellId: cell.id, stationId: benchId }
+    const saved = writeBenchPin(localStorage, next)
+    setPinError(!saved)
+    if (saved) setPin(next)
+  }
+
+  if (!user) return <Loading label="Checking your session" />
+  if (directory.isPending && (isExplicit || remembered || pin)) {
+    return <Loading label="Opening Operator" />
+  }
+  const invalid = Boolean(cellId && (!cell || (stationId && !initialStation)))
+    || Boolean(cellId && stationId && cell && !cell.stations.some((row) => row.id === stationId))
+  if (invalid && !picking) {
+    return (
+      <section className="operator op-screen">
+        {directory.error
+          ? <ErrorAlert error={directory.error} onRetry={() => directory.refetch()} />
+          : <ErrorAlert error={{ message: 'This cell or workstation is not available.' }} />}
+        <button type="button" className="btn btn-outline-secondary" onClick={() => setPicking(true)}>Choose a production cell</button>
+      </section>
+    )
+  }
+
+  if (showPicker) {
+    return <CellPicker entries={entries} query={directory} onChoose={choose}
+      onCancel={picking ? () => setPicking(false) : null} />
+  }
+  if (overview) {
+    return <CellLiveCockpit key={cell.id} cell={cell} onSwitch={() => setPicking(true)}
+      onBench={(id, schedule) => go(cell.id, id, schedule)} />
+  }
+
+  return <OperatorBench key={benchId || initialStation?.id || 'unconfigured'}
+    initialStation={initialStation} requestedId={benchId || ''}
+    onSwitch={canSwitch ? () => setPicking(true) : null}
+    historyHref={benchId && (cell || remembered?.id !== benchId)
+      ? `/operator/history?${new URLSearchParams({ station: benchId, ...(cell ? { cell: cell.id } : {}) })}`
+      : '/operator/history'}
+    benchNavigation={multi && (
+      <>
+        <BenchNavigation cell={cell} stationId={benchId}
+          pinned={pin?.cellId === cell.id && pin?.stationId === benchId}
+          onPin={canConfigure ? togglePin : null}
+          onOverview={() => go(cell.id)} onStation={(id) => go(cell.id, id)} />
+        {pinError && <ErrorAlert error={{ message: 'Could not save the pin on this screen.' }} />}
+      </>
+    )}
+    openLive={multi && params.get('view') !== 'schedule'} />
+}
+
+function OperatorBench({ initialStation, requestedId, onSwitch, benchNavigation, historyHref, openLive }) {
+  const { user } = useAuth()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
-  const requestedId = searchParams.get('workstation') || ''
   const canConfigure = hasAnyRole(user, SUPERVISOR)
-  const operatorOnly = hasAnyRole(user, [ROLES.OPERATOR]) && !hasAnyRole(user, SUPERVISOR)
-  const [station, setStation] = useState(() => loadStation(localStorage))
-  const [picking, setPicking] = useState(false)
+  const operatorOnly = hasAnyRole(user, [ROLES.OPERATOR]) && !canConfigure
+  const [station, setStation] = useState(initialStation)
   const requestedStation = useQuery({
-    queryKey: ['station', 'link', requestedId],
+    queryKey: ['station', requestedId],
     queryFn: ({ signal }) => api.station(requestedId, signal),
-    enabled: Boolean(requestedId),
+    enabled: Boolean(requestedId) && !station,
   })
-  const linkPending = Boolean(requestedId) && station?.id !== requestedId && requestedStation.isPending
-  const showPicker = !linkPending && (picking || (canConfigure && !station))
+  const linkPending = Boolean(requestedId) && !station && requestedStation.isPending
   const [selectedId, setSelectedId] = useState(null)
   const [gapPrompt, setGapPrompt] = useState(null)
   const [performanceScope, setPerformanceScope] = useState('run')
   const [tab, setTab] = useState('work')
-  const [panelIndex, setPanelIndex] = useState(0)
+  const [panelIndex, setPanelIndex] = useState(openLive ? 1 : 0)
   const [railOpen, setRailOpen] = useState(false)
   const railWide = useMatchMedia('(min-width: 1280px)')
   useSlideKeyboard(
-    Boolean(station?.id) && !showPicker,
+    Boolean(station?.id),
     panelIndex,
     WORKSTATION_VIEWS.length,
     setPanelIndex,
@@ -144,7 +266,6 @@ export default function Operator() {
   const [searchOpen, setSearchOpen] = useState(false)
   const [debounced, setDebounced] = useState('')
   const [listPage, setListPage] = useState({ active: 1, suspended: 1, completed: 1 })
-  const [stationSearch, setStationSearch] = useState('')
   const [dialog, setDialog] = useState(null)
   const [workQuality, setWorkQuality] = useState(null)
   const [now, setNow] = useState(() => Date.now())
@@ -201,17 +322,8 @@ export default function Operator() {
 
   useEffect(() => {
     const row = requestedStation.data
-    if (!requestedId || !row || row.id !== requestedId) return
-    const next = { id: row.id, code: row.code, name: row.name, cell: row.cell ?? null }
-    saveStation(localStorage, next)
-    setStation((current) => (
-      current?.id === next.id && current.code === next.code && current.name === next.name
-        && current.cell === next.cell
-        ? current
-        : next
-    ))
-    setPicking(false)
-  }, [requestedId, requestedStation.data])
+    if (!station && requestedId && row?.id === requestedId) setStation(row)
+  }, [requestedId, requestedStation.data, station])
 
   const jobFromUrl = searchParams.get('job')
 
@@ -220,7 +332,7 @@ export default function Operator() {
       ignoreJobUrl.current = false
       return
     }
-    if (!jobFromUrl || !station?.id || showPicker) return
+    if (!jobFromUrl || !station?.id) return
     if (requestedId && station.id !== requestedId) return
     if (selectedId === jobFromUrl) return
     setSelectedId(jobFromUrl)
@@ -228,12 +340,12 @@ export default function Operator() {
     setPanelIndex(1)
     setScanNotice('')
     setWorkQuality(null)
-  }, [jobFromUrl, station?.id, showPicker, selectedId, requestedId])
+  }, [jobFromUrl, station?.id, selectedId, requestedId])
 
   const stationQuery = useQuery({
     queryKey: ['station', station?.id],
     queryFn: ({ signal }) => api.station(station.id, signal),
-    enabled: Boolean(station?.id) && !showPicker,
+    enabled: Boolean(station?.id),
     refetchInterval: (q) => {
       const detailRow = q.state.data
       const session = detailRow?.current_session
@@ -244,15 +356,27 @@ export default function Operator() {
     refetchIntervalInBackground: false,
   })
   const detail = stationQuery.data
+  const autoOpened = useRef(false)
+  const observedJob = useRef(null)
+
+  useEffect(() => {
+    if (!openLive || autoOpened.current || !detail || jobFromUrl) return
+    autoOpened.current = true
+    const active = detail.current_session?.job
+    if (active) {
+      observedJob.current = active
+      setSelectedId(active)
+    }
+  }, [detail, jobFromUrl, openLive])
   const pullCell = Boolean(detail?.production_cell)
     && (detail.production_cell.flow_mode ?? detail.flow_mode) === 'pull_cell'
-  const pullQueue = usePullQueue(station?.id, pullCell && !showPicker
+  const pullQueue = usePullQueue(station?.id, pullCell
     && (!requestedId || requestedId === station?.id) && panelIndex < 2)
   const stepCount = pullQueue.data?.steps?.length
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
   const downstreamPullStep = pullCell && Number(detail?.step_sequence) > 1
-  const listsReady = !pullCell && Boolean(station?.id) && !showPicker && (Boolean(debounced) || Boolean(stationQuery.data))
+  const listsReady = !pullCell && Boolean(station?.id) && (Boolean(debounced) || Boolean(stationQuery.data))
   const activeQuery = useQuery({
     queryKey: ['jobs', 'active', debounced, listCell, listStation, listPage.active],
     queryFn: ({ signal }) => api.jobs({
@@ -298,11 +422,6 @@ export default function Operator() {
       ? operatorLiveInterval(panelMode(jobQuery.data, stationQuery.data)) || false
       : false,
     refetchIntervalInBackground: false,
-  })
-  const stationList = useQuery({
-    queryKey: ['stations', stationSearch],
-    queryFn: ({ signal }) => api.stations({ search: stationSearch, page_size: 100 }, signal),
-    enabled: showPicker && canConfigure,
   })
   const reasonsQuery = useQuery({
     queryKey: ['reasons', 'PAUSE'],
@@ -372,7 +491,7 @@ export default function Operator() {
     refetchInterval: operatorLiveInterval(mode),
     refetchIntervalInBackground: false,
   })
-  const shiftReady = Boolean(station?.id) && !showPicker
+  const shiftReady = Boolean(station?.id)
   const suggestionQuery = useQuery({
     queryKey: ['participation', 'suggested', station?.id],
     queryFn: ({ signal }) => api.suggestedShift(station.id, signal),
@@ -386,7 +505,7 @@ export default function Operator() {
   const scheduleQuery = useQuery({
     queryKey: ['schedule', station?.id],
     queryFn: ({ signal }) => api.currentSchedule(station.id, signal),
-    enabled: Boolean(detail) && !pullCell && !showPicker,
+    enabled: Boolean(detail) && !pullCell,
   })
 
   const performanceQuery = useQuery({
@@ -415,7 +534,7 @@ export default function Operator() {
 
   useEffect(() => {
     if (!selectedId || !station?.id || !user?.username || !job || job.id !== selectedId) return undefined
-    if (job.status === 'COMPLETED') return undefined
+    if (job.status === 'COMPLETED' || observedJob.current === job.id) return undefined
     const mine = (coverageQuery.data?.intervals || []).filter(
       (row) => row.operator?.username === user.username && !row.ended_at,
     )
@@ -451,27 +570,13 @@ export default function Operator() {
     return () => { cancelled = true }
   }, [selectedId, station?.id, user?.username, job, coverageQuery.data, queryClient])
 
-  function chooseStation(next) {
-    saveStation(localStorage, next)
-    setStation({ id: next.id, code: next.code, name: next.name, cell: next.cell ?? null })
-    setPicking(false)
-    setSelectedId(null)
-    setPanelIndex(0)
-    setSearchOpen(false)
-    setSearch('')
-    setSearchParams((current) => {
-      const params = new URLSearchParams(current)
-      params.delete('job')
-      return params
-    }, { replace: true })
-  }
-
   function closeSearch() {
     setSearchOpen(false)
     setSearch('')
   }
 
   function selectJob(next, notice = '') {
+    observedJob.current = null
     queryClient.setQueryData(['job', next.id], next)
     setSelectedId(next.id)
     setTab('work')
@@ -801,7 +906,7 @@ export default function Operator() {
   for (const row of pageRows(completedQuery.data)) rememberJob(row)
 
   return (
-    <div className={`operator${station && !showPicker ? ' operator-anchored' : ''}${cockpitActive ? ' operator-cockpit-mode' : ''}`}>
+    <div className={`operator${station ? ' operator-anchored' : ''}${cockpitActive ? ' operator-cockpit-mode' : ''}`}>
       {commands.warning && <Alert variant="warning">{commands.warning}</Alert>}
       {waiting > 0 && (
         <Alert variant="warning" role="status">
@@ -816,18 +921,6 @@ export default function Operator() {
       {commands.notice && (
         <ErrorAlert error={{ message: commands.notice.message }} title="Not saved" />
       )}
-      {showPicker && canConfigure && (
-        <WorkstationPicker
-          search={stationSearch}
-          onSearch={setStationSearch}
-          rows={pageRows(stationList.data)}
-          loading={stationList.isPending}
-          error={stationList.error}
-          onChoose={chooseStation}
-          onCancel={station ? () => setPicking(false) : null}
-        />
-      )}
-
       {linkPending && <Loading label="Opening workstation" />}
       {requestedStation.error && (
         <ErrorAlert error={requestedStation.error} onRetry={() => requestedStation.refetch()} />
@@ -838,8 +931,9 @@ export default function Operator() {
         </Alert>
       )}
 
-      {station && !showPicker && (!requestedId || station.id === requestedId) && (
+      {station && (!requestedId || station.id === requestedId) && (
         <div className="op-anchored-body">
+          {benchNavigation}
           {!cockpitActive && !checkingShift && !onShiftHere && detail && (
             <ShiftGatePrompt
               shiftReady={shiftClaimable}
@@ -865,8 +959,8 @@ export default function Operator() {
                 </p>
               )}
             </section>
-            {canConfigure && (
-              <button type="button" className="btn btn-outline-secondary op-ws-change" aria-label="Change workstation" onClick={() => setPicking(true)}>
+            {onSwitch && (
+              <button type="button" className="btn btn-outline-secondary op-ws-change" aria-label="Change production cell" onClick={onSwitch}>
                 <IconSwap />
                 Switch
               </button>
@@ -975,6 +1069,7 @@ export default function Operator() {
                 onAddScan={addFromScan}
                 scanError={scanError}
                 scheduleError={scheduleError}
+                historyHref={historyHref}
                 schedule={scheduleQuery.data}
                 scheduleLoading={scheduleQuery.isPending}
                 scheduleFailed={scheduleQuery.error}
@@ -1008,7 +1103,7 @@ export default function Operator() {
               startBlocked={startBlocked}
               canConfigure={canConfigure}
               stationLabel={stationName && stationCode ? `${stationName} (${stationCode})` : ''}
-              onChangeStation={() => setPicking(true)}
+              onChangeStation={onSwitch}
               tab={tab}
               onTab={setTab}
               now={now}
@@ -1187,6 +1282,7 @@ export default function Operator() {
                     workstationId={station.id}
                     stationName={stationName}
                     stationCode={stationCode}
+                    historyHref={historyHref}
                     canReview={canConfigure}
                     jobId={selectedId || detail?.current_session?.job || recentJobs[0]?.id || null}
                   />
@@ -1414,52 +1510,6 @@ export default function Operator() {
   )
 }
 
-function WorkstationPicker({ search, onSearch, rows, loading, error, onChoose, onCancel }) {
-  return (
-    <section className="op-screen">
-      <div className="op-panel op-picker">
-        <h2>Choose a workstation</h2>
-        <p>This choice stays on this device. The server checks it on every action.</p>
-        <Form.Group className="op-field" controlId="station-search">
-          <Form.Label>Search workstations</Form.Label>
-          <Form.Control
-            type="search"
-            value={search}
-            autoComplete="off"
-            placeholder="Name or code"
-            onChange={(event) => onSearch(event.target.value)}
-          />
-        </Form.Group>
-        {loading && <Loading label="Loading workstations" />}
-        {error && <ErrorAlert error={error} />}
-        <div className="op-station-list">
-          {rows.map((row) => (
-            <button key={row.id} type="button" className="op-station" onClick={() => onChoose(row)}>
-              <span className="op-ws-icon" aria-hidden="true"><IconStation /></span>
-              <span className="op-station-copy">
-                <span className="op-station-name">{row.name} </span>
-                <span className="op-station-code ss-mono">({row.code})</span>
-              </span>
-            </button>
-          ))}
-        </div>
-        {!loading && !error && !rows.length && (
-          <EmptyColumn
-            icon={<IconStation />}
-            title="No workstations match that search."
-            text="Try another name or code."
-          />
-        )}
-        {onCancel && (
-          <Button type="button" variant="outline-secondary" className="op-back" onClick={onCancel}>
-            Keep the current workstation
-          </Button>
-        )}
-      </div>
-    </section>
-  )
-}
-
 const SHIFT_GATE_NOTE = {
   missing: 'This workstation has no shift calendar — assign a shift in Administration → Calendar before starting a job.',
   conflict: 'Two shifts overlap at this workstation right now — fix the overlap in Administration → Calendar before starting a job.',
@@ -1498,7 +1548,7 @@ function ShiftGatePrompt({ shiftReady, shiftName, suggestion, busy, onStart }) {
 
 function OperatorHome({
   scan, onScanChange, onScan, onAddScan, scanError, lists, onPage, onSelect, onAddJob, onOpenSearch,
-  scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule,
+  scheduleError, schedule, scheduleLoading, scheduleFailed, onRetrySchedule, historyHref,
   scheduleBusy, startNextBlocked, detail, onOpenScheduled, onStartNext, onMoveSchedule, onRemoveScheduled,
 }) {
   return (
@@ -1549,6 +1599,7 @@ function OperatorHome({
       {scheduleError && <Alert variant="danger" className="mb-0">{scheduleError}</Alert>}
       <div className="op-jobs-main">
       <SchedulePanel
+        historyHref={historyHref}
         schedule={schedule}
         loading={scheduleLoading}
         error={scheduleFailed}

@@ -286,6 +286,46 @@ def _scoped(model, station, *, with_shift):
     return _memo(("scoped", model._meta.label_lower, str(station.id)), load)
 
 
+def prime_calendar_rows(stations):
+    """Load a selected set of workstations' calendar inputs in six shared queries."""
+
+    cache = _ROW_CACHE.get()
+    if cache is None or not stations:
+        return
+    site_ids = {station.site_id for station in stations}
+    departments = {
+        station.cell.department_id for station in stations if station.cell_id
+        and station.cell.department_id
+    }
+    areas = {station.cell_id for station in stations if station.cell_id}
+    scope = (
+        Q(department__isnull=True, assembly_area__isnull=True, workstation__isnull=True)
+        | Q(department_id__in=departments, assembly_area__isnull=True, workstation__isnull=True)
+        | Q(assembly_area_id__in=areas, department__isnull=True, workstation__isnull=True)
+        | Q(workstation_id__in=[station.pk for station in stations])
+    )
+    assignments = []
+    for model in (CalendarAssignment, CalendarException, Holiday, PlannedNonProduction, Overtime):
+        rows = model.objects.filter(site_id__in=site_ids).filter(scope)
+        if model is not Holiday:
+            rows = rows.select_related("shift")
+        rows = list(rows)
+        if model is CalendarAssignment:
+            assignments = rows
+        for station in stations:
+            ident = str(station.pk)
+            cache["station", ident] = station
+            key = ("assignments", ident) if model is CalendarAssignment else (
+                "scoped", model._meta.label_lower, ident)
+            cache[key] = [row for row in rows if row.site_id == station.site_id
+                          and _scope_matches(row, station)]
+    breaks = list(Break.objects.filter(shift_id__in={row.shift_id for row in assignments}))
+    for station in stations:
+        ident = str(station.pk)
+        shift_ids = {row.shift_id for row in cache["assignments", ident]}
+        cache["breaks", ident] = [row for row in breaks if row.shift_id in shift_ids]
+
+
 def _breaks(station, assignments):
     shift_ids = {row.shift_id for row in assignments}
     if not shift_ids:

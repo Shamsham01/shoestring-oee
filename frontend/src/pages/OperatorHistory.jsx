@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Alert } from 'react-bootstrap'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
@@ -14,7 +14,19 @@ import '../operator/operator.css'
 export default function OperatorHistory() {
   const { user } = useAuth()
   const navigate = useNavigate()
-  const station = loadStation(localStorage)
+  const [params] = useSearchParams()
+  const requestedStationId = params.get('station')
+  const cellId = params.get('cell')
+  const detail = useQuery({
+    queryKey: ['station', requestedStationId],
+    queryFn: ({ signal }) => api.station(requestedStationId, signal),
+    enabled: Boolean(requestedStationId),
+  })
+  const station = requestedStationId ? detail.data : loadStation(localStorage)
+  const operatorParams = new URLSearchParams()
+  if (cellId) operatorParams.set('cell', cellId)
+  if (requestedStationId) operatorParams.set('station', requestedStationId)
+  const backHref = operatorParams.size ? `/operator?${operatorParams}` : '/operator'
 
   const scheduleQuery = useQuery({
     queryKey: ['schedule', station?.id],
@@ -27,7 +39,8 @@ export default function OperatorHistory() {
   function openJob(entry) {
     const id = entry?.job?.id
     if (!id) return
-    navigate(`/operator?job=${encodeURIComponent(id)}`)
+    operatorParams.set('job', id)
+    navigate(`/operator?${operatorParams}`)
   }
 
   const schedule = scheduleQuery.data
@@ -41,10 +54,12 @@ export default function OperatorHistory() {
       </div>
       <section className="op-screen">
         <div className="op-panel">
-          <Link to="/operator" className="btn btn-link op-back px-0">
+          <Link to={backHref} className="btn btn-link op-back px-0">
             ← Back to Operator
           </Link>
-          {!station && (
+          {requestedStationId && detail.isPending && <Loading label="Opening workstation" />}
+          {requestedStationId && detail.error && <ErrorAlert error={detail.error} onRetry={() => detail.refetch()} />}
+          {!requestedStationId && !station && (
             <Alert variant="info" className="mb-0">
               Ask a supervisor to choose the workstation on this device.
             </Alert>
