@@ -241,6 +241,9 @@ describe('operator screen', () => {
       }
       if (pathname === '/api/v1/stations/') return json(200, page([world.station]))
       if (pathname === '/api/v1/stations/st-1/') return json(200, world.station)
+      if (pathname === '/api/v1/workstations/st-1/pull-queue/') {
+        return world.pullQueueResponse || json(200, world.pullQueue)
+      }
       if (pathname === '/api/v1/jobs/') {
         if (world.listFailure === 'network') throw new TypeError('Failed to fetch')
         if (world.listFailure === 401) {
@@ -480,7 +483,7 @@ describe('operator screen', () => {
           intervals: [interval],
           uncertain_intervals: world.uncertainIntervals || [],
         }
-        return json(201, interval)
+        return json(201, { ...interval, transferred_from: world.transferredFrom })
       }
       if (pathname === '/api/v1/participation/join/' && options.method === 'POST') {
         const body = JSON.parse(options.body)
@@ -1436,6 +1439,83 @@ describe('operator screen', () => {
     expect(posts[0].body).toEqual({
       session: 'sess-1', reason_text: 'Waiting on parts', occurred_at: '2026-12-09T10:15:00.000Z',
     })
+  })
+
+  function configurePullWorkstation(step = 2) {
+    const first = { id: 'st-0', code: 'WS1', name: 'Prep', step_sequence: 1 }
+    const second = { id: 'st-1', code: 'WS2', name: 'Bench 1', step_sequence: 2 }
+    const third = { id: 'st-2', code: 'WS3', name: 'Pack', step_sequence: 3 }
+    if (step === 1) {
+      first.id = 'st-1'
+      second.id = 'st-0'
+    }
+    const cell = { id: 'flow-1', code: 'A', name: 'Assembly Cell', flow_mode: 'pull_cell' }
+    Object.assign(world.station, { production_cell: cell, step_sequence: step })
+    running({ order: 'order-1', step_sequence: step })
+    world.pullQueue = {
+      production_cell: cell, station: step === 1 ? first : second,
+      upstream: step === 1 ? null : first,
+      steps: [first, second, third],
+      links: [
+        { from: first, to: second, available_quantity: 7 },
+        { from: second, to: third, available_quantity: 8 },
+      ],
+      items: [
+        { id: 'order-2', job_id: 'job-2', product_code: 'OTHER', available_quantity: 99 },
+        { id: 'order-1', job_id: 'job-1', product_code: 'WIDGET-A100', available_quantity: 3 },
+      ],
+    }
+  }
+
+  it('shows the pull workstation identity beside Switch and live WIP only for the running order', async () => {
+    currentUser = SUPERVISOR
+    configurePullWorkstation()
+    renderScreen()
+    const badge = await screen.findByTestId('pull-workstation-badge')
+    expect(badge).toHaveTextContent('Assembly Cell')
+    await waitFor(() => expect(badge).toHaveTextContent('Step 2 of 3'))
+    expect(badge).toHaveTextContent('Bench 1')
+    expect(screen.getByRole('button', { name: 'Change workstation' })).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Live Cockpit' }))
+    const flow = await screen.findByRole('region', { name: 'Live cell flow' })
+    expect(flow).toHaveTextContent('Available WIP from WS1:')
+    expect(within(flow).getByText('3 units')).toBeVisible()
+    expect(within(flow).queryByText('99 units')).not.toBeInTheDocument()
+    expect(within(flow).getByText('7 units waiting')).toBeVisible()
+    expect(within(flow).getByText('8 units waiting')).toBeVisible()
+    expect(within(flow).getByText('WS2 (You)')).toHaveAttribute('aria-current', 'step')
+  })
+
+  it('shows remaining scheduled units for the entry step', async () => {
+    configurePullWorkstation(1)
+    renderScreen()
+    await screen.findByTestId('pull-workstation-badge')
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Live Cockpit' }))
+    const flow = await screen.findByRole('region', { name: 'Live cell flow' })
+    expect(flow).toHaveTextContent('Remaining scheduled:')
+    expect(within(flow).getByText('3 units')).toBeVisible()
+  })
+
+  it('does not represent an unavailable queue as zero live WIP', async () => {
+    configurePullWorkstation()
+    world.pullQueueResponse = json(503, { error: { message: 'Cell data unavailable' } })
+    renderScreen()
+    await screen.findByTestId('pull-workstation-badge')
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Live Cockpit' }))
+    expect(await screen.findByText('Cell flow is unavailable.')).toBeVisible()
+    expect(screen.queryByText(/Available WIP from WS1:/)).not.toBeInTheDocument()
+    expect(screen.queryByText('0 units')).not.toBeInTheDocument()
+  })
+
+  it('confirms the transferred shift with old and new cell and workstation names', async () => {
+    configurePullWorkstation()
+    world.transferredFrom = { id: 'elsewhere', name: 'Prep bench', production_cell: { name: 'Prep Cell' } }
+    renderScreen()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'Live Cockpit' }))
+    await screen.findByTestId('operator-cockpit')
+    await user.click(screen.getByRole('button', { name: /Start my shift|Start shift \(Days\)/ }))
+    expect(await screen.findByText('Moved your shift from Prep Cell · Prep bench to Assembly Cell · Bench 1.')).toBeVisible()
   })
 
   it('requires a shift before a supervisor can start a job', async () => {

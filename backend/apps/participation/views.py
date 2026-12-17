@@ -20,6 +20,7 @@ from apps.participation.serializers import (
 )
 from apps.participation.services import (
     ParticipationError,
+    claim_shift,
     coverage,
     end_shift,
     join_job,
@@ -28,7 +29,6 @@ from apps.participation.services import (
     present,
     quantity_attribution,
     reconcile_interval,
-    start_shift,
     suggest_shift,
 )
 
@@ -119,9 +119,12 @@ class StartShiftView(_Command):
     @extend_schema(summary="START MY SHIFT", request=StartSerializer)
     def post(self, request):
         data = _validated(StartSerializer, _body(request, StartSerializer().fields))
-        row = _call(lambda: start_shift(
+        row, transferred_from, created = _call(lambda: claim_shift(
             operator=request.user, workstation=data["workstation"], shift_id=data["shift"]))
-        return Response(_call(lambda: present(row)), status=201)
+        payload = _call(lambda: present(row))
+        if transferred_from is not None:
+            payload["transferred_from"] = transferred_from
+        return Response(payload, status=201 if created else 200)
 
 
 class JoinJobView(_Command):

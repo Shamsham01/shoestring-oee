@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -88,24 +89,86 @@ def suggest_shift(*, workstation, at):
     return payload
 
 
+def _confirmed_shift(station, shift_id, moment):
+    suggestion = suggest_shift(workstation=station, at=moment)
+    _require_confirmation(suggestion, shift_id)
+    return Shift.objects.get(pk=suggestion["shift"]["id"])
+
+
 def start_shift(*, operator, workstation, shift_id, at=None):
     """START MY SHIFT. Stores the confirmed shift. Does not open a job or a session."""
 
     moment = _moment(at)
     station = _station(workstation)
-    suggestion = suggest_shift(workstation=station, at=moment)
-    _require_confirmation(suggestion, shift_id)
-    shift = Shift.objects.get(pk=suggestion["shift"]["id"])
+    shift = _confirmed_shift(station, shift_id, moment)
     with transaction.atomic():
+        _lock_operator(operator)
         if _lock_open(operator):
             raise ParticipationError(
                 "This operator already has an open shift.",
                 code="already_on_shift", status_code=409)
-        row = ParticipationInterval(
-            operator=operator, scheduled_shift=shift, started_at=moment,
-            workstation=station, data_quality=DataQuality.CONFIRMED)
-        _save(row)
+        return _open_shift(operator, station, shift, moment)
+
+
+@transaction.atomic
+def claim_shift(*, operator, workstation, shift_id, at=None):
+    """Claim a shift here; on a move, hand over without changing production.
+
+    Production commands lock workstation state before touching participation.
+    The user lock serializes claims across workstations even before an interval
+    exists. Never lock the previous workstation or modify its production session.
+    """
+    station = _station(workstation)
+    state = WorkstationState.objects.select_for_update(no_key=True).filter(
+        station=station).first()
+    _lock_operator(operator)
+    open_rows = _lock_open(operator)
+    origins = {row.workstation_id for row in open_rows}
+    if origins == {station.id} and str(open_rows[0].scheduled_shift_id) == str(shift_id):
+        # A retry is not a new confirmation; the calendar may have rolled over.
+        return open_rows[0], None, False
+
+    moment = _moment(at)
+    shift = _confirmed_shift(station, shift_id, moment)
+    if not open_rows:
+        return _open_shift(operator, station, shift, moment), None, True
+    if origins == {station.id}:
+        return open_rows[0], None, False
+    if len(origins) != 1:
+        raise ParticipationError(
+            "Open shifts at multiple workstations need supervisor reconciliation.",
+            code="overlapping_participation", status_code=409)
+
+    previous = open_rows[0].workstation
+    for row in open_rows:
+        _close(row, moment)
+
+    session = state.current_session if state and state.current_session_id else None
+    job_id = (session.job_id if session and session.state == SessionState.ACTIVE
+              and session.started_at <= moment else None)
+    row = _open_shift(operator, station, shift, moment, job_id=job_id)
+    return row, _workstation_payload(previous), True
+
+
+def _lock_operator(operator):
+    # The first claim has no interval row to lock.
+    get_user_model().objects.select_for_update(no_key=True).only("pk").get(pk=operator.pk)
+
+
+def _open_shift(operator, station, shift, moment, *, job_id=None):
+    row = ParticipationInterval(
+        operator=operator, scheduled_shift=shift, started_at=moment, workstation=station,
+        job_id=job_id, data_quality=DataQuality.CONFIRMED)
+    _save(row)
     return row
+
+
+def _workstation_payload(station):
+    value = {"id": str(station.pk), "code": station.code, "name": station.name}
+    if station.production_cell_id:
+        cell = station.production_cell
+        value["production_cell"] = {"id": str(cell.pk), "code": cell.code, "name": cell.name}
+    return value
 
 
 def join_job(*, operator, job, workstation=None, at=None):

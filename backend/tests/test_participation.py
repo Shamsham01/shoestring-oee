@@ -651,3 +651,135 @@ def test_participation_permissions(api_client, site, job, make_user):
     }, format="json"), 403, "permission_denied")
     assert api_client.get(reads[0]).status_code == 200
     assert Shift.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_api_start_at_another_workstation_hands_over_and_joins_destination(
+        api_client, site, job, make_user, monkeypatch):
+    from apps.masterdata.models import ProductionCell
+
+    cell = ProductionCell.objects.create(site=site, area=job.cell, code="PACK", name="Packing")
+    origin = Station.objects.create(
+        site=site, cell=job.cell, production_cell=cell, code="WS1", name="Assembly")
+    target = _station(site, "WS2")
+    operator = make_user("shift-transfer", "operator")
+    colleague = make_user("shift-transfer-colleague", "operator")
+    _all_day(site)
+    shift = _shift(site, "Local night", time(0, 0), time(0, 0), station=target)
+    destination_job = ProductionJob.objects.create(
+        site=site, product=job.product, operation=job.operation, cell=job.cell, job_number="J2",
+        quantity_mode="BATCH", planned_quantity=10)
+    origin_run = _running(site, job, operator, origin)
+    destination_run = _running(site, destination_job, colleague, target)
+    origin_shift = suggest_shift(workstation=origin, at=timezone.now())["shift"]["id"]
+    api_client.force_login(operator)
+    started = api_client.post("/api/v1/participation/start/", {
+        "workstation": str(origin.pk), "shift": origin_shift,
+    }, format="json")
+    assert started.status_code == 201
+    joined = api_client.post(
+        "/api/v1/participation/join/", {"job": str(job.pk)}, format="json")
+    assert joined.status_code == 200
+    old_interval = ParticipationInterval.objects.get(pk=joined.json()["id"])
+    event_count = ProductionEvent.objects.count()
+
+    moment = timezone.now() + timedelta(seconds=1)
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    refused = api_client.post("/api/v1/participation/start/", {
+        "workstation": str(target.pk), "shift": origin_shift,
+    }, format="json")
+    assert_error(refused, 409, "shift_not_suggested")
+    old_interval.refresh_from_db()
+    assert old_interval.ended_at is None
+
+    move = {"workstation": str(target.pk), "shift": str(shift.pk)}
+    transferred = api_client.post("/api/v1/participation/start/", move, format="json")
+    assert transferred.status_code == 201, transferred.content
+    payload = transferred.json()
+    assert payload["transferred_from"] == {
+        "id": str(origin.pk), "code": "WS1", "name": "Assembly",
+        "production_cell": {"id": str(cell.pk), "code": "PACK", "name": "Packing"},
+    }
+    assert payload["job"]["id"] == str(destination_job.pk)
+    old_interval.refresh_from_db()
+    current = ParticipationInterval.objects.get(operator=operator, ended_at__isnull=True)
+    assert old_interval.ended_at == current.started_at == moment
+    assert current.job_id == destination_job.pk
+    assert current.workstation_id == target.pk
+    assert current.scheduled_shift_id == shift.pk
+    for run in (origin_run, destination_run):
+        run.session.refresh_from_db()
+        assert run.session.state == "ACTIVE"
+        assert run.session.ended_at is None
+    assert ProductionEvent.objects.count() == event_count
+
+    retried = api_client.post("/api/v1/participation/start/", move, format="json")
+    assert retried.status_code == 200
+    assert retried.json()["id"] == payload["id"]
+    assert "transferred_from" not in retried.json()
+    coverage_response = api_client.get(
+        "/api/v1/participation/coverage/", {"workstation": target.pk})
+    assert coverage_response.json()["unattended"] is False
+    assert coverage_response.json()["production_running"] is True
+
+
+@pytest.mark.django_db
+def test_api_same_station_retry_survives_the_shift_ending(api_client, site, make_user, monkeypatch):
+    station = _station(site)
+    shift = _days(site)
+    operator = make_user("shift-retry-rollover", "operator")
+    api_client.force_login(operator)
+    payload = {"workstation": str(station.pk), "shift": str(shift.pk)}
+    monkeypatch.setattr(timezone, "now", lambda: AT)
+    started = api_client.post("/api/v1/participation/start/", payload, format="json")
+    assert started.status_code == 201
+    monkeypatch.setattr(timezone, "now", lambda: AT + timedelta(hours=5))
+    assert suggest_shift(workstation=station, at=timezone.now())["status"] == "none"
+    replay = api_client.post("/api/v1/participation/start/", payload, format="json")
+    assert replay.status_code == 200, replay.content
+    assert replay.json()["id"] == started.json()["id"]
+    row = ParticipationInterval.objects.get(operator=operator)
+    assert row.started_at == AT and row.ended_at is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("same_station", [True, False], ids=["same-station", "two-stations"])
+def test_concurrent_api_claims_never_leave_two_open_intervals(site, make_user, same_station):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.contrib.auth.models import Group
+    from django.db import connections
+    from rest_framework.test import APIClient
+
+    station = _station(site)
+    other = station if same_station else _station(site, "ST-02")
+    shift = _all_day(site)
+    Group.objects.get_or_create(name="operator")
+    operator = make_user("parallel-shift-claim", "operator")
+    barrier = Barrier(2)
+
+    def claim(target):
+        client = APIClient()
+        client.force_authenticate(user=operator)
+        try:
+            barrier.wait(timeout=10)
+            response = client.post("/api/v1/participation/start/", {
+                "workstation": str(target.pk), "shift": str(shift.pk),
+            }, format="json")
+            assert response.status_code in {200, 201}, response.content
+            return response.status_code, response.json()["id"]
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(claim, (station, other)))
+    rows = list(ParticipationInterval.objects.filter(operator=operator).order_by("started_at"))
+    assert sum(row.ended_at is None for row in rows) == 1
+    if same_station:
+        assert sorted(status for status, _ in results) == [200, 201]
+        assert len({row_id for _, row_id in results}) == len(rows) == 1
+    else:
+        assert sorted(status for status, _ in results) == [201, 201]
+        assert len(rows) == 2
+        assert rows[0].ended_at == rows[1].started_at
