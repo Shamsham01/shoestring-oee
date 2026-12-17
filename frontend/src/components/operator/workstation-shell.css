@@ -171,7 +171,8 @@
   }
 
   .op-ws-stage.op-ws-stage-jobs,
-  .op-ws-stage.op-ws-stage-analytics {
+  .op-ws-stage.op-ws-stage-analytics,
+  .op-ws-stage.op-ws-stage-cell-bench {
     grid-template-columns: minmax(0, 1fr);
   }
 }

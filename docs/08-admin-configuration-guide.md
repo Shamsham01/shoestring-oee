@@ -928,8 +928,12 @@ and how many units are waiting between steps.
 - Review good output, pace, hourly output, and the loss breakdown on the cell
   overview. Shift loss totals include upstream workstations; overlapping
   downtime across stations is workstation time, not elapsed cell downtime.
-  Chat and events keep their workstation labels so it's clear where they came
-  from.
+  The shift timeline shows each workstation on a common time axis. Its
+  timestamps use the site's time zone.
+- **Cell chat** lives on the overview for multi-workstation cells. Post a
+  message or attach a photo without choosing a workstation. Older workstation
+  messages and production events retain their station labels. Single-station
+  cells and standalone workstations keep their original cockpit chat.
 
 **What the counts mean.** Available WIP is upstream accepted output minus units
 already processed at the current step. Processed units with quality still pending

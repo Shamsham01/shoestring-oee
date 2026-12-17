@@ -1,3 +1,4 @@
+import * as chatImage from '../operator/locationChatImage'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -241,6 +242,18 @@ describe('operator screen', () => {
       }
       if (pathname === '/api/v1/cells/operator-directory/') {
         return json(200, world.cellDirectory || { cells: [], standalone_stations: [world.station] })
+      }
+      if (pathname === '/api/v1/cells/flow-1/chat/' && options.method === 'POST') {
+        const fields = options.body instanceof FormData ? options.body : new Map(Object.entries(JSON.parse(options.body)))
+        const image = fields.get('image')
+        posts.push({ url: path, body: fields })
+        const row = {
+          id: 'shared-note', scope: 'cell', body: fields.get('body'), author: 'Sam Lee',
+          image_url: image ? '/api/v1/cells/flow-1/chat/shared-note/image/' : null,
+          created_at: '2026-12-09T10:00:00Z',
+        }
+        world.cellCockpit.messages.unshift(row)
+        return json(201, row)
       }
       if (pathname === '/api/v1/cells/flow-1/cockpit/') return json(200, world.cellCockpit)
       if (pathname === '/api/v1/stations/st-2/' && world.bench2) return json(200, world.bench2)
@@ -943,6 +956,8 @@ describe('operator screen', () => {
       })),
       wip: [{ from_station_id: 'st-1', to_station_id: 'st-2', available: 3 },
         { from_station_id: 'st-2', to_station_id: 'st-3', available: 0 }],
+      timeline: [{ station_id: 'st-2', segments: [{ state: 'running',
+        start: '2026-12-09T06:00:00Z', end: '2026-12-09T08:00:00Z' }] }],
       orders: [{ id: 'order-1', product_code: 'WIDGET-A100', planned_quantity: 10, good_quantity: 5, steps: [] }],
       metrics: { oee: 82, good_quantity: 5, planned_quantity: 7, downtime_seconds: 120, scrap_quantity: 1 },
       downtime: [{ reason: 'Waiting for material', seconds: 120, stations: [{ station_id: 'st-2', seconds: 120 }] }],
@@ -986,16 +1001,49 @@ describe('operator screen', () => {
     expect(screen.getByText('WS2: 2 min')).toBeVisible()
     expect(screen.getByText('WS1: 1 pcs')).toBeVisible()
     expect(screen.getByText('Ready for handover')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Chat', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Events', exact: true }))
     expect(screen.getByText('Downtime started')).toBeVisible()
+    const timeline = screen.getByRole('region', { name: 'Shift timeline' })
+    expect(within(timeline).getByLabelText('06:00–08:00 · Running')).toHaveStyle({ width: '25%' })
     await user.click(within(flow).getByRole('button', { name: 'Open WS3 bench' }))
     let nav = await screen.findByRole('navigation', { name: 'Workstation benches' })
     expect(within(nav).getByRole('button', { name: 'WS3' })).toHaveAttribute('aria-current', 'location')
+    expect(screen.queryByRole('complementary', { name: 'Location chat and shift events', hidden: true })).not.toBeInTheDocument()
     await user.click(within(nav).getByRole('button', { name: 'WS2' }))
     nav = await screen.findByRole('navigation', { name: 'Workstation benches' })
     expect(within(nav).getByRole('button', { name: 'WS2' })).toHaveAttribute('aria-current', 'location')
     await user.click(within(nav).getByRole('button', { name: /Cell 100 Overview/ }))
     expect(await screen.findByRole('heading', { name: 'Cell 100' })).toBeVisible()
     expect(posts).toHaveLength(0)
+  })
+
+  it('posts a cell handover note with a photo without selecting a destination', async () => {
+    setupCellDirectory()
+    const photo = new File(['image'], 'handover.jpg', { type: 'image/jpeg' })
+    vi.spyOn(chatImage, 'resizeImageFile').mockResolvedValue(photo)
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => 'blob:handover'),
+      revokeObjectURL: vi.fn(),
+    }))
+    try {
+      const user = userEvent.setup()
+      renderScreen('/operator?cell=flow-1')
+      const message = await screen.findByLabelText('Message')
+      expect(screen.queryByRole('combobox', { name: 'Workstation' })).not.toBeInTheDocument()
+      await user.upload(screen.getByLabelText('Attach photo'), photo)
+      expect(await screen.findByAltText('Photo preview')).toBeVisible()
+      await user.type(message, 'Cell handover')
+      await user.click(screen.getByRole('button', { name: 'Post note' }))
+      expect(await screen.findByAltText('Photo attached to message')).toBeVisible()
+      expect(screen.getByText('Cell handover')).toBeVisible()
+      expect(posts).toHaveLength(1)
+      expect(posts[0].url).toBe('/api/v1/cells/flow-1/chat/')
+      expect(posts[0].body.get('image')).toEqual(photo)
+      expect(posts[0].body.has('workstation')).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('cannot open a station outside the linked cell and respects a browser bench pin on reload', async () => {
