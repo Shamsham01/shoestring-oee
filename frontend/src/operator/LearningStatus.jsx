@@ -1,9 +1,4 @@
-const STAFFING = {
-  ONE: 'Staffing: one operator.',
-  TWO_OR_MORE: 'Staffing: two or more operators.',
-  UNSTAFFED: 'No operator is on this job, so a new observation is not counted yet.',
-  UNSTAFFED_HINT: 'Use Start my shift in the Shift panel, then join this job.',
-}
+import { learningStaffingText } from './learningLabels'
 
 /** Target Learning progress. It shows a count, not a performance figure. */
 export default function LearningStatus({ learning }) {
@@ -11,13 +6,12 @@ export default function LearningStatus({ learning }) {
   const valid = Number(learning.valid_observations) || 0
   const minimum = Math.max(1, Number(learning.min_observations) || 1)
   const shown = Math.min(valid, minimum)
-  const unstaffed = learning.staffing_arrangement === 'UNSTAFFED'
-  const staffing = unstaffed ? STAFFING.UNSTAFFED : (STAFFING[learning.staffing_arrangement] || '')
+  const staffing = learningStaffingText(learning.staffing_arrangement)
   const learningMode = learning.learning_mode !== false
   if (!learningMode) return null
   const autoNote = (
     <p className="op-learning-auto">
-      When this job reaches {minimum} valid observations, the learned standard activates
+      When this target reaches {minimum} valid observations, the learned standard activates
       automatically and True OEE, Performance, and ETA at standard appear here.
     </p>
   )
@@ -34,7 +28,6 @@ export default function LearningStatus({ learning }) {
       />
       {autoNote}
       {staffing && <p className="op-learning-staffing">{staffing}</p>}
-      {unstaffed && <p className="op-learning-staffing">{STAFFING.UNSTAFFED_HINT}</p>}
     </section>
   )
 }

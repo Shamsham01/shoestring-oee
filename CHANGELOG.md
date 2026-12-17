@@ -9,6 +9,14 @@ described below.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Target Learning.** Operator overlap and same-station handovers no longer split
+  or exclude a staffed confirmation. All staffed confirmations for a product,
+  operation and assembly area count toward the same learned target. Unstaffed
+  windows still require review. Existing history is retained; the latest
+  effective approved target applies to every crew.
+
 ### Added
 
 - **Manning Board.** Supervisors and administrators can plan workstation staffing

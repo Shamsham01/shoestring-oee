@@ -797,8 +797,7 @@ def _staffed(version_id, cycle_milliseconds, staffing, *,
 def test_a_target_belongs_to_the_scope_and_not_to_the_crew_label():
     """A handover or a second operator must not un-learn an approved target.
 
-    The staffing label comes from who is signed in, so it only picks between
-    approved versions. It never falls back to Learning Mode on its own.
+    Crew size does not determine which standard applies.
     """
 
     approved = (_staffed("v1", 60_000, "ONE"),)
@@ -807,14 +806,14 @@ def test_a_target_belongs_to_the_scope_and_not_to_the_crew_label():
     assert resolve_standard(approved, "widget", "op", ORIGIN, None, "UNSTAFFED") is approved[0]
 
 
-def test_the_matching_crew_label_still_wins_when_both_are_approved():
-    both = (_staffed("one", 60_000, "ONE"), _staffed("two", 120_000, "TWO_OR_MORE"))
-    picked_one = resolve_standard(both, "widget", "op", ORIGIN, None, "ONE")
-    picked_two = resolve_standard(both, "widget", "op", ORIGIN, None, "TWO_OR_MORE")
-    assert picked_one.version_id == "one"
-    assert picked_two.version_id == "two"
-    # An unlabelled request has no crew to match, so the newest approval applies.
-    assert resolve_standard(both, "widget", "op", ORIGIN, None, None).version_id == "two"
+def test_latest_effective_legacy_version_applies_to_every_crew():
+    older = _staffed("one", 60_000, "ONE", effective_from=ORIGIN - timedelta(days=2))
+    newer = _staffed("two", 120_000, "TWO_OR_MORE")
+    for staffing in ("ONE", "TWO_OR_MORE", "UNSTAFFED", None):
+        assert resolve_standard((older, newer), "widget", "op", ORIGIN, None, staffing) is newer
+        assert resolve_standard(
+            (older, newer), "widget", "op", ORIGIN - timedelta(days=2), None, staffing,
+        ) is older
 
 
 def test_a_target_for_another_cell_is_still_not_a_fallback():

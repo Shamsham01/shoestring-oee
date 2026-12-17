@@ -196,8 +196,7 @@ def approve_proposal(*, actor, idempotency_key: str, proposal_id):
             raise ApiError("This proposal is not waiting for approval.",
                            code="invalid_state", status_code=409)
         count = valid_count(
-            proposal.product_id, proposal.operation_id, proposal.cell_id,
-            proposal.staffing_arrangement)
+            proposal.product_id, proposal.operation_id, proposal.cell_id)
         if count < settings.LEARNING_MIN_OBSERVATIONS:
             raise ApiError("There are not enough valid observations to approve.",
                            code="not_ready", status_code=409)

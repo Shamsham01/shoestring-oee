@@ -286,28 +286,21 @@ The words used on the API match the categories already stored. First-pass accept
 
 **Implementation phase.** Phase 6 (standards and approval), Phase 7 (OEE references).
 
-### R11 – Staffing-aware learning
+### R11 – One learned target across staffed confirmations
 
-**Approved rule.** Support standards for single-operator, multiple-operator and configurable shared staffing arrangements. Staffing-aware learning is enabled by default. Record actual staffing intervals. Do not combine incompatible staffing observations without explicit configuration. Avoid unnecessary separate standards for every staffing combination.
+One target belongs to each product, operation and assembly area, not to a person
+or crew size. Operator participation is still recorded. Overlaps and back-to-back
+handovers on the same workstation do not split a confirmation or restart learning.
 
-**Business purpose.** A job built by two people is faster than by one. Mixing the two produces a standard right for neither.
-
-**Approved behaviour.**
-- Staffing (how many operators took part) is recorded from participation intervals (R7).
-- Observations are grouped by staffing arrangement; by default each arrangement learns separately.
-- Administrators define arrangements (for example "1 operator", "2–3 operators", "shared with another cell") so similar staffing shares a standard without one per exact head count.
-
-**Configuration options.** Staffing-aware learning (planned; default **on**). Staffing arrangement definitions (planned; default "1 operator" and "2 or more operators").
-
-**Data requirements.** Staffing per observation (derived from participation intervals). Arrangement definitions and their version.
-
-**Validation safeguards.** Observations from different arrangements are combined only if an arrangement definition explicitly groups them.
-
-**Acceptance criteria.**
-1. With defaults, single- and two-operator observations for the same product and operation produce two separate learning streams.
-2. After an administrator groups 2 and 3 operators, those observations share one stream.
-
-**Implementation phase.** Staffing capture: Phase 3 (participation). Learning: Phase 6.
+- One or more confirmed operators must cover the productive time for a clean
+  confirmation. Unstaffed confirmations do not count; uncertain time still needs review.
+- The first approved target activates once the observation threshold is met.
+  It applies to every crew until a supervisor explicitly approves a recalibration.
+- Upgrades reuse valid single- and multi-operator observations, at most one valid
+  sample per original confirmation in each scope. Old flags and approval history
+  are not rewritten; a legacy mixed-staffing exclusion may also represent ambiguous
+  workstation attribution or unstaffed time. The latest effective approval is the
+  shared target if older installations have competing crew-specific approvals.
 
 ### R12 – Production pauses
 

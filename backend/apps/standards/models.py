@@ -55,7 +55,7 @@ class ReworkInterval(models.Model):
 
 
 class CycleTimeObservation(models.Model):
-    """One quantity confirmation, or one staffing slice of that confirmation.
+    """One quantity confirmation, or one context slice of that confirmation.
 
     ``weight`` is always 1. A batch of 20 is one row with quantity 20 when the
     window was not split. The row is rebuilt from events. The id is derived

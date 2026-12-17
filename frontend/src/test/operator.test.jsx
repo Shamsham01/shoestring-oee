@@ -2063,7 +2063,7 @@ describe('operator screen', () => {
       expect(posts.some((post) => post.url === '/api/v1/participation/join/' && post.body.job === 'job-1')).toBe(true)
     })
     expect(await screen.findByText(/Joined J-100/)).toBeInTheDocument()
-    expect(screen.getByText('Staffing: one operator.')).toBeInTheDocument()
+    expect(screen.queryByText(/Staffing:/)).not.toBeInTheDocument()
     expect(screen.getByText('0 of 10 valid observations')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Target Learning' })).toHaveAttribute('value', '0')
     const oee = screen.getByTestId('run-oee')
@@ -2090,7 +2090,7 @@ describe('operator screen', () => {
     }
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(await screen.findByTestId('target-learning-card')).toHaveTextContent('1 / 10')
-    expect(screen.getByTestId('target-learning-card')).toHaveTextContent('Staffing: one operator')
+    expect(screen.getByTestId('target-learning-card')).not.toHaveTextContent('Staffing:')
     expect(screen.getByRole('progressbar', { name: 'Target learning progress' })).toHaveAttribute('value', '1')
     world.coverage = {
       ...world.coverage,

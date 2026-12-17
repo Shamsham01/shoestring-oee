@@ -376,7 +376,7 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 - Sources include single-unit entries, a batch, a partial quantity, work that crosses a shift, a staffing change, identified rework time, excluded downtime, and outliers. A batch of 20 is one observation with quantity 20, not 20 observations (rule R1). An entry of several units on a single-unit job is one observation, flagged, as point P1 in [07](07-manufacturing-requirements.md).
 - Productive time is the session time minus recorded pause intervals and minus identified rework time. The same second is not attached to two observations. The accumulation rule in [04 §10](04-data-architecture.md#10-cycle-time-observation-design-documented-not-implemented) is the starting design: a quantity confirmation closes one window.
 - Rework time needs a marker before any observation is approved. The marker does not add processed quantity and does not change `job_quality` counts.
-- Preferred hierarchy, approved as the direction and not yet a replacement for rule R15: (1) product + operation + Assembly Area + staffing; (2) product + operation + workstation + staffing, only where a workstation-specific override exists; (3) product family + operation + Assembly Area + staffing; (4) operation + Assembly Area + staffing; (5) Learning Mode. Assembly Area is the existing cell. Equivalent workstations share the Assembly Area standard. An override is created only when an administrator approves one. Observations record both the workstation and the Assembly Area when each is available. They do not invent an Assembly Area. The family level stays off until that family is marked comparable. The difference from rule R15, and the smallest amendment, are in §9. Resolution stays off until that amendment is approved.
+- Preferred hierarchy, approved as the direction and not yet a replacement for rule R15: (1) product + operation + Assembly Area; (2) product + operation + workstation, only where a workstation-specific override exists; (3) product family + operation + Assembly Area; (4) operation + Assembly Area; (5) Learning Mode. Assembly Area is the existing cell. Equivalent workstations share the Assembly Area standard. An override is created only when an administrator approves one. Observations record both the workstation and the Assembly Area when each is available. They do not invent an Assembly Area. The family level stays off until that family is marked comparable. The difference from rule R15, and the smallest amendment, are in §9. Resolution stays off until that amendment is approved.
 - Approved standard cycle time and rolling observed cycle time are separate fields. The rolling value never overwrites an approved version. The **first** approved version for an article auto-activates at `LEARNING_MIN_OBSERVATIONS` (default 10). **Recalibration** proposals wait for a supervisor (rule R10 manual path). Versions keep effective dates and the observations they used. A rolling average without approval is not available to official OEE.
 
 **Reuse.** Quantity events, pause intervals, sessions, `FPY_V1` (quality stays out of the cycle time), participation from M4B, calendar exclusions from M4A, and the pure-Python engine layout under `backend/engines/`.
@@ -405,9 +405,9 @@ An order has many jobs. A job has many sessions, one current at a time. Outstand
 - Approving a standard creates the next version. The previous version's value is unchanged. The rolling average can move while the approved value stays.
 - A family fallback is used only when that family is marked comparable. A workstation override is used only when that override has been approved. With no approved standard, the result is Learning Mode and official Performance is absent. Until the R15 amendment is approved, no observation resolves to a standard at all.
 
-**Automated tests.** Engine tests with fixtures for batch weight, partial quantities, pause exclusion, rework exclusion, cross-shift windows, staffing change (two arrangements, two observations), outlier retention, and version immutability. A projection or derivation rebuild reproduces the same observations. No test approves an observation that still has unverified productive time.
+**Automated tests.** Engine tests with fixtures for batch weight, partial quantities, pause exclusion, rework exclusion, cross-shift windows, overlapping crews and handovers (one confirmation, one observation), outlier retention, and version immutability. A projection or derivation rebuild reproduces the same observations. No test approves an observation that still has unverified productive time.
 
-**Migration risks.** Creating an observation from every session end would treat unfinished time as a cycle time. The quantity-confirmation rule avoids that. Storing the standard on the product row would let a later approval change last month's value; versions with effective dates avoid that. Combining staffing arrangements by default would break rule R11.
+**Migration risks.** Creating an observation from every session end would treat unfinished time as a cycle time. The quantity-confirmation rule avoids that. Storing the standard on the product row would let a later approval change last month's value; versions with effective dates avoid that. Staffed confirmations share one learning stream (R11).
 
 **Complexity.** Large.
 
@@ -679,17 +679,17 @@ Observations are stored against product + operation + cell + staffing. The appro
 
 The preferred hierarchy in decision 6 is:
 
-1. product + operation + Assembly Area + staffing
-2. product + operation + workstation + staffing, only where a workstation-specific override exists
-3. product family + operation + Assembly Area + staffing
-4. operation + Assembly Area + staffing
+1. product + operation + Assembly Area
+2. product + operation + workstation, only where a workstation-specific override exists
+3. product family + operation + Assembly Area
+4. operation + Assembly Area
 5. Learning Mode
 
 Assembly Area is the existing cell, so level 1 is the same key as R15's level 1 under a new name. The conflict is the inserted workstation override, which moves the family level, the operation level, and Learning Mode down by one. R15 has no workstation key. The proposal also stores the workstation on the observation as well as the Assembly Area, when each is available. Equivalent workstations share the Assembly Area standard. A workstation with no Assembly Area and no approved override resolves to Learning Mode. No dummy area is created. The family level stays unused until that family is marked comparable, which is the existing R15 safeguard applied to the new level 3.
 
 **Smallest amendment, not yet approved.** Replace only the preferred-hierarchy sentence, and the two behaviour sentences that number the levels and name the observation key, with:
 
-> Preferred hierarchy: (1) product + operation + Assembly Area + staffing; (2) product + operation + workstation + staffing, only where an administrator has approved a workstation-specific override; (3) product family + operation + Assembly Area + staffing; (4) operation + Assembly Area + staffing; (5) Learning Mode. Assembly Area is the existing cell. Try levels 1 → 4 in order and use the first approved standard; if none, the job runs in Learning Mode. Observations store the workstation and the Assembly Area when each is available, including when a fallback standard was used. Equivalent workstations share the Assembly Area standard.
+> Preferred hierarchy: (1) product + operation + Assembly Area; (2) product + operation + workstation, only where an administrator has approved a workstation-specific override; (3) product family + operation + Assembly Area; (4) operation + Assembly Area; (5) Learning Mode. Assembly Area is the existing cell. Try levels 1 → 4 in order and use the first approved standard; if none, the job runs in Learning Mode. Observations store the workstation and the Assembly Area when each is available, including when a fallback standard was used. Equivalent workstations share the Assembly Area standard.
 
 Everything else in R15 stays: administrators may disable fallback levels, fallback standards must be approved, the source level is identified, item-specific observations continue, and products in a family are not assumed to be equally complex. Standard resolution is not implemented until Shamsham01 approves this amendment.
 

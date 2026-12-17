@@ -64,7 +64,7 @@ export default function TargetLearningCard({
         {' '}
         {minimum}
         {' '}
-        valid observations the learned standard activates automatically and full OEE returns here.
+        valid observations for this product, operation and area, the shared standard activates automatically and full OEE returns here.
       </p>
       <div className="op-cockpit-learning-actions">
         {learning.open_rework && (

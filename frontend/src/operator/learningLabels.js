@@ -1,6 +1,4 @@
 const STAFFING = {
-  ONE: 'Staffing: one operator.',
-  TWO_OR_MORE: 'Staffing: two or more operators.',
   UNSTAFFED: 'No operator is on this job, so new observations are not counted yet.',
   UNSTAFFED_HINT: 'Join the shift on this job so observations can count.',
 }
@@ -12,7 +10,8 @@ export const EXCLUSION_LABELS = {
   unassigned_downtime: 'unassigned downtime',
   below_min_quantity: 'below minimum quantity',
   multi_unit_entry: 'multi-unit entry on single-unit job',
-  mixed_staffing: 'mixed staffing in one confirmation',
+  mixed_staffing: 'historical staffing exclusion',
+  mixed_learning_context: 'workstation or participation changed within the confirmation',
   uncertain_participation: 'uncertain participation',
   concurrent_jobs: 'concurrent jobs',
   outlier_fast: 'unusually fast cycle',
@@ -23,7 +22,7 @@ export function learningStaffingText(arrangement) {
   if (arrangement === 'UNSTAFFED') {
     return `${STAFFING.UNSTAFFED} ${STAFFING.UNSTAFFED_HINT}`
   }
-  return STAFFING[arrangement] || ''
+  return ''
 }
 
 function labelForFlag(flag) {
