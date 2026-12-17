@@ -296,6 +296,7 @@ def _shift_target(sessions, calendar, standards, presence, start, end, done):
         occupied.extend(spans)
         job = session.job
         cell_id = session.cell_id or job.cell_id
+        station_scope = str(session.station_id) if getattr(job, "step_sequence", None) else None
         operators = presence.get(job.id, [])
         relevant = tuple(row for row in standards if (
             row.product_id == str(job.product_id) and row.operation_id == str(job.operation_id)
@@ -309,7 +310,7 @@ def _shift_target(sessions, calendar, standards, presence, start, end, done):
                 standard = resolve_standard(
                     relevant, str(job.product_id), str(job.operation_id), begin,
                     cell_id=str(cell_id) if cell_id else None, staffing=_staffing(operators, begin),
-                    station_id=str(session.station_id) if job.step_sequence is not None else None)
+                    station_id=station_scope)
                 if standard is None:
                     return None
                 target += Fraction(
