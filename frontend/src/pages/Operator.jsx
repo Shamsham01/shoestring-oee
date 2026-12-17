@@ -30,7 +30,7 @@ import { promptGap } from '../components/operator/shiftTimelineModel'
 import ShiftPanel, { openIntervalFor } from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
-import PullQueue from '../operator/PullQueue'
+import { LivePullStatus, PullQueuePanel, usePullQueue } from '../operator/PullQueue'
 import { loadStation, saveStation } from '../operator/queue'
 import { useMatchMedia } from '../shell/media'
 import { useCommandQueue } from '../operator/useCommandQueue'
@@ -99,6 +99,7 @@ function applyResult(queryClient, station, result) {
   queryClient.invalidateQueries({ queryKey: ['learning', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['operator-panel', result.job.id] })
   queryClient.invalidateQueries({ queryKey: ['schedule'] })
+  if (station?.id) queryClient.invalidateQueries({ queryKey: ['pull-queue', station.id] })
 }
 
 export default function Operator() {
@@ -233,6 +234,9 @@ export default function Operator() {
   const detail = stationQuery.data
   const pullCell = Boolean(detail?.production_cell)
     && (detail.production_cell.flow_mode ?? detail.flow_mode) === 'pull_cell'
+  const pullQueue = usePullQueue(station?.id, pullCell && !showPicker
+    && (!requestedId || requestedId === station?.id) && panelIndex < 2)
+  const stepCount = pullQueue.data?.steps?.length
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
   const listsReady = !pullCell && Boolean(station?.id) && !showPicker && (Boolean(debounced) || Boolean(stationQuery.data))
@@ -299,6 +303,9 @@ export default function Operator() {
   })
 
   const job = jobQuery.data
+  const liveJobId = detail?.current_session?.job
+  const livePullJob = !liveJobId ? null : job?.id === liveJobId ? job
+    : (detail.unfinished_jobs ?? []).find((row) => row.id === liveJobId) || { id: liveJobId }
   const mode = job ? panelMode(job, detail) : 'start'
 
   useLayoutEffect(() => {
@@ -706,9 +713,19 @@ export default function Operator() {
     setShiftError('')
     setShiftNotice('')
     try {
-      await api.startShift(station.id, shiftId)
-      await queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
-      setShiftNotice('Shift started.')
+      const result = await api.startShift(station.id, shiftId)
+      const previous = result?.transferred_from
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] }),
+        ...(previous?.id ? [
+          queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', previous.id] }),
+        ] : []),
+      ])
+      const describe = (row) => [row.production_cell?.name || row.production_cell?.code,
+        row.name || row.code].filter(Boolean).join(' · ')
+      setShiftNotice(previous
+        ? `Moved your shift from ${describe(previous)} to ${describe(detail || station)}.`
+        : 'Shift started.')
     } catch (error) {
       setShiftError(error.message || 'The shift was not started.')
     } finally {
@@ -821,10 +838,19 @@ export default function Operator() {
           )}
           <header className="op-ws-header">
             <section className="op-ws-identity" aria-label="Current workstation">
-              <p className="op-ws-name">
-                {stationName}{' '}
-                <span className="op-ws-code ss-mono">({stationCode})</span>
-              </p>
+              {pullCell ? (
+                <p className="op-ws-cell-badge" data-testid="pull-workstation-badge">
+                  <span>{detail.production_cell.name || detail.production_cell.code}</span>
+                  <span>Step {detail.step_sequence ?? pullQueue.data?.station?.step_sequence}
+                    {stepCount ? ` of ${stepCount}` : ''}</span>
+                  <strong>{stationName}</strong>
+                </p>
+              ) : (
+                <p className="op-ws-name">
+                  {stationName}{' '}
+                  <span className="op-ws-code ss-mono">({stationCode})</span>
+                </p>
+              )}
             </section>
             {canConfigure && (
               <button type="button" className="btn btn-outline-secondary op-ws-change" aria-label="Change workstation" onClick={() => setPicking(true)}>
@@ -882,7 +908,8 @@ export default function Operator() {
                 {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
                 {detail && (
                   pullCell ? (
-                    <PullQueue
+                    <PullQueuePanel
+                      query={pullQueue}
                       key={station.id}
                       stationId={station.id}
                       canSchedule={canConfigure}
@@ -950,6 +977,10 @@ export default function Operator() {
                 )}
               </div>
               <div className="op-slide-fill">
+          {pullCell && panelIndex === 1 && (
+            <LivePullStatus query={pullQueue} stationId={station.id}
+              job={livePullJob} />
+          )}
           {selectedId && job && (
             <JobPanel
               job={job}

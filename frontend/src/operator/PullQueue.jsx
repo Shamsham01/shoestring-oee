@@ -25,7 +25,78 @@ export function CellFlow({ links }) {
   )
 }
 
-export default function PullQueue({ stationId, canSchedule, blocked, stationBusy, onOpenCurrent, onPulled }) {
+function LiveCellRoute({ steps, links, stationId }) {
+  if (!steps.length) return null
+  const nextByStation = new Map(links.map((link) => [link.from.id, link]))
+  return (
+    <section aria-label="Cell Flow & WIP" className="op-live-cell-route">
+      <h3>Cell Flow &amp; WIP</h3>
+      <ol>
+        {steps.map((step) => {
+          const next = nextByStation.get(step.id)
+          return (
+            <li key={step.id}>
+              {step.id === stationId
+                ? <strong aria-current="step">{step.code} (You)</strong>
+                : <span>{step.code}</span>}
+              {next && (
+                <span className="op-live-route-link">
+                  <span aria-hidden="true">→ </span>
+                  {next.available_quantity} {next.available_quantity === 1 ? 'unit' : 'units'} waiting
+                  <span className="visually-hidden"> for {next.to.code}</span>
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}
+
+export function usePullQueue(stationId, enabled = true) {
+  return useQuery({
+    queryKey: ['pull-queue', stationId],
+    queryFn: ({ signal }) => api.pullQueue(stationId, signal),
+    enabled: Boolean(stationId) && enabled,
+    refetchInterval: enabled ? 3000 : false,
+    refetchIntervalInBackground: false,
+  })
+}
+
+export function LivePullStatus({ query, stationId, job }) {
+  if (!query.data) {
+    return <p className="op-live-pull-status" role="status">
+      {query.error ? 'Cell flow is unavailable.' : 'Loading live cell flow…'}
+    </p>
+  }
+  const { station, upstream, items, links, steps } = query.data
+  const entry = Number(station.step_sequence) === 1
+  const item = job && items.find((row) => row.job_id === job.id || (
+    job.order && String(row.id) === String(job.order)
+  ))
+  return (
+    <section className="op-live-pull-status" aria-label="Live cell flow">
+      {job && (
+        <p>
+          <strong>{entry ? 'Remaining scheduled' : `Available WIP from ${upstream?.code || 'the prior step'}`}:</strong>
+          {' '}
+          {item ? <span>{item.available_quantity} {item.available_quantity === 1 ? 'unit' : 'units'}</span>
+            : <span>No live queue entry for this job.</span>}
+          {query.error && <small className="ms-2 text-body-secondary">Last available update.</small>}
+        </p>
+      )}
+      <LiveCellRoute steps={steps} links={links} stationId={stationId} />
+    </section>
+  )
+}
+
+export default function PullQueue(props) {
+  const query = usePullQueue(props.stationId)
+  return <PullQueuePanel {...props} query={query} />
+}
+
+export function PullQueuePanel({ query, stationId, canSchedule, blocked, stationBusy, onOpenCurrent, onPulled }) {
   const [scan, setScan] = useState('')
   const [quantity, setQuantity] = useState('1')
   const [operationId, setOperationId] = useState('')
@@ -33,12 +104,6 @@ export default function PullQueue({ stationId, canSchedule, blocked, stationBusy
   const retry = useRef(null)
   const scheduleRetry = useRef(null)
   const scheduling = useRef(false)
-  const query = useQuery({
-    queryKey: ['pull-queue', stationId],
-    queryFn: ({ signal }) => api.pullQueue(stationId, signal),
-    refetchInterval: 3000,
-    refetchIntervalInBackground: false,
-  })
   const operations = useQuery({
     queryKey: ['pull-schedule-operations'],
     queryFn: ({ signal }) => api.operations({ page_size: 100 }, signal),

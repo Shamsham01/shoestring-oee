@@ -899,12 +899,17 @@ stays the parent used by the shift calendar and Manning Board.
    for standalone jobs, not pull schedules.
 4. Start or claim your shift. At step 1, **Pull & Start** opens the order for
    work. At step 2 onward, **Work on WIP** becomes available as soon as the
-   previous step releases good units. No rescanning. Use **Cell Flow & WIP**
-   to see units waiting between adjacent steps. Suspend the current job if you
-   need another item first; step jobs resume only on their own workstation.
-   When rotating people, use **End my shift / Handover** at the previous station
-   before claiming the new one with the same login. A suspended step with no
-   units left can be reopened to close once its upstream step is complete.
+   previous step releases good units. No rescanning. In **Live Cockpit**, the
+   workstation badge shows your cell and step. The flow strip shows units waiting
+   between steps, and the job's count shows only its own available upstream WIP
+   (or its remaining scheduled units at step 1).
+   When rotating people, choose **Start my shift** at the new workstation with
+   the same login. The app closes your previous participation, leaves its
+   production job running and joins the new station's active job if there is one.
+   Use **End my shift / Handover** when leaving without moving to another station.
+   To work on another item at the same workstation, suspend the current job first.
+   A suspended step with no units left can be reopened to close once its upstream
+   step is complete.
 
 **What the counts mean.** Available WIP is upstream accepted output minus units
 already processed at the current step. Processed units with quality still pending
