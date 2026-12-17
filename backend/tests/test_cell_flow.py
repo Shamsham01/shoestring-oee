@@ -362,3 +362,47 @@ def test_pulled_job_uses_item_and_step_with_collision_suffix(api_client, job, li
 
     next_job = ProductionJob.objects.get(pk=_pull(api_client, ws1, second)["job_id"])
     assert next_job.job_number == f"{item_code}-WS1-2"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("at_completion", [False, True])
+def test_entry_replaces_scrap_without_increasing_plan_or_inventing_wip(
+        api_client, job, line, make_user, at_completion):
+    select_policy(GOOD_BY_DEFAULT)
+    cell, (ws1, ws2, *_remaining) = line
+    operator = make_user("replace-scrap", "operator")
+    order = _order(job, cell, operator, "FLOW-REPLACE", quantity=15)
+    reason = ReasonCode.objects.create(
+        site=job.site, code="REJECT", name="Scrapped part", kind=ReasonCode.Kind.SCRAP,
+        operator_selectable=True, applies_to=["FIRST_PASS_SCRAP"],
+    )
+    login(api_client, operator)
+    entry = _pull(api_client, ws1, order)
+    _quantity(api_client, entry, 15)
+    _quantity(api_client, entry, 1, status=409)
+    _scrap(api_client, ws1, entry, reason, status=201)
+
+    assert _availability(_queue(api_client, ws1), order) == 1
+    assert _availability(_queue(api_client, ws2), order) == 14
+    downstream = _pull(api_client, ws2, order)
+    _quantity(api_client, downstream, 15, status=409)
+    _quantity(api_client, downstream, 14)
+    assert _availability(_queue(api_client, ws2), order) == 0
+    _quantity(api_client, entry, 2, status=409)
+    if at_completion:
+        result = post(api_client, "/api/v1/production/complete/", {
+            "session": entry["session_id"],
+            "final_quantity": {"method": "ADDITIONAL", "value": 1},
+            "confirm_over_production": True,
+        })
+        assert result.status_code == 201, result.content
+    else:
+        _quantity(api_client, entry, 1)
+        _quantity(api_client, entry, 1, status=409)
+    assert _availability(_queue(api_client, ws1), order) == 0
+    assert _availability(_queue(api_client, ws2), order) == 1
+    _quantity(api_client, downstream, 1)
+    assert _availability(_queue(api_client, ws2), order) == 0
+    assert JobState.objects.get(job_id=entry["job_id"]).processed_total == 16
+    order.refresh_from_db()
+    assert order.current_planned_quantity == 15

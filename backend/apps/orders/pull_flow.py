@@ -99,9 +99,12 @@ def quantities(job):
 
 
 def _available(order, number, by_step):
-    upstream = (quantities(by_step.get(number - 1))[1] if number > 1
-                else order.current_planned_quantity)
-    return max(0, upstream - quantities(by_step.get(number))[0])
+    processed, _good, scrap = quantities(by_step.get(number))
+    if number == 1:
+        # The schedule asks for good units, not gross attempts. Only confirmed
+        # scrap frees capacity at entry; pending inspection/rework still counts.
+        return max(0, order.current_planned_quantity - (processed - scrap))
+    return max(0, quantities(by_step.get(number - 1))[1] - processed)
 
 
 def _can_reopen_to_close(order, number, by_step):
@@ -109,7 +112,7 @@ def _can_reopen_to_close(order, number, by_step):
     if job is None or job.state.status != JobStatus.SUSPENDED:
         return False
     if number == 1:
-        return quantities(job)[0] >= order.current_planned_quantity
+        return _available(order, number, by_step) == 0
     upstream = by_step.get(number - 1)
     return bool(upstream and upstream.state.status == JobStatus.COMPLETED
                 and 0 < quantities(job)[0] == quantities(upstream)[1])
@@ -259,14 +262,13 @@ def validate_production(order, job, events):
     neighbours = {item.step_sequence: item for item in step_jobs([order.pk]).filter(
         step_sequence__in=[number - 1, number])}
     here = neighbours[number]
-    upstream = neighbours.get(number - 1)
-    cap = quantities(upstream)[1] if number > 1 else order.current_planned_quantity
     addition = sum(event.quantity or 0 for event in events
                    if event.type.value == EventType.QUANTITY_RECORDED)
     processed, good, scrap = quantities(here)
-    if addition and processed + addition > cap:
+    available = _available(order, number, neighbours)
+    if addition > available:
         conflict("This quantity exceeds the units released to this step.", "wip_limit",
-                 available=max(0, cap - processed))
+                 available=available)
     if any(event.type.value == EventType.JOB_COMPLETED for event in events):
         # Existing unclassified/rework units must be resolved before closing.
         # The new final quantity is only implicit-good under the default policy.
