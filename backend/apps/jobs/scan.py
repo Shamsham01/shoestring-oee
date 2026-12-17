@@ -66,7 +66,15 @@ def resolve_scan(*, code: str, station_id) -> ResolvedScan:
     """Read-only. A job number wins. Otherwise an item, an order, or neither."""
     text = _code(code)
     station = _station(station_id)
-    jobs = list(ProductionJob.objects.filter(job_number=text).select_related(
+    if station.is_pull_step:
+        job = ProductionJob.objects.filter(
+            station=station, step_sequence=station.step_sequence, state__status__in=_OPEN,
+        ).filter(Q(job_number__iexact=text) | Q(order__order_number__iexact=text)).first()
+        return ResolvedScan(
+            outcome="job" if job else "none", job=job, code=text, can_create=False,
+            message="Use the pull queue for this workstation.")
+    jobs = list(ProductionJob.objects.filter(
+        job_number=text, step_sequence__isnull=True).select_related(
         "state", "state__current_session", "product", "operation", "station",
         "quality_policy")[:2])
     if len(jobs) > 1:
@@ -128,6 +136,9 @@ def create_from_scan(*, actor, code: str, station_id, target: str,
     if target not in {"item", "order"}:
         raise _invalid("Choose an item or an order.", field="target")
     station = _station(station_id)
+    if station.is_pull_step:
+        raise ApiError("Start a pull-cell job from its workstation's pull queue.",
+                       code="pull_queue_required", status_code=409)
     product, order = _checked_target(
         station.site_id, text, target, product_id, order_id)
     mode = product.quantity_mode
@@ -299,12 +310,14 @@ def _products(site_id, code):
 
 
 def _orders(site_id, code):
-    return list(ProductionOrder.objects.filter(site_id=site_id, order_number__iexact=code)
+    return list(ProductionOrder.objects.filter(
+        site_id=site_id, order_number__iexact=code, production_cell__isnull=True)
                 .select_related("product").order_by("order_number")[:3])
 
 
 def _open_job(identity):
-    return (ProductionJob.objects.filter(scan_identity=identity, state__status__in=_OPEN)
+    return (ProductionJob.objects.filter(
+        scan_identity=identity, state__status__in=_OPEN, step_sequence__isnull=True)
             .select_related("state", "state__current_session", "station", "product",
                             "operation", "quality_policy")
             .order_by("created_at").first())
@@ -385,7 +398,8 @@ def _code(value):
 
 def _station(station_id):
     station = Station.objects.filter(
-        pk=_uuid(station_id, "station"), is_active=True).select_related("cell").first()
+        pk=_uuid(station_id, "station"), is_active=True,
+    ).select_related("cell", "production_cell").first()
     if station is None:
         raise ApiError("Unknown workstation.", code="not_found", status_code=404,
                        details={"field": "station"})

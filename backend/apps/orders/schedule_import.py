@@ -273,6 +273,8 @@ def _classify(row, zone, existing, jobs_by_order, event_ids, products, operation
     elif product is not None and existing is None and not product.is_active:
         row.errors.append(f"Item {row.item_number} is inactive.")
 
+    if existing is not None and existing.production_cell_id:
+        row.errors.append("Manage this pull order in the cell schedule instead.")
     order_jobs = [] if existing is None else list(jobs_by_order.get(existing.pk, []))
     operation = None
     station = None
@@ -284,6 +286,8 @@ def _classify(row, zone, existing, jobs_by_order, event_ids, products, operation
         if station is None:
             row.errors.append(f"Unknown workstation {row.workstation}.")
         change.operation = operation
+        if station is not None and station.is_pull_step:
+            row.errors.append("A pull workstation is fed by its cell schedule, not this import.")
         change.station = station
 
     protected = None

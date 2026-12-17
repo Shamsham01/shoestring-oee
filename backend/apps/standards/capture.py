@@ -24,7 +24,7 @@ from apps.calendar.services import (
 from apps.events.models import EventType, ProductionEvent, QuantityCategory
 from apps.jobs.models import PauseInterval, ProductionSession
 from apps.jobs.projector import ProjectionInconsistent, is_service_event
-from apps.masterdata.models import Product
+from apps.masterdata.models import Product, Station
 from apps.participation.models import DataQuality, ParticipationInterval
 from apps.standards.activation import open_proposals, try_auto_activate_initial_standard
 from apps.standards.models import (
@@ -79,6 +79,7 @@ def capture_quantity(event) -> None:
         )
         for row in presence_rows
     ]
+    learning_station_id = job.station_id if job.step_sequence is not None else None
     slices = engine.partition_staffing(productive, presence, window_end)
     unassigned = _unassigned_seconds(pauses, window_start, window_end)
     mode = job.quantity_mode
@@ -94,7 +95,7 @@ def capture_quantity(event) -> None:
         calendar_spans=tuple(calendar_spans),
         calendar_resolved=calendar_resolved,
         shift_ids=tuple(shift_ids),
-        concurrent_jobs=_concurrent(job, sessions, window_start, window_end),
+        concurrent_jobs=_concurrent(job, sessions, window_start, window_end, learning_station_id),
         unclosed_rework=unclosed,
         min_quantity=settings.LEARNING_MIN_QUANTITY,
         unassigned_pause_seconds=unassigned,
@@ -108,7 +109,8 @@ def capture_quantity(event) -> None:
     saved = []
     for index, draft in enumerate(drafts):
         station_id, cell_id = _place(draft, event, job, sessions, had_slices)
-        prior = _prior_cycles(product_id, operation_id, cell_id, event.occurred_at)
+        prior = _prior_cycles(
+            product_id, operation_id, cell_id, event.occurred_at, learning_station_id)
         draft = engine.apply_outlier(
             draft, prior, k=settings.LEARNING_OUTLIER_K,
             minimum_sample=settings.LEARNING_OUTLIER_MIN_SAMPLE)
@@ -121,6 +123,7 @@ def capture_quantity(event) -> None:
             family_id=family_id,
             operation_id=operation_id,
             station_id=station_id,
+            learning_station_id=learning_station_id,
             cell_id=cell_id,
             staffing_arrangement=draft.staffing,
             operator_count=draft.operator_count,
@@ -147,7 +150,8 @@ def _ensure_proposal(row: CycleTimeObservation) -> None:
     """Open one recalibration proposal per scope, with automatic first approval."""
     if row.staffing_arrangement not in engine.STAFFED_LABELS:
         return
-    scope = dict(product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id)
+    scope = dict(product_id=row.product_id, operation_id=row.operation_id, cell_id=row.cell_id,
+                 station_id=row.learning_station_id)
     Product.objects.select_for_update(no_key=True).get(pk=row.product_id)
     rows = valid_rows(**scope)
     if len(rows) < settings.LEARNING_MIN_OBSERVATIONS:
@@ -163,7 +167,8 @@ def _ensure_proposal(row: CycleTimeObservation) -> None:
     if latest is not None and row.occurred_at <= latest.approved_at:
         return
     proposal_id = _proposal_id(
-        row.product_id, row.operation_id, row.cell_id, engine.STAFFED, versions.count())
+        row.product_id, row.operation_id, row.cell_id, engine.STAFFED, versions.count(),
+        row.learning_station_id)
     if ProposedStandard.objects.filter(pk=proposal_id).exists():
         return
     ProposedStandard.objects.create(
@@ -173,11 +178,12 @@ def _ensure_proposal(row: CycleTimeObservation) -> None:
     try_auto_activate_initial_standard(**scope)
 
 
-def _prior_cycles(product_id, operation_id, cell_id, occurred_at):
+def _prior_cycles(product_id, operation_id, cell_id, occurred_at, station_id=None):
     # Keep the existing outlier baseline (including flagged numeric cycles),
     # but do not split by crew size or double-count a historical confirmation.
     rows = CycleTimeObservation.objects.filter(
         product_id=product_id, operation_id=operation_id, cell_id=cell_id,
+        learning_station_id=station_id,
         staffing_arrangement__in=engine.STAFFED_LABELS, occurred_at__lt=occurred_at,
         cycle_milliseconds__isnull=False,
     ).order_by("closing_event_id", "-productive_seconds", "slice_index")
@@ -302,13 +308,25 @@ def _shift_ids(rows, window_start, window_end):
     return list(dict.fromkeys(found))
 
 
-def _concurrent(job, sessions, window_start, window_end) -> bool:
+def pull_learning_station_id(station_id):
+    if station_id and Station.objects.filter(
+            pk=station_id, production_cell__flow_mode="pull_cell").exists():
+        return station_id
+    return None
+
+
+def _concurrent(job, sessions, window_start, window_end, learning_station_id=None) -> bool:
     cell_ids = {session.cell_id for session in sessions if session.cell_id}
     if job.cell_id:
         cell_ids.add(job.cell_id)
-    if not cell_ids:
+    if learning_station_id is not None:
+        others = ProductionSession.objects.filter(station_id=learning_station_id)
+    elif cell_ids:
+        others = ProductionSession.objects.filter(
+            cell_id__in=cell_ids).filter(job__step_sequence__isnull=True)
+    else:
         return False
-    others = ProductionSession.objects.filter(cell_id__in=cell_ids).exclude(job_id=job.pk)
+    others = others.exclude(job_id=job.pk)
     for session in others:
         end = session.ended_at or window_end
         if session.started_at < window_end and end > window_start:
@@ -320,7 +338,8 @@ def _observation_id(event_id, index) -> uuid.UUID:
     return uuid.uuid5(OBSERVATION_NAMESPACE, f"{event_id}:{index}")
 
 
-def _proposal_id(product_id, operation_id, cell_id, staffing, version_count) -> uuid.UUID:
+def _proposal_id(
+        product_id, operation_id, cell_id, staffing, version_count, station_id=None) -> uuid.UUID:
     cell = cell_id or "-"
-    return uuid.uuid5(
-        PROPOSAL_NAMESPACE, f"{product_id}:{operation_id}:{cell}:{staffing}:{version_count}")
+    key = f"{product_id}:{operation_id}:{cell}:{staffing}:{version_count}"
+    return uuid.uuid5(PROPOSAL_NAMESPACE, f"{key}:{station_id}" if station_id else key)

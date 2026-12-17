@@ -57,6 +57,11 @@ for model in (models.ProductFamily, models.Operation):
     admin.site.register(model, SiteScopedAdmin)
 
 
+@admin.register(models.ProductionCell)
+class ProductionCellAdmin(SiteScopedAdmin):
+    list_display = ("code", "name", "site", "area", "flow_mode", "is_active")
+
+
 @admin.register(models.Station)
 class StationAdmin(SiteScopedAdmin):
     list_display = ("code", "name", "cell", "standard_manning", "site", "is_active")
@@ -69,6 +74,7 @@ class StationAdmin(SiteScopedAdmin):
 
     fieldsets = (
         (None, {"fields": ("site", "code", "name", "cell", "is_active")}),
+        ("Pull flow", {"fields": ("production_cell", "step_sequence", "is_output_station")}),
         ("Labour cost", {
             "description": _COST_HELP + " When this is blank, the site labour cost is used "
             "if one is set.",

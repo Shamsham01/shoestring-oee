@@ -111,11 +111,17 @@ def record_disposition(*, command: str, actor, idempotency_key: str, job_id, sta
     client_occurred_at = _client_time(occurred_at)
 
     def body(station_ids, job_ids):
+        from apps.orders.pull_flow import lock_for_job, validate_quality
+
+        order = lock_for_job(job_id)
         _station_rows, job_rows = _prepare(
             station_ids, job_ids, active={station_id}, key=key, fingerprint=fingerprint)
         state = next(row for row in job_rows if row.job_id == job_id)
         station = Station.objects.get(pk=station_id)
         _same_site(state.job, station)
+        if order is not None and state.job.station_id != station.pk:
+            raise ApiError("Record quality at the step's assigned workstation.",
+                           code="pull_queue_required", status_code=409)
         if state.status == JobStatus.COMPLETED:
             raise ApiError(
                 "This job is already completed.",
@@ -135,6 +141,7 @@ def record_disposition(*, command: str, actor, idempotency_key: str, job_id, sta
             category=category, job=state.job, station_id=station_id, actor=actor,
             quantity=quantity, reason=reason, notes=notes, at=at, late=late,
             client_occurred_at=client_occurred_at, policy=policy)
+        validate_quality(order, state.job)
         return _result((event,), created=True)
 
     return _run(body, {station_id}, {job_id})

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.jobs.models import ProductionJob, ProductionSession
 from apps.participation.models import ParticipationInterval
 from apps.standards.activation import open_proposals
+from apps.standards.capture import pull_learning_station_id
 from apps.standards.models import (
     CycleTimeObservation,
     ProposedStandard,
@@ -28,9 +30,10 @@ def job_status(job: ProductionJob) -> dict:
         cell_id = session.cell_id
     elif job.cell_id:
         cell_id = job.cell_id
+    station_id = job.station_id if job.step_sequence is not None else None
     staffing = _current_staffing(job)
-    count = valid_count(job.product_id, job.operation_id, cell_id)
-    approved = _approved(job.product_id, job.operation_id, cell_id)
+    count = valid_count(job.product_id, job.operation_id, cell_id, station_id)
+    approved = _approved(job.product_id, job.operation_id, cell_id, station_id)
     open_rework = False
     rework_started_at = None
     if session is not None:
@@ -114,7 +117,7 @@ def review_board(*, workstation_id=None, area_id=None) -> dict:
     source = observations_qs.iterator() if filtered else (
         CycleTimeObservation.objects.all().iterator())
     for row in source:
-        keys[(row.product_id, row.operation_id, row.cell_id)] = None
+        keys[(row.product_id, row.operation_id, row.cell_id, row.learning_station_id)] = None
     proposals = ProposedStandard.objects.all()
     versions = StandardVersion.objects.all()
     if filtered:
@@ -124,10 +127,15 @@ def review_board(*, workstation_id=None, area_id=None) -> dict:
         elif standards_qs_cells is not None or workstation_id:
             proposals = proposals.filter(cell_id=standards_qs_cells)
             versions = versions.filter(cell_id=standards_qs_cells)
+    if workstation_id:
+        station_filter = Q(station_id=station.id) if pull_learning_station_id(station.id) else Q(
+            station_id__isnull=True)
+        proposals = proposals.filter(station_filter)
+        versions = versions.filter(station_filter)
     for row in proposals:
-        keys[(row.product_id, row.operation_id, row.cell_id)] = None
+        keys[(row.product_id, row.operation_id, row.cell_id, row.station_id)] = None
     for row in versions:
-        keys[(row.product_id, row.operation_id, row.cell_id)] = None
+        keys[(row.product_id, row.operation_id, row.cell_id, row.station_id)] = None
     standards = [_standard_row(*value) for value in keys]
     observations = []
     rows = observations_qs.order_by("-occurred_at", "-slice_index")[:50]
@@ -176,21 +184,24 @@ def _existing(model, value):
     return model.objects.filter(pk=pk).first()
 
 
-def _standard_row(product_id, operation_id, cell_id) -> dict:
-    from apps.masterdata.models import AssemblyCell, Operation, Product
+def _standard_row(product_id, operation_id, cell_id, station_id) -> dict:
+    from apps.masterdata.models import AssemblyCell, Operation, Product, Station
     product = Product.objects.get(pk=product_id)
     operation = Operation.objects.get(pk=operation_id)
     cell = None if cell_id is None else AssemblyCell.objects.filter(pk=cell_id).first()
-    approved = _approved(product_id, operation_id, cell_id)
+    station = None if station_id is None else Station.objects.get(pk=station_id)
+    approved = _approved(product_id, operation_id, cell_id, station_id)
     proposal = open_proposals(
-        product_id=product_id, operation_id=operation_id, cell_id=cell_id).first()
-    rolling = rolling_for(product_id, operation_id, cell_id)
+        product_id=product_id, operation_id=operation_id, cell_id=cell_id,
+        station_id=station_id).first()
+    rolling = rolling_for(product_id, operation_id, cell_id, station_id)
     return {
         "product_code": product.code,
         "product_name": product.name,
         "operation_name": operation.name,
         "assembly_area": None if cell is None else cell.name,
-        "valid_observations": valid_count(product_id, operation_id, cell_id),
+        "workstation_code": None if station is None else station.code,
+        "valid_observations": valid_count(product_id, operation_id, cell_id, station_id),
         "min_observations": settings.LEARNING_MIN_OBSERVATIONS,
         "learning_mode": approved is None,
         "rolling_cycle_seconds": _seconds(rolling),
@@ -201,10 +212,10 @@ def _standard_row(product_id, operation_id, cell_id) -> dict:
     }
 
 
-def _approved(product_id, operation_id, cell_id):
+def _approved(product_id, operation_id, cell_id, station_id=None):
     """Resolve legacy approved labels by effective date, never by who is signed in."""
     return StandardVersion.objects.filter(
-        product_id=product_id, operation_id=operation_id, cell_id=cell_id,
+        product_id=product_id, operation_id=operation_id, cell_id=cell_id, station_id=station_id,
         effective_from__lte=timezone.now(),
     ).order_by("-effective_from", "-id").first()
 

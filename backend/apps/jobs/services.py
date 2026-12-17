@@ -119,7 +119,7 @@ class SplitResult:
 def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
                product_id, operation_id, quantity_mode, planned_quantity=None,
                station_id=None, cell_id=None, external_reference: str = "",
-               order_id=None, scan_identity: str = "") -> CommandResult:
+               order_id=None, scan_identity: str = "", flow_step: bool = False) -> CommandResult:
     """Create one job. This is master data, not an event.
 
     The original plan is not edited here. An authorised revision is a separate
@@ -128,7 +128,10 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
     matches.
     """
     _require_actor(actor)
-    _require_creator(actor)
+    if flow_step:
+        _require_production(actor)
+    else:
+        _require_creator(actor)
     key = _check_key(idempotency_key)
     if not isinstance(job_number, str) or not job_number.strip():
         raise _invalid("Job number is required.", field="job_number")
@@ -140,6 +143,9 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
     station = _master(Station, _uuid(station_id, "station"), "station") if station_id else None
     if station is None:
         raise _invalid("A job needs an assigned workstation.", field="station")
+    if station.is_pull_step != flow_step or (flow_step and not order_id):
+        raise ApiError("Create step jobs through the pull queue.",
+                       code="pull_queue_required", status_code=409)
     cell = _master(AssemblyCell, _uuid(cell_id, "cell"), "cell") if cell_id else None
     for record, field in ((product, "product"), (operation, "operation"),
                           (station, "station"), (cell, "cell")):
@@ -162,6 +168,8 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
     }
     if order_id is not None:
         fingerprint_fields["order_id"] = str(order_id)
+    if flow_step:
+        fingerprint_fields["step_sequence"] = station.step_sequence
     if scan_identity:
         if not isinstance(scan_identity, str) or len(scan_identity) > 160:
             raise _invalid("The scan identity is not valid.", field="code")
@@ -182,17 +190,27 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
                     raise ApiError(
                         "The job's product and site must match the production order.",
                         code="order_mismatch", status_code=409, details={"field": "order"})
-                lock_order_jobs(order.pk)
-                allocated, _processed = allocated_and_processed(order.pk)
-                if allocated + planned > order.current_planned_quantity:
-                    raise ApiError(
-                        "The jobs would be planned for more than the order.",
-                        code="plan_exceeds_order", status_code=409,
-                        details={
-                            "allocated": allocated,
-                            "order_plan": order.current_planned_quantity,
-                            "job_plan": planned,
-                        })
+                if flow_step:
+                    if (order.production_cell_id != station.production_cell_id
+                            or order.flow_operation_id != operation.pk or cell_id != station.cell_id
+                            or planned != order.current_planned_quantity):
+                        raise ApiError("That job does not match the pull route.",
+                                       code="order_mismatch", status_code=409)
+                else:
+                    if order.production_cell_id:
+                        raise ApiError("Use that order's cell pull queue.",
+                                       code="pull_queue_required", status_code=409)
+                    lock_order_jobs(order.pk)
+                    allocated, _processed = allocated_and_processed(order.pk)
+                    if allocated + planned > order.current_planned_quantity:
+                        raise ApiError(
+                            "The jobs would be planned for more than the order.",
+                            code="plan_exceeds_order", status_code=409,
+                            details={
+                                "allocated": allocated,
+                                "order_plan": order.current_planned_quantity,
+                                "job_plan": planned,
+                            })
             job = ProductionJob.objects.create(
                 site_id=site_id, job_number=job_number.strip(), product=product,
                 operation=operation, station=station, cell=cell, order=order,
@@ -200,6 +218,7 @@ def create_job(*, actor: Actor, idempotency_key: str, site_id, job_number: str,
                 planned_quantity=planned, external_reference=external_reference,
                 creation_key=key, creation_fingerprint=fingerprint,
                 scan_identity=scan_identity,
+                step_sequence=station.step_sequence if flow_step else None,
                 quality_policy=policy_for_new_job())
     except engine.Rejected as exc:
         raise _from_engine(exc) from exc
@@ -223,6 +242,9 @@ def revise_job_plan(*, actor: Actor, idempotency_key: str, job_id, quantity, rea
                        code="permission_denied", status_code=403)
     key = _check_key(idempotency_key)
     job_id = _uuid(job_id, "job")
+    if ProductionJob.objects.filter(pk=job_id, step_sequence__isnull=False).exists():
+        raise ApiError("Manage the quantity through the cell schedule.",
+                       code="pull_queue_required", status_code=409)
     if type(quantity) is not int or not 1 <= quantity <= 2_147_483_647:
         raise _invalid("Quantity must be a whole number of at least 1.", field="quantity")
     if not isinstance(reason, str) or any(ord(char) < 32 for char in reason):
@@ -330,6 +352,9 @@ def split_remaining_plan(*, actor: Actor, idempotency_key: str, job_id, reason: 
                        code="permission_denied", status_code=403)
     key = _check_key(idempotency_key)
     job_id = _uuid(job_id, "job")
+    if ProductionJob.objects.filter(pk=job_id, step_sequence__isnull=False).exists():
+        raise ApiError("Manage the quantity through the cell schedule.",
+                       code="pull_queue_required", status_code=409)
     if not isinstance(reason, str) or any(ord(char) < 32 for char in reason):
         raise _invalid("A reason is required.", field="reason")
     why = reason.strip()
@@ -554,6 +579,9 @@ def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
     source = "SCANNER" if trigger == "SCAN" else "OPERATOR_UI"
 
     def body(station_ids, job_ids):
+        from apps.orders.pull_flow import lock_for_job
+
+        order = lock_for_job(job_id)
         # Inactive destinations are distinguished from unknown ones after the
         # lock, so a transfer can say the workstation is inactive.
         station_rows, job_rows = _prepare(station_ids, job_ids, active=set(),
@@ -563,6 +591,11 @@ def start_job(*, actor: Actor, idempotency_key: str, job_id, station_id,
         if station is None:
             raise ApiError("Unknown workstation.", code="not_found", status_code=404,
                            details={"field": "station"})
+        if (order is not None and (job.station_id != station_id
+                                   or station.production_cell_id != order.production_cell_id)
+                or order is None and station.is_pull_step):
+            raise ApiError("A pull step cannot be moved or entered from a standalone job.",
+                           code="pull_queue_required", status_code=409)
         state_row = next(row for row in job_rows if row.job_id == job_id)
         source_id = _latest_session_station(job_id)
         transferring = source_id is not None and source_id != station.pk
@@ -891,6 +924,9 @@ def _run_session(key, fingerprint, session_id, at, late, actor, build, *, client
     job_id = session.job_id if session is not None else event.job_id
 
     def body(station_ids, job_ids):
+        from apps.orders.pull_flow import lock_for_job, validate_production
+
+        order = lock_for_job(job_id)
         station_rows, job_rows = _prepare(station_ids, job_ids, active=set(),
                                           key=key, fingerprint=fingerprint)
         current = ProductionSession.objects.select_related("job").filter(pk=session_id).first()
@@ -899,6 +935,7 @@ def _run_session(key, fingerprint, session_id, at, late, actor, build, *, client
                            details={"field": "session"})
         state = engine_state(job_rows, station_rows, extra_session_id=current.pk)
         events = engine.decide(state, build(current, at), production_limits())
+        validate_production(order, current.job, events)
         stored = _persist(events, key=key, fingerprint=fingerprint, late=late, actor=actor,
                           source="OPERATOR_UI", job_rows=job_rows, station_rows=station_rows,
                           client_occurred_at=client_occurred_at)
