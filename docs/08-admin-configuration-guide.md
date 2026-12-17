@@ -889,6 +889,9 @@ stays the parent used by the shift calendar and Manning Board.
    previous step releases good units. No rescanning. Use **Cell Flow & WIP**
    to see units waiting between adjacent steps. Suspend the current job if you
    need another item first; step jobs resume only on their own workstation.
+   When rotating people, use **End my shift / Handover** at the previous station
+   before claiming the new one with the same login. A suspended step with no
+   units left can be reopened to close once its upstream step is complete.
 
 **What the counts mean.** Available WIP is upstream accepted output minus units
 already processed at the current step. Processed units with quality still pending

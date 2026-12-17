@@ -103,6 +103,17 @@ def _available(order, number, by_step):
     return max(0, upstream - quantities(by_step.get(number))[0])
 
 
+def _can_reopen_to_close(order, number, by_step):
+    job = by_step.get(number)
+    if job is None or job.state.status != JobStatus.SUSPENDED:
+        return False
+    if number == 1:
+        return quantities(job)[0] >= order.current_planned_quantity
+    upstream = by_step.get(number - 1)
+    return bool(upstream and upstream.state.status == JobStatus.COMPLETED
+                and quantities(job)[0] == quantities(upstream)[1])
+
+
 def _order_ref(order):
     return {
         "id": order.pk, "order_number": order.order_number,
@@ -138,6 +149,7 @@ def board(cell, number=None):
                 items.append({
                     **_order_ref(order), "job_id": None if job is None else job.pk,
                     "step_processed": quantities(job)[0], "available_quantity": available,
+                    "can_reopen_to_close": _can_reopen_to_close(order, number, by_step),
                     "status": order.status if job is None else job.state.status,
                 })
         for i, link in enumerate(links, 2):
@@ -178,7 +190,8 @@ def pull(*, actor, station, order_id, key, join=True):
         conflict("This order is no longer open.")
     if job is not None and job.state.status == JobStatus.COMPLETED:
         conflict("This step is already complete.")
-    if _available(order, number, by_step) < 1:
+    if _available(order, number, by_step) < 1 and not _can_reopen_to_close(
+            order, number, by_step):
         conflict("Nothing is available to pull at this step.", "no_wip")
     if job is None:
         created = create_job(

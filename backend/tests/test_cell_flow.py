@@ -194,3 +194,35 @@ def test_explicit_quality_requires_acceptance_before_downstream_pull(
     downstream = _pull(api_client, ws2, order)
     _quantity(api_client, downstream, 2, status=409)
     _quantity(api_client, downstream, 1)
+
+
+@pytest.mark.django_db
+def test_floater_can_reopen_suspended_step_to_close_when_upstream_finishes(
+        api_client, job, line, make_user):
+    from apps.jobs.actor import Actor
+    from apps.jobs.services import suspend_job
+
+    cell, (ws1, ws2, *_remaining) = line
+    select_policy(GOOD_BY_DEFAULT)
+    user = make_user("flow-close", "supervisor")
+    order = _order(job, cell, user, "FLOW-CLOSE", quantity=1)
+    login(api_client, user)
+    upstream = _pull(api_client, ws1, order)
+    _quantity(api_client, upstream, 1)
+    downstream = _pull(api_client, ws2, order)
+    _quantity(api_client, downstream, 1)
+    suspend_job(actor=Actor(user), idempotency_key=uuid.uuid4().hex,
+                session_id=downstream["session_id"], reason_text="Rotating to another step")
+    item, = _queue(api_client, ws2)["items"]
+    assert item["can_reopen_to_close"] is False
+
+    result = post(api_client, "/api/v1/production/complete/", {"session": upstream["session_id"]})
+    assert result.status_code == 201, result.content
+    item, = _queue(api_client, ws2)["items"]
+    assert item["available_quantity"] == 0
+    assert item["can_reopen_to_close"] is True
+    reopened = _pull(api_client, ws2, order)
+    assert reopened["job_id"] == downstream["job_id"]
+    assert reopened["session_id"] != downstream["session_id"]
+    result = post(api_client, "/api/v1/production/complete/", {"session": reopened["session_id"]})
+    assert result.status_code == 201, result.content

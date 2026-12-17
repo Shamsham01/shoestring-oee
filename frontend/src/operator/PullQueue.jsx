@@ -118,10 +118,10 @@ export default function PullQueue({ stationId, canSchedule, blocked, stationBusy
                 : `${item.available_quantity} ${item.available_quantity === 1 ? 'unit' : 'units'} ready`}</div>
             </div>
             <Button type="button" variant="success" onClick={() => pullOrder(item.id)}
-              aria-label={`${entry ? 'Pull & Start' : 'Work on WIP'} ${item.order_number}`}
-              disabled={blocked || stationBusy || pull.isPending || !item.available_quantity}>
+              aria-label={`${item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'} ${item.order_number}`}
+              disabled={blocked || stationBusy || pull.isPending || (!item.available_quantity && !item.can_reopen_to_close)}>
               {pull.isPending && pull.variables?.orderId === item.id
-                ? 'Starting…' : entry ? 'Pull & Start' : 'Work on WIP'}
+                ? 'Starting…' : item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'}
             </Button>
           </li>
         ))}

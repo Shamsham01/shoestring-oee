@@ -64,6 +64,17 @@ describe('Pull Queue', () => {
     await waitFor(() => expect(api.pullOrder).toHaveBeenCalledWith(second.id, order.id, expect.any(String)))
   })
 
+  it('reopens a suspended step for closure without asking for more WIP', async () => {
+    api.pullQueue.mockResolvedValue(packet({
+      station: second, upstream: first,
+      items: [{ ...order, available_quantity: 0, can_reopen_to_close: true }],
+    }))
+    api.pullOrder.mockResolvedValue({ job_id: 'job-2', session_id: 'session-3' })
+    const { onPulled, user } = mount({ stationId: second.id })
+    await user.click(await screen.findByRole('button', { name: 'Reopen to close ORD-1' }))
+    await waitFor(() => expect(onPulled).toHaveBeenCalledWith('job-2'))
+  })
+
   it('lets a supervisor scan into the entry schedule without pulling', async () => {
     api.pullQueue.mockResolvedValue(packet())
     api.operations.mockResolvedValue({ results: [{ id: 'op-1', name: 'Pack' }] })
