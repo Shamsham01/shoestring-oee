@@ -475,6 +475,7 @@ def test_api_confirms_the_suggested_shift_and_hands_the_job_over(
     assert ParticipationInterval.objects.filter(job=job).count() == 2
     assert ProductionSession.objects.get(pk=session.pk).state == "ACTIVE"
     assert job.state.processed_total == processed
+    api_client.force_login(make_user("labour-reader", "supervisor"))
     figures = api_client.get("/api/v1/participation/labour/", {"job": str(job.id)})
     assert figures.status_code == 200, figures.content
     assert "labour_minutes" in figures.json()
@@ -613,10 +614,10 @@ def test_participation_permissions(api_client, site, job, make_user):
     shift = _all_day(site)
     operator = make_user("op-perm", "operator")
     reporting = make_user("rep-perm", "reporting")
+    labour_url = f"/api/v1/participation/labour/?job={job.id}"
     reads = [
         f"/api/v1/participation/suggested-shift/?workstation={station.id}",
         f"/api/v1/participation/coverage/?workstation={station.id}",
-        f"/api/v1/participation/labour/?job={job.id}",
         f"/api/v1/participation/attribution/?job={job.id}",
     ]
     writes = [
@@ -630,7 +631,9 @@ def test_participation_permissions(api_client, site, job, make_user):
     for path, payload in writes:
         assert_error(api_client.post(path, payload, format="json"), 401, "not_authenticated")
 
+    assert_error(api_client.get(labour_url), 401, "not_authenticated")
     api_client.force_login(reporting)
+    assert api_client.get(labour_url).status_code == 200
     for path in reads:
         assert_error(api_client.get(path), 403, "permission_denied")
     for path, payload in writes:
@@ -641,6 +644,7 @@ def test_participation_permissions(api_client, site, job, make_user):
     }, format="json"), 403, "permission_denied")
 
     api_client.force_login(operator)
+    assert_error(api_client.get(labour_url), 403, "permission_denied")
     assert_error(api_client.post("/api/v1/calendar/shifts/", {
         "site": str(site.id), "name": "Operator shift", "local_start": "06:00:00",
         "local_end": "14:00:00", "effective_from": "2026-01-01", "working_days": DAY,

@@ -102,6 +102,27 @@ describe('App shell', () => {
     expect(screen.queryByRole('link', { name: 'Administration' })).not.toBeInTheDocument()
   })
 
+  it.each([
+    '/dashboard', '/dashboard/departments/dep-1', '/dashboard/zones/zone-1',
+    '/dashboard/records', '/reporting/labour',
+  ])('blocks the protected route %s for an operator', async (path) => {
+    const calls = mockBackend({ user: OPERATOR })
+    renderAt(path)
+    expect(await screen.findByText('Not available for your role')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Labour productivity' })).not.toBeInTheDocument()
+    expect(calls.mock.calls.some(([url]) => /\/dashboards\/|\/reporting\/labour/.test(url))).toBe(false)
+  })
+
+  it('keeps the operator and Andon links but removes the Home dashboard tile', async () => {
+    mockBackend({ user: OPERATOR })
+    renderAt('/')
+    expect(await screen.findByRole('heading', { name: 'Operator' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Andon TV' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Labour productivity' })).not.toBeInTheDocument()
+  })
+
   it('lets administrators see system status', async () => {
     mockBackend({ user: ADMIN })
     renderAt('/admin')

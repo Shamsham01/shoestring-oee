@@ -13,12 +13,20 @@ from django.utils import timezone
 
 from apps.core.errors import ApiError
 from apps.oee.assemble import _station, job_parts, job_period_parts, workstation_parts
-from apps.oee.dashboard import current_shift_window
+from apps.oee.dashboard import _FACTORS, _evaluate, _with_label, current_shift_window
 from apps.oee.hour_by_hour import build_hour_by_hour
 from apps.oee.operator_pareto import job_loss_pareto
 
 _SCOPES = frozenset({"run", "shift"})
 _MAX_HOURLY = 48
+
+
+def workstation_today(station_id, *, now=None) -> dict:
+    """The same site-local Today factors as the dashboard, for one station only."""
+    now = now or timezone.now()
+    station = _station(station_id)
+    public = _evaluate(station, "today", now).parts["public"]
+    return {name: _with_label(public[name]) for name in _FACTORS}
 
 
 def operator_panel(*, job_id, station_id, scope: str, now=None) -> dict:

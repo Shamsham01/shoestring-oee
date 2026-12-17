@@ -112,6 +112,29 @@ describe('Andon TV', () => {
     expect(screen.getByTestId('andon-view-switcher')).toBeInTheDocument()
   })
 
+  it('keeps the operator TV loss ticker to counts and time, even with money in a response', async () => {
+    const body = liveBody()
+    body.view.display_options.show_loss_ticker = true
+    body.summary.costs = { scrap_cost: { available: true, amount: '999.00' } }
+    body.loss_ticker = {
+      downtime: [{ id: 'd', name: 'No material', value: 8, downtime_cost: '999.00' }],
+      scrap_rework: [{ id: 's', name: 'Damaged part', value: 5, scrap_cost: '999.00' }],
+    }
+    fetch.mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.includes('/auth/me/')) return json(200, { ...SUPERVISOR, roles: ['operator'] })
+      if (url.includes('/andon-views/live')) return json(200, body)
+      return json(200, [])
+    })
+    renderPage()
+    const ticker = await screen.findByTestId('andon-loss-ticker')
+    expect(ticker).toHaveTextContent('No material: 8 min')
+    expect(ticker).toHaveTextContent('Damaged part: 5 pcs')
+    expect(screen.getByTestId('andon-summary')).not.toHaveTextContent(/999|cost|£/i)
+    expect(ticker).not.toHaveTextContent(/999|cost|£/i)
+    expect(screen.queryByTestId('andon-customize')).not.toBeInTheDocument()
+  })
+
   it('opens view builder for supervisors', async () => {
     const user = userEvent.setup()
     renderPage()

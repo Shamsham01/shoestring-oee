@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import IsProduction, IsSupervisor
+from apps.accounts.permissions import IsDashboardViewer, IsProduction, IsSupervisor
 from apps.core.errors import ApiError
 from apps.participation.serializers import (
     JoinSerializer,
@@ -182,6 +182,8 @@ class CoverageView(_Participation):
 
 
 class LabourView(_Participation):
+    permission_classes = [IsAuthenticated, IsDashboardViewer]
+
     @extend_schema(
         summary="Elapsed and labour minutes for closed participation intervals",
         parameters=[

@@ -651,27 +651,15 @@ describe('operator screen', () => {
         world.schedule.entries = world.schedule.entries.filter((entry) => entry.id !== id)
         return json(200, { schedule: schedulePayload() })
       }
-      if (pathname === '/api/v1/dashboards/overview/') {
+      if (pathname === '/api/v1/oee/workstations/st-1/today/') {
         const factor = (numerator, denominator) => ({
           available: true, numerator, denominator,
         })
-        return json(200, {
-          period: world.overviewPeriod || {
-            key: 'today',
-            label: 'Today',
-            start: '2026-12-09T00:00:00.000Z',
-            end: '2026-12-09T23:59:59.000Z',
-            time_zone: 'UTC',
-          },
-          workstations: world.overviewWorkstations || [{
-            id: 'st-1',
-            name: 'Bench 1',
-            code: 'ST-01',
-            oee: factor(80, 100),
-            availability: factor(90, 100),
-            performance: factor(4, 5),
-            quality: factor(95, 100),
-          }],
+        return json(200, world.overviewWorkstations?.[0] || {
+          oee: factor(80, 100),
+          availability: factor(90, 100),
+          performance: factor(4, 5),
+          quality: factor(95, 100),
         })
       }
       if (pathname === '/api/v1/oee/workstations/st-1/timeline/') {
@@ -995,6 +983,8 @@ describe('operator screen', () => {
     const analytics = await screen.findByTestId('workstation-analytics')
     expect(analytics).toBeInTheDocument()
     expect(screen.getByTestId('ws-oee')).toHaveTextContent('80%')
+    expect(analytics).not.toHaveTextContent(/scrap cost|downtime cost|gross margin|sales value|£/i)
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/dashboards/'))).toBe(false)
     expect(screen.getByRole('heading', { name: 'Downtime by reason' })).toBeInTheDocument()
     expect(screen.getByTestId('ws-downtime')).toHaveTextContent('Waiting for material')
     expect(screen.getByRole('link', { name: 'Full history' })).toHaveAttribute('href', '/operator/history')

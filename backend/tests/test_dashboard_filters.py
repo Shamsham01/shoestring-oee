@@ -235,11 +235,12 @@ def test_overview_live_quality_and_interruptions_follow_the_filter(
 
 
 @pytest.mark.django_db
-def test_filter_options_are_three_lookups_and_readable_by_operators(
+def test_filter_options_are_three_lookups_for_dashboard_readers(
         api_client, make_user, world):
     assert_error(api_client.get(OPTIONS), 401, "not_authenticated")
     login(api_client, make_user("filter-op2", "operator"))
-    assert_error(api_client.get(HOME), 403, "permission_denied")
+    assert_error(api_client.get(OPTIONS), 403, "permission_denied")
+    login(api_client, make_user("filter-reporting", "reporting"))
 
     def listed():
         with CaptureQueriesContext(connection) as captured:

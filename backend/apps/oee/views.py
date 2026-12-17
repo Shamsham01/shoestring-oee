@@ -9,7 +9,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsDashboardViewer, IsProduction, IsSupervisor
-from apps.accounts.roles import Role, has_role
 from apps.core.errors import ApiError
 from apps.jobs.views import _require_single_site
 from apps.oee.assemble import job_run, workstation_period
@@ -23,7 +22,7 @@ from apps.oee.filters import (
     filter_options,
     prepare_filters,
 )
-from apps.oee.operator import operator_panel
+from apps.oee.operator import operator_panel, workstation_today
 from apps.oee.overview import OVERVIEW_PERIODS, overview
 from apps.oee.timeline import get_station, parse_day, workstation_timeline
 from apps.oee.unexplained import unexplained_queue
@@ -51,6 +50,14 @@ class WorkstationPeriodView(_Read):
             raise ApiError("The period is longer than 366 days.", code="validation_error",
                            status_code=400, details={"field": "end"})
         return Response(workstation_period(station_id, start, end))
+
+
+class WorkstationTodayView(_Read):
+    """Operational OEE factors for one workstation, without financial data."""
+
+    def get(self, request, station_id):
+        _known(request, set())
+        return Response(workstation_today(station_id))
 
 
 class WorkstationTimelineView(_Read):
@@ -117,18 +124,13 @@ class OperatorPanelView(_Read):
         return Response(operator_panel(job_id=job_id, station_id=station_id, scope=scope))
 
 
-class _SupervisorRead(APIView):
-    """Home and dashboards. Operators do not receive costs or these reads."""
+class _DashboardRead(_Read):
+    """Dashboard and cost reads; separate from the operator analytics API."""
 
-    permission_classes = [IsAuthenticated, IsSupervisor]
-    http_method_names = ["get", "head", "options"]
-
-    def initial(self, request, *args, **kwargs):
-        super().initial(request, *args, **kwargs)
-        _require_single_site()
+    permission_classes = [IsAuthenticated, IsDashboardViewer]
 
 
-class HomeView(_SupervisorRead):
+class HomeView(_DashboardRead):
     def get(self, request):
         _known(request, HOME_QUERY_FIELDS)
         prepared = prepare_filters(
@@ -146,7 +148,7 @@ class HomeView(_SupervisorRead):
         ))
 
 
-class ChartsView(_SupervisorRead):
+class ChartsView(_DashboardRead):
     def get(self, request):
         _known(request, CHART_QUERY_FIELDS)
         prepared = prepare_filters(
@@ -165,7 +167,7 @@ class ChartsView(_SupervisorRead):
         ))
 
 
-class LiveView(_SupervisorRead):
+class LiveView(_DashboardRead):
     def get(self, request):
         _known(request, LIVE_QUERY_FIELDS)
         prepared = prepare_filters(
@@ -174,22 +176,7 @@ class LiveView(_SupervisorRead):
             scope=prepared.scope, catalogue_reason=prepared.catalogue_reason))
 
 
-class _OverviewRead(APIView):
-    """Live hierarchy. Shop-floor roles may read it.
-
-    Money (sales value and margin) is added to ``headline`` only for the roles
-    that already see costs on Home; the rest get the same cards without it.
-    """
-
-    permission_classes = [IsAuthenticated, IsDashboardViewer]
-    http_method_names = ["get", "head", "options"]
-
-    def initial(self, request, *args, **kwargs):
-        super().initial(request, *args, **kwargs)
-        _require_single_site()
-
-
-class OverviewView(_OverviewRead):
+class OverviewView(_DashboardRead):
     def get(self, request):
         _known(request, OVERVIEW_QUERY_FIELDS)
         prepared = prepare_filters(
@@ -209,13 +196,11 @@ class OverviewView(_OverviewRead):
             catalogue_reason=prepared.catalogue_reason,
             zones=prepared.zones,
             zone_reason=prepared.zone_reason,
-            # Money stays with the roles that already see costs elsewhere. An
-            # operator or a reporting-only user gets the same headline without it.
-            include_costs=has_role(request.user, Role.SUPERVISOR, Role.ADMINISTRATOR),
+            include_costs=True,
         ))
 
 
-class FilterOptionsView(_OverviewRead):
+class FilterOptionsView(_DashboardRead):
     """Families, products, and operations for the Home and overview filter bar."""
 
     def get(self, request):

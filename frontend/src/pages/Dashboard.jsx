@@ -232,17 +232,19 @@ export default function Dashboard() {
         </div>
         <div className="ss-page-head-actions">
           <button type="button" onClick={() => overview.refetch()}>Refresh</button>
-          <a href={api.exportPath('home', {
-            period,
-            start: period === 'custom' ? start : '',
-            end: period === 'custom' ? end : '',
-            product_id: productId,
-            product_family_id: familyId,
-            operation_id: operationId,
-            zones: zonesQuery,
-          })} download>
-            Download CSV
-          </a>
+          {canReview && (
+            <a href={api.exportPath('home', {
+              period,
+              start: period === 'custom' ? start : '',
+              end: period === 'custom' ? end : '',
+              product_id: productId,
+              product_family_id: familyId,
+              operation_id: operationId,
+              zones: zonesQuery,
+            })} download>
+              Download CSV
+            </a>
+          )}
           {canReview && <Link to="/dashboard/records">Review records</Link>}
         </div>
       </header>

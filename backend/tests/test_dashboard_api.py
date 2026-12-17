@@ -65,20 +65,20 @@ def _factors_match(dashboard_factor, engine_factor):
 
 
 @pytest.mark.django_db
-def test_home_is_supervisor_only(api_client, make_user, site):
-    assert_error(api_client.get(HOME), 401, "not_authenticated")
-    assert_error(api_client.get(CHARTS), 401, "not_authenticated")
-    assert_error(api_client.get(LIVE), 401, "not_authenticated")
+def test_dashboard_endpoints_require_a_dashboard_role(api_client, make_user, site):
+    paths = (HOME, CHARTS, LIVE, "/api/v1/dashboards/overview/",
+             "/api/v1/dashboards/filter-options/")
+    for path in paths:
+        assert_error(api_client.get(path), 401, "not_authenticated")
     login(api_client, make_user("dash-op", "operator"))
-    assert_error(api_client.get(HOME), 403, "permission_denied")
-    assert_error(api_client.get(CHARTS), 403, "permission_denied")
-    assert_error(api_client.get(LIVE), 403, "permission_denied")
-    login(api_client, make_user("dash-rep", "reporting"))
-    assert_error(api_client.get(HOME), 403, "permission_denied")
-    login(api_client, make_user("dash-sup", "supervisor"))
-    response = _open(api_client, HOME)
-    assert response.status_code == 200, response.content
-    assert_error(api_client.post(HOME, {}, format="json"), 405, "method_not_allowed")
+    for path in paths:
+        assert_error(api_client.get(path), 403, "permission_denied")
+    for role in ("supervisor", "administrator", "reporting"):
+        login(api_client, make_user(f"dashboard-{role}", role))
+        for path in paths:
+            response = _open(api_client, path)
+            assert response.status_code == 200, (role, path, response.content)
+        assert_error(api_client.post(HOME, {}, format="json"), 405, "method_not_allowed")
 
 
 @pytest.mark.django_db
