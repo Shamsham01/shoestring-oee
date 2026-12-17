@@ -18,6 +18,12 @@ described below.
 
 ### Changed
 
+- **Cell-first staffing and reporting.** Manning plans are grouped by area and
+  production cell, with visible slots for unstaffed workstations and matching
+  light/dark themes. Manning TV can rotate through chosen areas. Andon TV, the
+  Dashboard and the Site Board put cell results first while retaining
+  workstation detail and standalone stations.
+
 - **Cell Overview.** Multi-workstation cells have one shared chat with photo
   attachments and a shift timeline across all workstations. Historic bench
   messages retain their station labels. The overview and pull queues use the

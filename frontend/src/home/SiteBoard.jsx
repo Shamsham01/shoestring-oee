@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Figure from './Figure'
 import { countWithUnit } from '../lib/uom'
-import { saveStation } from '../operator/queue'
 import { costText, durationText, ratioText } from './format'
 
 export default function SiteBoard({ body, measure, onDrill }) {
@@ -215,7 +214,7 @@ function HierarchyTable({ body, measure, onDrill }) {
 
   return (
     <section className="home-card hierarchy-card" aria-labelledby="hierarchy-title">
-      <h2 id="hierarchy-title">Site, department, area, workstation</h2>
+      <h2 id="hierarchy-title">Site, department, area, production cell, workstation</h2>
       <div className="home-table-wrap" tabIndex={0} role="region" aria-labelledby="home-caption">
         <table className="home-table" data-testid="hierarchy-table">
           <caption id="home-caption">
@@ -286,6 +285,17 @@ function visibleRows(node, open, depth) {
 
 function NameCell({ node, expanded, onToggle, onDrill }) {
   const id = String(node.id || node.name)
+  if (node.kind === 'cell') {
+    return (
+      <>
+        <button type="button" className="home-drill" aria-expanded={expanded.has(id)}
+          onClick={() => onToggle(id)} aria-label={`Workstations in ${node.name}`}>
+          {expanded.has(id) ? '▾' : '▸'}
+        </button>{' '}
+        <Link to={`/operator?cell=${node.id}`}>{node.name}</Link>
+      </>
+    )
+  }
   if (node.children?.length) {
     const isOpen = expanded.has(id)
     return (
@@ -303,9 +313,10 @@ function NameCell({ node, expanded, onToggle, onDrill }) {
   if (node.kind === 'workstation' && node.workstation) {
     return (
       <Link
-        to="/operator"
+        to={node.production_cell_id
+          ? `/operator?cell=${node.production_cell_id}&station=${node.id}`
+          : `/operator?station=${node.id}`}
         className="ss-mono"
-        onClick={() => saveStation(localStorage, node.workstation)}
       >
         {node.name}
       </Link>

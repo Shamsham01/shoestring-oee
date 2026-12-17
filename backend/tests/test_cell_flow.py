@@ -146,6 +146,14 @@ def test_five_step_line_pipelines_orders_and_releases_only_good_units(
     assert len(data["cells"]) == 1
     assert data["cells"][0]["finished_output"] == 4
     assert data["cells"][0]["counts"]["scrap"] == 1
+    assert data["cells"][0]["station_ids"] == [str(station.pk) for station in stations]
+    report = api_client.get("/api/v1/dashboards/home/", {"period": "today"})
+    assert report.status_code == 200, report.content
+    area_node = report.json()["hierarchy"]["children"][0]["children"][0]
+    cell_node = area_node["children"][0]
+    assert cell_node["kind"] == "cell"
+    assert cell_node["finished_output"]["output"] == 4
+    assert [row["id"] for row in cell_node["children"]] == [str(station.pk) for station in stations]
 
 
 

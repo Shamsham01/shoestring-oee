@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import AndonSummary from './AndonSummary'
-import AndonTile from './AndonTile'
+import AndonTile, { tileKey } from './AndonTile'
 import { cardsPerPage, carouselGrid, carouselPages, gridColumns } from './gridLayout'
 
 export function SummaryAndGrid({ tiles, summary, options, kiosk }) {
@@ -59,7 +59,7 @@ export function FocusCarousel({ tiles, summary, options, kiosk, rotateSeconds })
           style={{ '--andon-cols': cols, '--andon-rows': rows }}
         >
           {page.map((tile) => (
-            <AndonTile key={tile.workstation.id} tile={tile} options={options} kiosk={kiosk} spotlight />
+            <AndonTile key={tileKey(tile)} tile={tile} options={options} kiosk={kiosk} spotlight />
           ))}
         </div>
         {pages.length > 1 && (
@@ -93,7 +93,7 @@ function TileGrid({ tiles, cols, options, kiosk, fill = false }) {
       data-testid="andon-grid"
     >
       {tiles.map((tile) => (
-        <AndonTile key={tile.workstation.id} tile={tile} options={options} kiosk={kiosk} />
+        <AndonTile key={tileKey(tile)} tile={tile} options={options} kiosk={kiosk} />
       ))}
     </div>
   )

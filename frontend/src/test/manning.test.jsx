@@ -58,6 +58,7 @@ function show(path, role = 'supervisor', config = {}) {
     if (url.pathname === '/api/v1/andon-views/live/') return respond({ definition: 'ANDON_LIVE_V1', tiles: [] })
     if (url.pathname === API + 'options/') return respond({
       site: SITE, date: DAY, workstations: [STATION_A, STATION_B], operators: [OPERATOR], shifts: [EARLY],
+      ...config.options,
     })
     if (url.pathname === API + 'plans/' && method === 'POST') {
       plans = [PLAN]
@@ -79,7 +80,7 @@ function show(path, role = 'supervisor', config = {}) {
       assignments = [FIRST, SECOND]
       return respond(SECOND, 201)
     }
-    if (url.pathname === API + 'live/') return respond(BOARD)
+    if (url.pathname === API + 'live/') return respond(config.board || BOARD)
     return respond({}, 404)
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -113,6 +114,28 @@ describe('Manning planner', () => {
           end_time: '14:00', note: 'Lead', plan: 'plan-a',
         }],
       ])
+  })
+
+  it('groups staffed and unstaffed workstations by cell and retains empty cells', async () => {
+    const cell = { id: 'cell-a', name: 'Packing cell', area: AREA, department: DEPT }
+    const empty = { ...cell, id: 'cell-b', name: 'New cell' }
+    show('/admin/manning', 'supervisor', { options: {
+      production_cells: [cell, empty],
+      workstations: [
+        { ...STATION_B, production_cell: cell, step_sequence: 2 },
+        { ...STATION_A, production_cell: cell, step_sequence: 1 },
+      ],
+    } })
+    const area = await screen.findByRole('region', { name: 'Packing' })
+    const staffed = await within(area).findByRole('region', { name: 'Packing cell' })
+    expect(within(staffed).getByText('1 of 2 workstations assigned')).toBeVisible()
+    expect(within(staffed).getByText('No assignments yet.')).toBeVisible()
+    expect(within(staffed).getAllByRole('region').map((row) => row.getAttribute('aria-label')))
+      .toEqual(['A1 · Bench A', 'B1 · Bench B'])
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Production cell'), 'cell-b')
+    expect(screen.getByText('No workstations configured for this cell.')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Packing cell' })).not.toBeInTheDocument()
   })
 
   it('edits an assignment in its workstation card', async () => {
@@ -187,6 +210,38 @@ describe('Manning board on Andon TV', () => {
     expect(board).not.toHaveTextContent(/scrap cost|labour cost|sales value|margin|£/i)
     expect(requests.filter((request) => request.path === API + 'live/')[0]?.search).toBe('?area=pck')
     expect(requests.some((request) => request.path === '/api/v1/andon-views/live/')).toBe(false)
+  })
+
+  it('builds an area carousel, keeps cell steps together and switches without another API call', async () => {
+    const cell = { id: 'cell-10', name: 'Cell 10', code: 'C10' }
+    const board = {
+      ...BOARD,
+      stations: [
+        { ...BOARD.stations[1], workstation: { ...STATION_B, production_cell: cell, step_sequence: 2, is_output_station: true } },
+        { ...BOARD.stations[0], workstation: { ...STATION_A, production_cell: cell, step_sequence: 1 } },
+        { workstation: { id: 'single', name: 'Bench C', code: 'C1', area: { id: 'qa', name: 'Quality' }, department: DEPT },
+          active: [], timeline: [] },
+      ],
+    }
+    const requests = show('/tv/manning', 'operator', { board })
+    const user = userEvent.setup()
+    await screen.findByTestId('manning-live-board')
+    await user.click(screen.getByText('Area carousel'))
+    await user.click(screen.getByLabelText(/Finishing · Packing/))
+    await user.click(screen.getByLabelText(/Finishing · Quality/))
+    await user.click(screen.getByLabelText('Light theme'))
+    await user.click(screen.getByRole('button', { name: 'Start carousel' }))
+    expect(screen.getByText(/Packing · Page 1 of 2/)).toBeInTheDocument()
+    const active = screen.getByTestId('manning-active-stations')
+    expect(active).toHaveTextContent('Cell 10')
+    expect(active).toHaveTextContent(/Step 1.*Bench A.*Step 2 · Output.*Bench B/)
+    expect(active).not.toHaveTextContent('Bench C')
+    expect(screen.getByTestId('andon-tv')).toHaveClass('theme-light')
+    await user.click(screen.getByRole('button', { name: 'Next area page' }))
+    expect(screen.getByText(/Quality · Page 2 of 2/)).toBeInTheDocument()
+    expect(active).toHaveTextContent('Bench C')
+    expect(active).not.toHaveTextContent('Cell 10')
+    expect(requests.filter((request) => request.path === API + 'live/')).toHaveLength(1)
   })
 
   it('switches to the board from the Andon toolbar and offers supervisors the builder link', async () => {

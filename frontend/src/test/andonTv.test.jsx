@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -110,6 +110,38 @@ describe('Andon TV', () => {
     expect(screen.getByTestId('andon-grid')).toBeInTheDocument()
     expect(screen.getByTestId('downtime-timer')).toBeInTheDocument()
     expect(screen.getByTestId('andon-view-switcher')).toBeInTheDocument()
+  })
+
+  it('paginates whole production cells beside standalone workstations', async () => {
+    const body = liveBody()
+    body.view.layout_mode = 'FOCUS_CAROUSEL'
+    body.view.rotate_seconds = 0
+    body.view.display_options.cards_per_page = 1
+    const [one, two] = body.tiles
+    body.tiles.push({
+      ...one, workstation: { ...one.workstation, id: 'solo', name: 'Standalone bench' },
+    })
+    body.locations = [{
+      id: 'line', kind: 'cell', name: 'Packing line', code: 'PK', total_workstations: 2,
+      department_name: 'Packing', zone_name: 'Z1', oee: factor(),
+      finished_output: { quantity: 4, unit_of_measure: 'pcs' },
+      benches: [{ ...one, step_sequence: 1 }, { ...two, step_sequence: 2 }],
+    }, { id: 'solo', kind: 'workstation' }]
+    fetch.mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.includes('/auth/me/')) return json(200, SUPERVISOR)
+      if (url.includes('/andon-views/live')) return json(200, body)
+      return json(200, [])
+    })
+    renderPage()
+    const cell = await screen.findByTestId('andon-cell-line')
+    expect(within(cell).getByText('Finished: 4 pcs')).toBeInTheDocument()
+    expect(within(cell).getByText(/No material/)).toBeInTheDocument()
+    expect(within(cell).getByRole('list', { name: 'Packing line workstations' }))
+      .toHaveTextContent(/Step 1.*Cell 1.*Step 2.*Cell 2/)
+    expect(screen.queryByText('Standalone bench')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('Standalone bench')).toBeInTheDocument()
   })
 
   it('keeps the operator TV loss ticker to counts and time, even with money in a response', async () => {

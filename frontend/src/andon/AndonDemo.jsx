@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { factorPercent, percentLabel } from '../dashboard/metrics'
 import AndonSummary from './AndonSummary'
-import AndonTile from './AndonTile'
+import AndonTile, { tileKey } from './AndonTile'
 import { cardsPerPage, carouselGrid, carouselPages } from './gridLayout'
 
 export function LossTicker({ losses }) {
@@ -68,7 +68,7 @@ export function DemoPages({ tiles, summary, options, kiosk, live }) {
           <div className="andon-carousel-grid" data-testid="andon-carousel-grid"
             data-per-page={perPage} style={{ '--andon-cols': cols, '--andon-rows': rows }}>
             {page.group.map((tile) => (
-              <AndonTile key={tile.workstation.id} tile={tile} options={options} kiosk={kiosk} spotlight />
+              <AndonTile key={tileKey(tile)} tile={tile} options={options} kiosk={kiosk} spotlight />
             ))}
           </div>
         )}
