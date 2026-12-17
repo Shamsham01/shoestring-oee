@@ -22,6 +22,7 @@ from apps.jobs.services import (
 from apps.masterdata.models import ProductionCell, Station
 from apps.orders.models import OrderStatus, ProductionOrder
 from apps.orders.quantities import _accepted_and_scrap
+from apps.orders.references import next_reference
 
 
 def conflict(message, code="pull_flow_conflict", **details):
@@ -148,6 +149,8 @@ def board(cell, number=None):
                              {JobStatus.COMPLETED, JobStatus.NOT_STARTED}):
                 items.append({
                     **_order_ref(order), "job_id": None if job is None else job.pk,
+                    "job_number": None if job is None else job.job_number,
+                    "step_sequence": number,
                     "step_processed": quantities(job)[0], "available_quantity": available,
                     "can_reopen_to_close": _can_reopen_to_close(order, number, by_step),
                     "status": order.status if job is None else job.state.status,
@@ -194,17 +197,30 @@ def pull(*, actor, station, order_id, key, join=True):
             order, number, by_step):
         conflict("Nothing is available to pull at this step.", "no_wip")
     if job is None:
-        created = create_job(
-            actor=actor, idempotency_key=f"{key}:job", site_id=station.site_id,
-            job_number=f"P-{number}-{order.pk.hex}", product_id=order.product_id,
-            operation_id=order.flow_operation_id, station_id=station.pk, cell_id=station.cell_id,
-            quantity_mode=order.product.quantity_mode,
-            planned_quantity=order.current_planned_quantity, order_id=order.pk, flow_step=True)
-        job = created.job
+        job = _create_step_job(actor, station, order, number, key)
     result = start_job(actor=actor, idempotency_key=key, job_id=job.pk, station_id=station.pk)
     if join:
         _join_if_on_shift(actor, job, station, result.session.started_at)
     return result
+
+
+def _create_step_job(actor, station, order, number, key):
+    item = order.product.code.strip()[:40].rstrip("- ") or "ITEM"
+    stem = f"{item}-WS{number}"
+    for attempt in range(4):
+        job_number = next_reference(ProductionJob, "job_number", station.site_id, stem)
+        try:
+            return create_job(
+                actor=actor, idempotency_key=f"{key}:job", site_id=station.site_id,
+                job_number=job_number, product_id=order.product_id,
+                operation_id=order.flow_operation_id, station_id=station.pk,
+                cell_id=station.cell_id,
+                quantity_mode=order.product.quantity_mode,
+                planned_quantity=order.current_planned_quantity, order_id=order.pk,
+                flow_step=True).job
+        except ApiError as exc:
+            if exc.get_codes() != "job_number_exists" or attempt == 3:
+                raise
 
 
 def _join_if_on_shift(actor, job, station, at):

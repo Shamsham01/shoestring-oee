@@ -173,7 +173,20 @@
   background: color-mix(in srgb, var(--op-accent) 12%, var(--op-card));
 }
 
+.op-cockpit-job-identity {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.op-cockpit-job-ref {
+  display: block;
+  font-size: .72rem;
+  color: var(--bs-secondary-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .op-cockpit-job-id {
+  margin: 0;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.25;

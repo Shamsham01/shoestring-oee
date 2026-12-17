@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { coverageJobLabel, coverageJobReference, identityDetails, itemIdentity } from './jobIdentity'
 import { Alert, Button } from 'react-bootstrap'
 import StatusBadge from '../components/StatusBadge'
 import ErrorAlert from '../components/ErrorAlert'
@@ -504,7 +505,13 @@ export default function OperatorCockpit({
           <span>
             Unattended production. No operator has joined
             {' '}
-            {shiftProps.coverage.job?.job_number || job.job_number}.
+            {coverageJobLabel(shiftProps.coverage.job, job)}.
+            {coverageJobReference(shiftProps.coverage.job, job) !== coverageJobLabel(shiftProps.coverage.job, job)
+              && coverageJobReference(shiftProps.coverage.job, job) && (
+                <small className="ms-2 text-body-secondary ss-mono">
+                  {coverageJobReference(shiftProps.coverage.job, job)}
+                </small>
+              )}
           </span>
           {shiftProps.onJoinJob && (
             <Button
@@ -832,17 +839,20 @@ function CommandBar({
   job, mode, pauseSeconds, history, historyCount, onHistory, historyActive, onRefresh, onBack,
 }) {
   const reason = mode === 'suspended' || job.status === 'SUSPENDED' ? suspendReasonTag(job, history) : ''
-  const identity = [job.job_number, job.product_name].filter(Boolean).join(' · ')
+  const identity = itemIdentity(job, 'Production job')
+  const details = identityDetails(job)
   return (
     <header className="op-cockpit-command" data-testid="cockpit-command-bar">
-      <h2 className="visually-hidden">{job.job_number}</h2>
       <motion className="op-cockpit-command-left">
         {onBack && (
           <button type="button" className="btn btn-link op-back op-cockpit-back px-0" onClick={onBack}>
             All jobs
           </button>
         )}
-        <span className="op-cockpit-job-id ss-mono tabular-nums" title={identity}>{identity}</span>
+        <div className="op-cockpit-job-identity">
+          <h2 className="op-cockpit-job-id" title={identity}>{identity}</h2>
+          {details && <span className="op-cockpit-job-ref ss-mono" data-testid="operator-job-reference" title={details}>{details}</span>}
+        </div>
         <StatusBadge tone={statusTone(job, mode)}>
           {cockpitStatusLabel(job, mode, pauseSeconds)}
         </StatusBadge>

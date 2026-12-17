@@ -37,6 +37,30 @@ function mount(props = {}) {
 beforeEach(() => vi.resetAllMocks())
 
 describe('Pull Queue', () => {
+  it('shows item details and step without leaking legacy generated references', async () => {
+    const oldOrder = 'CELL-deadbeefdeadbeefdead'
+    const oldJob = 'P-2-deadbeefdeadbeefdeadbeefdeadbeef'
+    api.pullQueue.mockResolvedValue(packet({
+      station: second, upstream: first,
+      items: [{ ...order, order_number: oldOrder, job_number: oldJob, step_sequence: 2 }],
+    }))
+    mount({ stationId: second.id })
+    const queue = await screen.findByRole('region', { name: 'Pull Queue' })
+    expect(within(queue).getByText('ITEM-A · Item A')).toBeVisible()
+    expect(within(queue).getByRole('button', { name: 'Work on WIP ITEM-A · Item A' })).toBeVisible()
+    expect(within(queue).getByText('Step 2', { exact: true })).toBeVisible()
+    expect(queue).not.toHaveTextContent(oldOrder)
+    expect(queue).not.toHaveTextContent(oldJob)
+  })
+
+  it('keeps a long explicit numeric order reference available', async () => {
+    const external = '20261217000000000042'
+    api.pullQueue.mockResolvedValue(packet({ items: [{ ...order, order_number: external }] }))
+    mount()
+    expect(await screen.findByRole('button', { name: `Pull & Start ${external}` })).toBeVisible()
+    expect(screen.getByText(`Step 1 · Order ${external}`)).toBeVisible()
+  })
+
   it('starts an entry schedule order with an idempotency key', async () => {
     api.pullQueue.mockResolvedValue(packet())
     api.pullOrder.mockResolvedValue({ job_id: 'job-1', session_id: 'session-1' })
