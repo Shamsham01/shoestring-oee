@@ -166,12 +166,14 @@ def _overview(*, period, department, area, start, end, now, scope, applied,
 def _production_cells(facts, live, at):
     groups = {}
     for fact in facts:
-        cell = pull_cell(fact.station)
-        if cell is not None:
+        cell = fact.station.production_cell
+        if cell is not None and cell.is_active:
             groups.setdefault(cell.id, (cell, []))[1].append(fact)
     return _ordered([{
         "id": str(cell.id), "code": cell.code, "name": cell.name,
         "area_id": str(cell.area_id), "unassigned": False,
+        "station_ids": [str(row.station.id) for row in sorted(
+            rows, key=lambda row: (row.station.step_sequence or 0, row.station.code))],
         **_actuals(rows, [live[row.station.id]["state"] for row in rows
                           if row.station.id in live]),
         "finished_output": _good_rollups(rows)["quantity"],

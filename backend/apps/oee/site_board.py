@@ -206,8 +206,10 @@ def _area_node(group, ctx):
             [fact], kind="workstation", ident=fact.station.id, code=fact.station.code,
             name=fact.station.name, children=[], ctx=ctx)
         leaf["workstation"] = _station_ref(fact.station)
-        cell = pull_cell(fact.station)
-        if cell is None:
+        leaf["workstation"]["step_sequence"] = fact.station.step_sequence
+        cell = fact.station.production_cell
+        leaf["production_cell_id"] = str(cell.id) if cell is not None and cell.is_active else None
+        if cell is None or not cell.is_active:
             leaves.append(leaf)
         else:
             bucket = cells.setdefault(cell.id, (cell, [], []))
@@ -215,7 +217,8 @@ def _area_node(group, ctx):
             bucket[2].append(leaf)
     for cell, facts, stations in cells.values():
         node = _node(facts, kind="cell", ident=cell.id, code=cell.code, name=cell.name,
-                     children=stations, ctx=ctx)
+                     children=sorted(stations, key=lambda leaf: (
+                         leaf["workstation"].get("step_sequence") or 0, leaf["name"])), ctx=ctx)
         node["finished_output"] = node["good_output"]
         node.update(timing_fields([(fact.station, fact.parts) for fact in facts], ctx.now))
         leaves.append(node)
@@ -223,10 +226,14 @@ def _area_node(group, ctx):
     if area is None:
         return _node(
             group["facts"], kind="area", ident=None, code="", name="No assembly area",
-            children=_sorted(leaves), ctx=ctx)
+            children=_cell_first(leaves), ctx=ctx)
     return _node(
         group["facts"], kind="area", ident=area.id, code=area.code, name=area.name,
-        children=_sorted(leaves), ctx=ctx)
+        children=_cell_first(leaves), ctx=ctx)
+
+
+def _cell_first(leaves):
+    return sorted(_sorted(leaves), key=lambda row: row["kind"] != "cell")
 
 
 def _node(facts, *, kind, ident, code, name, children, ctx):

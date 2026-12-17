@@ -15,7 +15,7 @@ from apps.calendar.models import Shift
 from apps.calendar.services import _shift_runs
 from apps.calendar.spans import wall_to_utc
 from apps.core.errors import ApiError
-from apps.masterdata.models import AssemblyCell, Department, Site, Station
+from apps.masterdata.models import AssemblyCell, Department, ProductionCell, Site, Station
 
 from .models import ManningAssignment, ManningPlan
 
@@ -47,6 +47,18 @@ def operator_ref(row):
 
 def ref(row):
     return {"id": str(row.pk), "name": row.name, "code": row.code}
+
+
+def station_ref(row):
+    area = row.cell if row.cell_id else None
+    return {
+        **ref(row),
+        "department": ref(area.department) if area and area.department_id else None,
+        "area": ref(area) if area else None,
+        "production_cell": ref(row.production_cell) if row.production_cell_id else None,
+        "step_sequence": row.step_sequence,
+        "is_output_station": row.is_output_station,
+    }
 
 
 def shift_ref(row):
@@ -91,8 +103,10 @@ def stations(site, scope, *, include_inactive=False):
     rows = Station.objects.filter(site=site)
     if not include_inactive:
         rows = rows.filter(is_active=True)
-    rows = rows.select_related("cell__department").only(
+    rows = rows.select_related("cell__department", "production_cell").only(
         "id", "name", "code", "is_active", "site_id", "cell_id",
+        "step_sequence", "is_output_station", "production_cell_id",
+        "production_cell__id", "production_cell__name", "production_cell__code",
         "cell__id", "cell__name", "cell__code", "cell__department_id",
         "cell__department__id", "cell__department__name", "cell__department__code",
     ).order_by("code", "id")
@@ -117,15 +131,16 @@ def options(site, day):
         "site": site_ref(site), "date": day.isoformat(),
         "operators": [operator_ref(user) for user in operators()],
         "shifts": [shift_ref(shift) for shift in shifts if _shift_runs(shift, day)],
-        "workstations": [
+        "production_cells": [
             {
-                **ref(station),
-                "department": ref(station.cell.department)
-                if station.cell_id and station.cell.department_id else None,
-                "area": ref(station.cell) if station.cell_id else None,
+                **ref(cell),
+                "area": ref(cell.area),
+                "department": ref(cell.area.department) if cell.area.department_id else None,
             }
-            for station in stations(site, {})
+            for cell in ProductionCell.objects.filter(site=site, is_active=True)
+            .select_related("area__department").order_by("code", "id")
         ],
+        "workstations": [station_ref(station) for station in stations(site, {})],
     }
 
 
@@ -418,7 +433,7 @@ def live(site, query, now=None):
         "moves": sorted(moves, key=lambda row: (row["at"], row["operator"]["name"])),
         "stations": [
             {
-                "workstation": ref(station),
+                "workstation": station_ref(station),
                 "active": [
                     assignment_ref(row, zone) for row in timelines[station.pk]
                     if row.starts_at <= now < row.ends_at

@@ -5,8 +5,8 @@ import { FocusCarousel, GridOnly, SummaryAndGrid } from '../andon/AndonLayouts'
 import { DemoPages, LossTicker } from '../andon/AndonDemo'
 import ViewBuilder from '../andon/ViewBuilder'
 import { andonViewPath } from '../andon/paths'
-import ManningLiveBoard from '../andon/ManningLiveBoard'
-import { scopeValues } from '../manning/board'
+import ManningLiveBoard, { ManningCarouselSettings } from '../andon/ManningLiveBoard'
+import { manningAreas, scopeValues } from '../manning/board'
 import '../andon/andon.css'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -123,6 +123,20 @@ export default function AndonTv({ manning = false }) {
       : false),
   })
   const manningScope = scopeValues(params)
+  const areaSelection = (params.get('areas') || '').split(',').filter(Boolean)
+  const rotationParam = Number(params.get('rotate'))
+  const manningRotate = Number.isFinite(rotationParam) && rotationParam >= 5
+    ? Math.min(120, Math.round(rotationParam)) : 0
+  function saveManningCarousel(selected, seconds, boardTheme) {
+    const search = new URLSearchParams(params)
+    if (seconds > 0) search.set('rotate', String(seconds))
+    else search.delete('rotate')
+    if (selected.length) search.set('areas', selected.join(','))
+    else search.delete('areas')
+    if (boardTheme === 'light') search.set('theme', 'light')
+    else search.delete('theme')
+    setParams(search, { replace: true })
+  }
   const board = useQuery({
     queryKey: ['manning', 'live', manningScope],
     queryFn: ({ signal }) => api.manningLive(manningScope, signal),
@@ -138,7 +152,8 @@ export default function AndonTv({ manning = false }) {
   const displayOptions = viewRecord?.display_options
     || live.data?.view?.display_options
     || {}
-  const theme = (!manning && (viewRecord?.theme || live.data?.view?.theme)) || 'dark'
+  const theme = (manning ? (params.get('theme') === 'light' ? 'light' : 'dark')
+    : viewRecord?.theme || live.data?.view?.theme) || 'dark'
   const rotateSeconds = viewRecord?.rotate_seconds ?? live.data?.view?.rotate_seconds ?? 15
   const activeQuery = manning ? board : live
   const secondsAgo = Math.max(0, Math.round((clockNow.getTime() - activeQuery.dataUpdatedAt) / 1000))
@@ -169,7 +184,16 @@ export default function AndonTv({ manning = false }) {
     },
   })
   if (!user) return <Loading label="Checking your session" />
-  const tiles = (slug ? liveView?.tiles : live.data?.tiles) || []
+  const screen = slug ? liveView : live.data
+  const stationTiles = new Map((screen?.tiles || []).map((tile) => [tile.workstation.id, tile]))
+  const tiles = screen?.locations?.map((location) => {
+    if (location.kind === 'workstation') return stationTiles.get(location.id)
+    if (!location.partial && location.total_workstations === 1) {
+      const bench = stationTiles.get(location.benches[0]?.workstation.id)
+      if (bench) return { ...bench, cellName: location.name, cellCode: location.code }
+    }
+    return location
+  }).filter(Boolean) || screen?.tiles || []
   const summary = slug ? liveView?.summary : live.data?.summary
   const zone = manning ? board.data?.site?.time_zone : live.data?.shift?.time_zone
   const layoutProps = {
@@ -182,7 +206,9 @@ export default function AndonTv({ manning = false }) {
   let body = null
   const noMatches = Boolean(liveView) && tiles.length === 0 && Boolean(slug)
   if (manning) {
-    body = board.data ? <ManningLiveBoard board={board.data} clockNow={clockNow} /> : null
+    body = board.data ? <ManningLiveBoard board={board.data} clockNow={clockNow}
+      key={`${JSON.stringify(manningScope)}:${areaSelection.join(',')}:${manningRotate}`}
+      selection={areaSelection} rotate={manningRotate} kiosk={kiosk} /> : null
   } else if (noMatches) {
     body = (
       <div className="andon-empty" data-testid="andon-empty">
@@ -210,7 +236,7 @@ export default function AndonTv({ manning = false }) {
         data-testid="andon-toolbar"
       >
         <div className="andon-toolbar-lead">
-          {!kiosk && <Link to="/" className="andon-home-link"><Wordmark /></Link>}
+          {!kiosk && <Wordmark />}
           <label className="andon-switcher">
             <span className="visually-hidden">View</span>
             <select
@@ -238,6 +264,9 @@ export default function AndonTv({ manning = false }) {
             {activeQuery.isError ? '● Connection interrupted'
               : activeQuery.dataUpdatedAt ? `● Live · ${secondsAgo}s ago` : 'Connecting…'}
           </span>
+          {manning && board.data && <ManningCarouselSettings
+            areas={manningAreas(board.data.stations || [])} selection={areaSelection}
+            rotate={manningRotate} theme={theme} onSave={saveManningCarousel} />}
           <button type="button" onClick={toggleFullscreen}>Fullscreen</button>
           <button type="button" onClick={toggleKiosk}>
             {kiosk ? 'Exit kiosk' : 'Kiosk'}

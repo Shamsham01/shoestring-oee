@@ -188,6 +188,9 @@ export default function Dashboard() {
     }
     return true
   })
+  const stationIds = new Set(stations.map((row) => row.id))
+  const cells = (data?.cells || []).filter((row) =>
+    (row.station_ids || []).some((id) => stationIds.has(id)))
   const zoneChoices = (data?.zone_choices || []).filter((choice) => {
     if (!departmentId || zoneId) return true
     if (choice.unassigned) return departmentId === 'none'
@@ -308,6 +311,7 @@ export default function Dashboard() {
             <WorkstationStrip
               key={`${departmentId || 'site'}:${zoneId || 'all'}`}
               stations={stations}
+              cells={cells}
               zones={zoneTokens}
               zoneChoices={zoneChoices}
               onZones={setZones}

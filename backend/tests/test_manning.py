@@ -8,7 +8,7 @@ from django.db import IntegrityError, transaction
 
 from apps.calendar.models import CalendarAssignment, Shift
 from apps.manning.models import ManningAssignment, ManningPlan
-from apps.masterdata.models import AssemblyCell, Department, Station
+from apps.masterdata.models import AssemblyCell, Department, ProductionCell, Station
 from apps.participation.models import ParticipationInterval
 
 M = "/api/v1/manning/"
@@ -248,3 +248,21 @@ def test_copy_earlier_shift_same_day_shifts_clock_times(api_client, setup_board)
     })
     row, = api_client.get(M + "assignments/", {"plan": copied["id"]}).json()
     assert (row["start_time"], row["end_time"]) == ("14:00:00", "18:00:00")
+
+@pytest.mark.django_db
+def test_cell_metadata_on_planner_and_scoped_tv(api_client, setup_board):
+    site, _, area, first, _, _, operator, _, (manager, _, _), _ = setup_board
+    cell = ProductionCell.objects.create(site=site, area=area, code="P1", name="First cell")
+    empty = ProductionCell.objects.create(site=site, area=area, code="P2", name="Empty cell")
+    first.production_cell = cell
+    first.step_sequence = 1
+    first.save()
+    api_client.force_login(manager)
+    options = api_client.get(M + "options/").json()
+    assert {row["id"] for row in options["production_cells"]} == {str(cell.pk), str(empty.pk)}
+    station = next(row for row in options["workstations"] if row["id"] == str(first.pk))
+    assert station["production_cell"]["name"] == "First cell"
+    assert station["step_sequence"] == 1
+    api_client.force_login(operator)
+    data = api_client.get(M + "live/", {"workstation": first.pk}).json()
+    assert [row["workstation"] for row in data["stations"]] == [station]

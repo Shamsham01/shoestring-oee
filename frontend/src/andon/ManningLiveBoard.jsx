@@ -1,4 +1,5 @@
-import { stationLabel, timeRange, zonedTime } from '../manning/board'
+import { useEffect, useState } from 'react'
+import { manningAreas, manningPages, stationLabel, timeRange, zonedTime } from '../manning/board'
 import '../manning/manning.css'
 
 function UpcomingMoves({ moves, zone }) {
@@ -22,35 +23,106 @@ function UpcomingMoves({ moves, zone }) {
   )
 }
 
-function StationCards({ stations, moves, zone }) {
+function StationCard({ workstation, active, movesByOperator, zone, nested }) {
+  return (
+    <article className={active.length ? 'is-staffed' : ''}>
+      <header>
+        {nested && workstation.step_sequence != null && (
+          <span>Step {workstation.step_sequence}{workstation.is_output_station ? ' · Output' : ''}</span>
+        )}
+        <h3>{workstation.name}</h3>
+      </header>
+      {!active.length ? <p>Not assigned now</p> : (
+        <ul>{active.map((row) => {
+          const move = movesByOperator.get(`${row.operator.id}:${workstation.id}`)
+          return (
+            <li key={row.id}>
+              <div><strong>{row.operator.name}</strong>{row.note && <small>{row.note}</small>}</div>
+              <span>{timeRange(row)}</span>
+              {move && <span className="manning-tv-move-badge">
+                Moves at {zonedTime(move.at, zone)} → {move.to.name}
+              </span>}
+            </li>
+          )
+        })}</ul>
+      )}
+    </article>
+  )
+}
+
+function StationCards({ areas, moves, zone }) {
+  const movesByOperator = new Map()
+  for (const move of moves) {
+    const key = `${move.operator.id}:${move.from.id}`
+    if (!movesByOperator.has(key)) movesByOperator.set(key, move)
+  }
   return (
     <section className="manning-tv-now" aria-labelledby="manning-now-heading">
       <h2 id="manning-now-heading">On station now</h2>
-      {stations.length === 0 ? <p>No workstations match this scope.</p> : (
-        <div className="manning-tv-stations" data-testid="manning-active-stations">
-          {stations.map(({ workstation, active }) => (
-            <article key={workstation.id} className={active.length ? 'is-staffed' : ''}>
-              <header><span>{workstation.code}</span><h3>{workstation.name}</h3></header>
-              {!active.length ? <p>No one assigned right now</p> : (
-                <ul>{active.map((row) => {
-                  const move = moves.find((item) => item.operator.id === row.operator.id
-                    && item.from.id === workstation.id)
-                  return (
-                    <li key={row.id}>
-                      <div><strong>{row.operator.name}</strong>{row.note && <small>{row.note}</small>}</div>
-                      <span>{timeRange(row)}</span>
-                      {move && <span className="manning-tv-move-badge">
-                        Moves at {zonedTime(move.at, zone)} → {move.to.name}
-                      </span>}
-                    </li>
-                  )
-                })}</ul>
-              )}
-            </article>
+      {areas.length === 0 ? <p>No workstations match this scope.</p> : (
+        <div data-testid="manning-active-stations">
+          {areas.map((area) => (
+            <section key={area.id} className="manning-tv-area">
+              <h3>{area.name}{area.count > 1 ? ` · ${area.number} / ${area.count}` : ''}</h3>
+              <div className="manning-tv-groups">
+                {area.groups.map(({ id, cell, stations }) => cell && stations.length > 1 ? (
+                  <section className="manning-tv-cell" key={id}>
+                    <header><strong>{cell.name}</strong><span>{stations.filter(({ active }) => active.length).length} / {stations.length} staffed</span></header>
+                    <div className="manning-tv-stations">
+                      {stations.map((row) => <StationCard key={row.workstation.id} {...row} movesByOperator={movesByOperator} zone={zone} nested />)}
+                    </div>
+                  </section>
+                ) : (
+                  <div className="manning-tv-stations" key={id}>
+                    {stations.map((row) => <StationCard key={row.workstation.id} {...row}
+                      workstation={{ ...row.workstation, name: cell?.name || row.workstation.name }}
+                      movesByOperator={movesByOperator} zone={zone} />)}
+                  </div>
+                ))}
+              </div>
+            </section>
           ))}
         </div>
       )}
     </section>
+  )
+}
+
+export function ManningCarouselSettings({ areas, selection, rotate, theme, onSave }) {
+  const [selected, setSelected] = useState(selection)
+  const [seconds, setSeconds] = useState(rotate || 20)
+  const [light, setLight] = useState(theme === 'light')
+  return (
+    <details className="manning-carousel-settings">
+      <summary>Area carousel</summary>
+      <form onSubmit={(event) => {
+        event.preventDefault()
+        onSave(selected, Number(seconds), light ? 'light' : 'dark')
+        event.currentTarget.closest('details').open = false
+      }}>
+        <fieldset>
+          <legend>Assembly areas</legend>
+          <p>Leave all unticked to include every area.</p>
+          {areas.map((area) => <label key={area.id}>
+            <input type="checkbox" checked={selected.includes(area.id)} onChange={(event) => {
+              setSelected(event.target.checked ? [...selected, area.id] : selected.filter((id) => id !== area.id))
+            }} /> {[area.department, area.name].filter(Boolean).join(' · ')}
+          </label>)}
+        </fieldset>
+        <label>Seconds per page
+          <input type="number" min="5" max="120" step="1" required value={seconds}
+            onChange={(event) => setSeconds(event.target.value)} />
+        </label>
+        <label><input type="checkbox" checked={light} onChange={(event) => setLight(event.target.checked)} /> Light theme</label>
+        <div className="manning-carousel-actions">
+          <button type="submit">Start carousel</button>
+          {rotate > 0 && <button type="button" onClick={(event) => {
+            onSave([], 0, light ? 'light' : 'dark')
+            event.currentTarget.closest('details').open = false
+          }}>Stop carousel</button>}
+        </div>
+      </form>
+    </details>
   )
 }
 
@@ -107,13 +179,43 @@ function ShiftTimeline({ stations, window, zone, clockNow, date }) {
   )
 }
 
-export default function ManningLiveBoard({ board, clockNow }) {
-  const { site, date, stations = [], moves = [], window } = board
+export default function ManningLiveBoard({ board, clockNow, selection = [], rotate = 0, kiosk = false }) {
+  const { site, date, stations = [], moves = [], window: shiftWindow } = board
+  const areas = manningAreas(stations)
+  const pages = rotate ? manningPages(areas, selection) : []
+  const [pageIndex, setPageIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const pageCount = pages.length
+  useEffect(() => {
+    if (!(rotate > 0) || pageCount < 2 || paused) return undefined
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setPageIndex((page) => (page + 1) % pageCount)
+    }, rotate * 1000)
+    return () => window.clearInterval(timer)
+  }, [pageCount, paused, rotate])
+  const index = pageCount ? pageIndex % pageCount : 0
+  const page = pages[index]
+  const visibleAreas = rotate ? (page ? [page] : []) : areas
+  const visibleStations = page ? page.groups.flatMap((group) => group.stations) : rotate ? [] : stations
+  const stationIds = new Set(visibleStations.map(({ workstation }) => workstation.id))
+  const visibleMoves = rotate
+    ? moves.filter((move) => stationIds.has(move.from.id) || stationIds.has(move.to.id))
+    : moves
   return (
     <div className="manning-tv-board" data-testid="manning-live-board">
-      <UpcomingMoves moves={moves} zone={site.time_zone} />
-      <StationCards stations={stations} moves={moves} zone={site.time_zone} />
-      <ShiftTimeline stations={stations} window={window} zone={site.time_zone}
+      {rotate > 0 && <div className="manning-carousel-status">
+        {page
+          ? <strong>{page.department ? `${page.department} · ` : ''}{page.name} · Page {index + 1} of {pageCount}</strong>
+          : <strong>No workstations in the chosen carousel areas</strong>}
+        {pageCount > 1 && !kiosk && <div>
+          <button type="button" onClick={() => setPageIndex((index + pageCount - 1) % pageCount)}>Previous area page</button>
+          <button type="button" onClick={() => setPaused(!paused)}>{paused ? 'Resume rotation' : 'Pause rotation'}</button>
+          <button type="button" onClick={() => setPageIndex((index + 1) % pageCount)}>Next area page</button>
+        </div>}
+      </div>}
+      <StationCards areas={visibleAreas} moves={visibleMoves} zone={site.time_zone} />
+      <UpcomingMoves moves={visibleMoves} zone={site.time_zone} />
+      <ShiftTimeline stations={visibleStations} window={shiftWindow} zone={site.time_zone}
         clockNow={clockNow} date={date} />
     </div>
   )

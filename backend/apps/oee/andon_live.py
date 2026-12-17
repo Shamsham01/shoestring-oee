@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import timedelta
 from hashlib import sha256
 from zoneinfo import ZoneInfo
@@ -29,8 +30,10 @@ from apps.oee.dashboard import (
 )
 from apps.oee.models import AndonView
 from apps.oee.operator_pareto import job_loss_pareto
-from apps.oee.overview import _department, _interruption, _job_payload, _live_index
+from apps.oee.overview import _department, _good_rollups, _interruption, _job_payload, _live_index
 from apps.oee.pareto import build_paretos
+from apps.oee.pull_rollup import is_exit
+from apps.oee.read_cache import read_scope
 
 _ANDON_STATES = ("RUNNING", "DOWNTIME", "SUSPENDED", "IDLE")
 # Hours of hourly OEE the TV trend page carries. The shift window can span the
@@ -44,6 +47,7 @@ _OVERVIEW_TO_ANDON = {
 }
 
 
+@read_scope()
 def live_for_view(view: AndonView | None = None, *, now=None) -> dict:
     now = now or timezone.now()
     site = _site()
@@ -61,19 +65,22 @@ def live_for_view(view: AndonView | None = None, *, now=None) -> dict:
         for station in stations
     ]
     scoped_facts = [fact for fact in facts if fact is not None]
-    summary = _summary(scoped_facts, tiles, live)
+    output_tiles = [tile for station, tile in zip(stations, tiles, strict=True)
+                    if is_exit(station)]
+    summary = _summary(scoped_facts, tiles, output_tiles)
     if show_target:
         targets = [fact.parts.get("shift_target") for fact in facts]
         for tile, target in zip(tiles, targets, strict=True):
             tile["shift_target"] = target
-        comparable = [target for target in targets if target is not None]
+        comparable = [target for station, target in zip(stations, targets, strict=True)
+                      if target is not None and is_exit(station)]
         if comparable and len({target["unit"] for target in comparable}) == 1:
             summary["shift_target"] = {
                 "planned": sum(target["planned"] for target in comparable),
                 "produced": sum(target["produced"] for target in comparable),
                 "unit": comparable[0]["unit"],
                 "covered": len(comparable),
-                "locations": len(tiles),
+                "locations": len(output_tiles),
             }
     shift = _shift_banner(stations, now)
     losses = _losses(scoped_facts) if scoped_facts else _losses([])
@@ -86,7 +93,54 @@ def live_for_view(view: AndonView | None = None, *, now=None) -> dict:
         "summary": summary,
         "losses": losses,
         "tiles": tiles,
+        "locations": _locations(all_stations, scoped_facts, tiles),
     }
+
+
+def _locations(all_stations, facts, tiles):
+    """Group the scoped tiles without reaching outside the saved view."""
+    total_by_cell = Counter(row.production_cell_id for row in all_stations)
+    locations = {}
+    for fact, tile in zip(facts, tiles, strict=True):
+        station = fact.station
+        parent = station.production_cell
+        if parent is None or not parent.is_active:
+            locations[station.id] = {
+                "id": str(station.id), "kind": "workstation",
+            }
+        else:
+            locations.setdefault(parent.id, {
+                "id": str(parent.id), "kind": "cell", "name": parent.name, "code": parent.code,
+                "department_name": tile["workstation"]["department_name"],
+                "zone_name": tile["workstation"]["zone_name"],
+                "flow_mode": parent.flow_mode, "total_workstations": total_by_cell[parent.id],
+                "benches": [],
+            })["benches"].append((station.step_sequence or 0, fact, tile))
+    for location in locations.values():
+        if location["kind"] != "cell":
+            continue
+        benches = sorted(
+            location["benches"], key=lambda row: (row[0], row[2]["workstation"]["code"]))
+        complete = len(benches) == location["total_workstations"]
+        cell_facts = [fact for _, fact, _tile in benches]
+        location["benches"] = [
+            {
+                "workstation": tile["workstation"], "status": tile["status"],
+                "job": tile["job"], "downtime": tile["downtime"],
+                "step_sequence": step or None,
+            } for step, _fact, tile in benches
+        ]
+        location["partial"] = not complete
+        location["oee"] = _rolled_factors(cell_facts)["oee"] if complete else None
+        location["finished_output"] = _good_rollups(cell_facts) if complete else None
+        targets = [tile["shift_target"] for _, fact, tile in benches
+                   if is_exit(fact.station) and tile.get("shift_target")]
+        location["shift_target"] = {
+            "planned": sum(row["planned"] for row in targets),
+            "produced": sum(row["produced"] for row in targets),
+            "unit": targets[0]["unit"],
+        } if complete and targets and len({row["unit"] for row in targets}) == 1 else None
+    return list(locations.values())
 
 
 def _demo_metrics(view, stations, facts, site, now):
@@ -164,10 +218,11 @@ def _resolve_stations(view: AndonView | None, all_stations: list, site_id) -> li
             elif department is not None and str(department.id) in dept_ids:
                 rows.append(row)
         return rows
-    ordered = list(
-        view.workstation_links.select_related("station").order_by("position", "pk"))
+    ordered = list(view.workstation_links.order_by("position", "pk").values_list(
+        "station_id", flat=True))
+    available = {row.id: row for row in all_stations}
     if ordered:
-        return [link.station for link in ordered if link.station.is_active]
+        return [available[ident] for ident in ordered if ident in available]
     return []
 
 
@@ -235,7 +290,7 @@ def _shift_banner(stations, now):
     }
 
 
-def _summary(facts: list[_Fact], tiles: list, live) -> dict:
+def _summary(facts: list[_Fact], tiles: list, output_tiles: list) -> dict:
     states = [tile["status"] for tile in tiles]
     status = {
         "RUNNING": states.count("RUNNING"),
@@ -250,7 +305,7 @@ def _summary(facts: list[_Fact], tiles: list, live) -> dict:
     }
     counts = _counts(facts) if facts else None
     processed = None if counts is None else counts.get("output")
-    planned = _planned_from_tiles(tiles)
+    planned = _planned_from_tiles(output_tiles)
     active_stops = status["DOWNTIME"]
     return {
         "oee": factors["oee"],

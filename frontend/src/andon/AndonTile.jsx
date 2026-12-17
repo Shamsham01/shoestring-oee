@@ -20,7 +20,86 @@ const STATUS_CLASS = {
   IDLE: 'idle',
 }
 
-export default function AndonTile({ tile, options = {}, kiosk = false, spotlight = false }) {
+export function tileKey(tile) {
+  return tile.kind === 'cell' ? `cell-${tile.id}` : `workstation-${tile.workstation.id}`
+}
+
+export default function AndonTile(props) {
+  return props.tile.kind === 'cell'
+    ? <AndonCellTile {...props} />
+    : <WorkstationTile {...props} />
+}
+
+function AndonCellTile({ tile, options = {}, kiosk = false, spotlight = false }) {
+  const [now, setNow] = useState(Date.now)
+  const alert = options.show_reason_needed === true && tile.benches.some((bench) => bench.status === 'DOWNTIME')
+  const reasonNeeded = options.show_reason_needed === true
+    && tile.benches.some((bench) => bench.status === 'DOWNTIME' && bench.downtime?.reason_missing)
+  const showTimer = options.show_reason_needed === true || options.show_downtime_timer !== false
+  useEffect(() => {
+    if (!showTimer || !tile.benches.some((bench) => bench.status === 'DOWNTIME' && bench.downtime?.started_at)) return undefined
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [tile.benches, showTimer])
+  const oee = factorPercent(tile.oee)
+  const finished = tile.finished_output
+  return (
+    <article
+      className={`andon-tile andon-cell-tile${spotlight ? ' is-spotlight' : ''}${alert ? ' is-demo-down' : ''}${reasonNeeded ? ' is-reason-needed' : ''}`}
+      data-testid={`andon-cell-${tile.id}`}
+    >
+      <header className="andon-cell-head">
+        <div>
+          <p className="andon-cell-eyebrow">Cell · {tile.code}</p>
+          <h3 className="andon-tile-name">{tile.name}</h3>
+          <p className="andon-tile-place">{tile.department_name} · {tile.zone_name}</p>
+        </div>
+        {oee != null && <strong className={`andon-oee is-${factorTone(oee)}`} aria-label="Cell OEE">
+          {percentLabel(oee)}
+        </strong>}
+      </header>
+      <div className="andon-cell-metrics">
+        <span>{tile.partial
+          ? `${tile.benches.length} of ${tile.total_workstations} workstations in view`
+          : `${tile.benches.length} workstation${tile.benches.length === 1 ? '' : 's'}`}</span>
+        {finished?.quantity != null && <strong>Finished: {finished.quantity} {finished.unit_of_measure}</strong>}
+        {finished?.mixed_units && <strong>Finished: {finished.by_unit.map(
+          ({ quantity, unit }) => `${quantity} ${unit}`,
+        ).join(' · ')}</strong>}
+      </div>
+      {!tile.partial && options.show_shift_target === true && <ShiftTarget target={tile.shift_target} />}
+      <ul className="andon-cell-benches" aria-label={`${tile.name} workstations`}>
+        {tile.benches.map((bench) => {
+          const status = bench.status || 'IDLE'
+          const missing = options.show_reason_needed === true && bench.downtime?.reason_missing
+          const details = status === 'DOWNTIME' ? (missing ? 'Reason needed' : bench.downtime?.reason)
+            : bench.job?.product_name || (status === 'IDLE' ? 'No active job' : '')
+          const line = <>
+            <span className="andon-cell-bench-name">
+              {bench.step_sequence != null && <small>Step {bench.step_sequence} · </small>}
+              {bench.workstation.name}
+            </span>
+            <span className={`andon-status-badge is-${STATUS_CLASS[status] || 'idle'}`}>
+              ● {STATUS_LABEL[status] || status}
+            </span>
+            {details && <span className="andon-cell-bench-detail">{details}
+              {status === 'DOWNTIME' && showTimer && bench.downtime?.started_at && (
+                <> · {formatElapsed(elapsedSeconds(bench.downtime.started_at, now))}</>
+              )}
+            </span>}
+          </>
+          return <li key={bench.workstation.id} data-testid={`andon-tile-${bench.workstation.id}`}>
+            {kiosk ? <div className="andon-cell-bench">{line}</div> : (
+              <Link className="andon-cell-bench" to={`/operator?cell=${tile.id}&station=${bench.workstation.id}`}>{line}</Link>
+            )}
+          </li>
+        })}
+      </ul>
+    </article>
+  )
+}
+
+function WorkstationTile({ tile, options = {}, kiosk = false, spotlight = false }) {
   const [now, setNow] = useState(Date.now())
   const status = tile.status || 'IDLE'
   const cls = STATUS_CLASS[status] || 'idle'
@@ -54,8 +133,8 @@ export default function AndonTile({ tile, options = {}, kiosk = false, spotlight
           <span className={`andon-oee is-${factorTone(oeePct)}`}>{percentLabel(oeePct)}</span>
         )}
       </header>
-      <h3 className="andon-tile-name">{tile.workstation.name}</h3>
-      <p className="andon-tile-code ss-mono">{tile.workstation.code}</p>
+      <h3 className="andon-tile-name">{tile.cellName || tile.workstation.name}</h3>
+      <p className="andon-tile-code ss-mono">{tile.cellCode || tile.workstation.code}</p>
       <p
         className="andon-tile-place"
         title={`${tile.workstation.department_name} · ${tile.workstation.zone_name}`}

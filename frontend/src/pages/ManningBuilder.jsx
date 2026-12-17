@@ -15,14 +15,14 @@ function distinct(stations, key) {
 
 function ShiftOptions({ shifts }) {
   return <>
-    <option value="">Whole day · no linked shift</option>
+    <option value="">Whole day</option>
     {shifts.map((row) => (
       <option key={row.id} value={row.id}>{row.name} ({timeRange(row)})</option>
     ))}
   </>
 }
 
-function Filters({ filters, setFilters, date, shifts, departments, areas }) {
+function Filters({ filters, setFilters, date, shifts, departments, areas, cells }) {
   return (
     <div className="manning-filters" aria-label="Plan filters" role="group">
       <Form.Group controlId="manning-date">
@@ -40,7 +40,7 @@ function Filters({ filters, setFilters, date, shifts, departments, areas }) {
       <Form.Group controlId="manning-department">
         <Form.Label>Department</Form.Label>
         <Form.Select value={filters.department} onChange={(e) => setFilters({
-          ...filters, department: e.target.value, area: '',
+          ...filters, department: e.target.value, area: '', cell: '',
         })}>
           <option value="">All departments</option>
           {departments.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
@@ -48,16 +48,23 @@ function Filters({ filters, setFilters, date, shifts, departments, areas }) {
       </Form.Group>
       <Form.Group controlId="manning-area">
         <Form.Label>Assembly area</Form.Label>
-        <Form.Select value={filters.area} onChange={(e) => setFilters({ ...filters, area: e.target.value })}>
+        <Form.Select value={filters.area} onChange={(e) => setFilters({ ...filters, area: e.target.value, cell: '' })}>
           <option value="">All assembly areas</option>
           {areas.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </Form.Select>
+      </Form.Group>
+      <Form.Group controlId="manning-cell">
+        <Form.Label>Production cell</Form.Label>
+        <Form.Select value={filters.cell} onChange={(e) => setFilters({ ...filters, cell: e.target.value })}>
+          <option value="">All production cells</option>
+          {cells.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
         </Form.Select>
       </Form.Group>
     </div>
   )
 }
 
-function AssignmentRows({ stations, assignments, onAction, renderEditor, loading }) {
+function AssignmentRows({ cells, stations, assignments, onAction, renderEditor, loading }) {
   const groups = new Map(stations.map((station) => [station.id, { station, rows: [] }]))
   for (const row of assignments) {
     if (!groups.has(row.workstation.id)) {
@@ -66,35 +73,71 @@ function AssignmentRows({ stations, assignments, onAction, renderEditor, loading
     groups.get(row.workstation.id).rows.push(row)
   }
   if (loading) return <Loading label="Loading assignments" />
-  if (!groups.size) return <p className="manning-empty">No workstations match these filters.</p>
+  if (!groups.size && !cells.length) return <p className="manning-empty">No workstations match these filters.</p>
+  const areas = new Map()
+  for (const cell of cells) {
+    const key = cell.area?.id || 'unassigned-area'
+    if (!areas.has(key)) areas.set(key, { name: cell.area?.name || 'No assembly area', cells: new Map() })
+    areas.get(key).cells.set(cell.id, { name: cell.name, stations: [] })
+  }
+  for (const entry of groups.values()) {
+    const { station } = entry
+    const areaKey = station.area?.id || 'unassigned-area'
+    if (!areas.has(areaKey)) areas.set(areaKey, { name: station.area?.name || 'No assembly area', cells: new Map() })
+    const area = areas.get(areaKey)
+    const cellKey = station.production_cell?.id || 'standalone'
+    if (!area.cells.has(cellKey)) area.cells.set(cellKey, {
+      name: station.production_cell?.name || 'Standalone workstations', stations: [],
+    })
+    area.cells.get(cellKey).stations.push(entry)
+  }
   return (
-    <div className="manning-builder-grid" data-testid="manning-builder-grid">
-      {[...groups.values()].map(({ station, rows }) => (
-        <section className="manning-builder-station" key={station.id} aria-label={stationLabel(station)}>
-          <header>
-            <div><p>{station.code}</p><h2>{station.name}</h2></div>
-            <Button variant="outline-primary" size="sm" onClick={() => onAction('add', { workstation: station })}
-              aria-label={`Add assignment to ${station.name}`}>+ Add</Button>
-          </header>
-          {rows.length === 0 ? <p className="manning-empty">No assignments yet.</p> : (
-            <ul className="manning-builder-assignments">
-              {rows.sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((row) => (
-                <li key={row.id}>
-                  <div className="manning-builder-slot">
-                    <span className="manning-time-chip">{timeRange(row)}</span>
-                    <strong>{row.operator.name}</strong>
-                    {row.note && <span className="manning-note">{row.note}</span>}
-                  </div>
-                  <div className="manning-block-actions">
-                    <Button variant="outline-secondary" size="sm" onClick={() => onAction('edit', row)}>Edit</Button>
-                    <Button variant="outline-primary" size="sm" onClick={() => onAction('split', row)}>Split &amp; move</Button>
-                    <Button variant="outline-danger" size="sm" onClick={() => onAction('delete', row)}>Delete</Button>
-                  </div>
-                  {renderEditor(row)}
-                </li>
-              ))}
-            </ul>
-          )}
+    <div className="manning-builder-groups" data-testid="manning-builder-grid">
+      {[...areas.entries()].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([areaId, area]) => (
+        <section className="manning-builder-area" key={areaId} aria-label={area.name}>
+          <h2>{area.name}</h2>
+          {[...area.cells.entries()].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([cellId, cell]) => (
+            <section className="manning-builder-cell" key={cellId} aria-label={cell.name}>
+              <header className="manning-builder-cell-header">
+                <h3>{cell.name}</h3>
+                {cell.stations.length > 0 && <span>
+                  {cell.stations.filter((entry) => entry.rows.length).length} of {cell.stations.length} workstations assigned
+                </span>}
+              </header>
+              {cell.stations.length === 0 && <p className="manning-empty">No workstations configured for this cell.</p>}
+              <div className="manning-builder-grid">
+                {cell.stations.sort((a, b) => (a.station.step_sequence ?? Infinity) - (b.station.step_sequence ?? Infinity)
+                  || a.station.name.localeCompare(b.station.name)).map(({ station, rows }) => (
+                  <section className="manning-builder-station" key={station.id} aria-label={stationLabel(station)}>
+                    <header>
+                      <div><p>{station.code}</p><h4>{station.name}</h4></div>
+                      <Button variant="outline-primary" size="sm" onClick={() => onAction('add', { workstation: station })}
+                        aria-label={`Add assignment to ${station.name}`}>+ Add</Button>
+                    </header>
+                    {rows.length === 0 ? <p className="manning-empty">No assignments yet.</p> : (
+                      <ul className="manning-builder-assignments">
+                        {rows.sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((row) => (
+                          <li key={row.id}>
+                            <div className="manning-builder-slot">
+                              <span className="manning-time-chip">{timeRange(row)}</span>
+                              <strong>{row.operator.name}</strong>
+                              {row.note && <span className="manning-note">{row.note}</span>}
+                            </div>
+                            <div className="manning-block-actions">
+                              <Button variant="outline-secondary" size="sm" onClick={() => onAction('edit', row)}>Edit</Button>
+                              <Button variant="outline-primary" size="sm" onClick={() => onAction('split', row)}>Split &amp; move</Button>
+                              <Button variant="outline-danger" size="sm" onClick={() => onAction('delete', row)}>Delete</Button>
+                            </div>
+                            {renderEditor(row)}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                ))}
+              </div>
+            </section>
+          ))}
         </section>
       ))}
     </div>
@@ -143,7 +186,7 @@ function EditDialog({ modal, options, shift, visibleStations, date, plan, busy, 
   const Body = inline ? 'div' : Modal.Body
   const Footer = inline ? 'div' : Modal.Footer
   return (
-    <Frame {...(inline ? { className: 'manning-inline-editor' } : { show: true, onHide: busy ? undefined : onClose })}
+    <Frame {...(inline ? { className: 'manning-inline-editor' } : { show: true, className: 'manning-builder-dialog', onHide: busy ? undefined : onClose })}
       aria-labelledby="manning-dialog-title">
       <Form onSubmit={(event) => { event.preventDefault(); if (ready) onSave({ ...fields, chooseSource }) }}>
         {inline ? <h3 id="manning-dialog-title">{DIALOG[mode]}</h3> : (
@@ -230,7 +273,7 @@ function EditDialog({ modal, options, shift, visibleStations, date, plan, busy, 
 
 export default function ManningBuilder() {
   const cache = useQueryClient()
-  const [filters, setFilters] = useState({ date: '', shift: '', department: '', area: '' })
+  const [filters, setFilters] = useState({ date: '', shift: '', department: '', area: '', cell: '' })
   const [modal, setModal] = useState(null)
   const [notice, setNotice] = useState('')
   const optionsQuery = useQuery({
@@ -256,7 +299,13 @@ export default function ManningBuilder() {
   const stations = options?.workstations || []
   const departmentStations = stations.filter((station) => !filters.department
     || station.department?.id === filters.department)
-  const visibleStations = departmentStations.filter((station) => !filters.area || station.area?.id === filters.area)
+  const areaStations = departmentStations.filter((station) => !filters.area || station.area?.id === filters.area)
+  const visibleStations = areaStations.filter((station) => !filters.cell || station.production_cell?.id === filters.cell)
+  const cellOptions = options?.production_cells || distinct(areaStations, 'production_cell')
+  const scopedCells = cellOptions.filter((cell) => (!filters.department || cell.department?.id === filters.department)
+    && (!filters.area || cell.area?.id === filters.area))
+  const visibleCells = scopedCells.filter((cell) => !filters.cell || cell.id === filters.cell)
+  const visibleIds = new Set(visibleStations.map((station) => station.id))
   const save = useMutation({
     mutationFn: async (fields) => {
       const { mode, row } = modal
@@ -322,7 +371,8 @@ export default function ManningBuilder() {
       {!options && !failure && <Loading label="Loading manning options" />}
       {options && <>
         <Filters filters={filters} setFilters={setFilters} date={date} shifts={options.shifts}
-          departments={distinct(stations, 'department')} areas={distinct(departmentStations, 'area')} />
+          departments={distinct(stations, 'department')} areas={distinct(departmentStations, 'area')}
+          cells={scopedCells} />
         <div className="manning-builder-actions">
           <Button disabled={!canEdit || !visibleStations.length} onClick={() => onAction('add')}>Add assignment</Button>
           <Button disabled={!canEdit} variant="outline-primary" onClick={() => onAction('copy')}>Copy previous day/shift</Button>
@@ -330,9 +380,21 @@ export default function ManningBuilder() {
             <Button disabled={!canEdit} variant="outline-secondary" onClick={() => onAction('changePlan')}>Plan settings</Button>
             <Button disabled={!canEdit} variant="outline-danger" onClick={() => onAction('deletePlan')}>Delete plan</Button>
           </>}
+          <div className="manning-day-actions" role="group" aria-label="Plan date shortcuts">
+            <Button size="sm" variant="outline-secondary" disabled={!date || save.isPending}
+              onClick={() => setFilters((old) => ({ ...old, date: localDayOffset(date, -1), shift: '' }))}>
+              Previous day
+            </Button>
+            <Button size="sm" variant="outline-secondary" disabled={!filters.date || save.isPending}
+              onClick={() => setFilters((old) => ({ ...old, date: '', shift: '' }))}>Today</Button>
+            <Button size="sm" variant="outline-secondary" disabled={!date || save.isPending}
+              onClick={() => setFilters((old) => ({ ...old, date: localDayOffset(date, 1), shift: '' }))}>
+              Next day
+            </Button>
+          </div>
         </div>
         {notice && <Alert variant="success" role="status">{notice}</Alert>}
-        {canEdit && <AssignmentRows stations={visibleStations} assignments={assignments.data || []}
+        {canEdit && <AssignmentRows cells={visibleCells} stations={visibleStations} assignments={(assignments.data || []).filter((row) => !filters.cell || visibleIds.has(row.workstation.id))}
           loading={Boolean(plan && assignments.isPending)} onAction={onAction}
           renderEditor={(row) => modal?.mode === 'edit' && modal.row.id === row.id ? editor(true) : null} />}
       </>}

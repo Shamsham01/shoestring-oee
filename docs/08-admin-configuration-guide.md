@@ -542,7 +542,9 @@ there is no separate list of names to maintain.
 
 1. Choose the **local date** and, if applicable, a **shift** from the shift
    calendar. Choose **Whole day** for an unlinked plan. Department and assembly
-   area filters help find workstations without changing the plan itself.
+   area filters help find workstations without changing the plan itself. The board
+   shows production cells by assembly area with ordered workstation slots, even
+   when staffing has not been planned. Use the cell filter to focus on one cell.
 2. Add an assignment by choosing a workstation, operator, start and end, and an
    optional short note such as *Lead*, *Trainee* or *Relief*. Times use the site's
    timezone. An overnight shift uses the date it starts. If the calendar assigns
@@ -564,6 +566,15 @@ the plan timeline. Put `department=<id>`, `area=<id>`, or `workstation=<id>` in
 the URL to scope a screen; an optional `date=YYYY-MM-DD` and `shift=<id>` pin it to
 one plan. A pinned date is useful for previewing a plan; leave the date out on
 a shop-floor TV so it follows the current or next shift.
+
+To show several areas on one screen, open the Manning Board without an area
+filter, choose **Area carousel** in the toolbar, tick the areas to show and
+set the seconds per page. **Start carousel** keeps those settings in the URL:
+bookmark it or copy it to another TV, and enable **Kiosk** to hide the toolbar.
+Leave all areas unticked to rotate through all areas in scope. Larger areas
+are split across pages without splitting a production cell's workstations.
+Single-station cells and standalone stations remain single cards. This only
+changes the display, never the staffing plan.
 
 This is a **plan**, not attendance. Editing the board never signs an operator
 in or out, moves a running job, changes booked labour, or calculates cost.

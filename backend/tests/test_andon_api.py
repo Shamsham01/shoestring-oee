@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 
-from apps.masterdata.models import AssemblyCell, Department, Station
+from apps.masterdata.models import AssemblyCell, Department, ProductionCell, Station
 from apps.oee.models import AndonView
 
 from .test_api_auth import assert_error
@@ -216,3 +216,42 @@ def test_demo_target_uses_elapsed_planned_time_and_only_approved_standards():
     }
     assert _shift_target([session], calendar, (), {}, start, end, 18) is None
     assert _shift_target([session, session], calendar, (standard,), {}, start, end, 18) is None
+
+
+@pytest.mark.django_db
+def test_andon_groups_cell_benches_without_expanding_explicit_view_scope(
+        api_client, make_user, site, station):
+    area = AssemblyCell.objects.create(site=site, code="PA", name="Packing area")
+    cell = ProductionCell.objects.create(
+        site=site, area=area, code="LINE", name="Packing line", flow_mode="pull_cell")
+    downstream = Station.objects.create(
+        code="A5", name="Packing bench", production_cell=cell, step_sequence=2)
+    upstream = Station.objects.create(
+        code="Z1", name="Sealing bench", production_cell=cell, step_sequence=1,
+        is_output_station=False)
+    login(api_client, make_user("cell-andon", "supervisor"))
+    response = api_client.get(LIVE)
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert len(body["tiles"]) == 3
+    assert len(body["locations"]) == 2
+    line = next(row for row in body["locations"] if row["kind"] == "cell")
+    assert line["total_workstations"] == 2
+    assert not line["partial"]
+    assert [row["workstation"]["id"] for row in line["benches"]] == [
+        str(upstream.id), str(downstream.id),
+    ]
+    assert {"kind": "workstation", "id": str(station.id)} in body["locations"]
+
+    selection = api_client.post(LIST, {
+        "name": "Only sealing", "scope_type": "WORKSTATIONS",
+        "workstation_ids": [str(upstream.id)],
+    }, format="json")
+    assert selection.status_code == 201, selection.content
+    payload = api_client.get(f"{LIST}{selection.json()['id']}/live/").json()
+    selected, = payload["locations"]
+    assert selected["partial"]
+    assert selected["finished_output"] is None
+    assert selected["oee"] is None
+    assert selected["benches"][0]["workstation"]["id"] == str(upstream.id)
+    assert len(payload["tiles"]) == 1

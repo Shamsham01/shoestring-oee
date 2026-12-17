@@ -23,7 +23,7 @@
   letter-spacing: 0.12em;
   font-size: 0.72rem;
   font-weight: 750;
-  color: var(--bs-primary-text-emphasis);
+  color: var(--ss-text-secondary);
 }
 
 .manning-filters,
@@ -201,3 +201,132 @@
 @media (prefers-reduced-motion: reduce) {
   .andon-toolbar:has(.andon-toolbar-link) { transition: none; }
 }
+
+.manning-tv-area + .manning-tv-area { margin-block-start: 1.25rem; }
+.manning-tv-area > h3 { color: var(--andon-muted); margin-block-end: 0.5rem; }
+.manning-tv-groups { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.manning-tv-groups > .manning-tv-stations { flex: 1 1 min(100%, 14rem); }
+.manning-tv-cell {
+  min-inline-size: 0;
+  flex: 1 0 100%;
+  padding: 0.65rem;
+  border: 1px solid var(--andon-border);
+  border-radius: 0.85rem;
+  background: var(--andon-panel);
+}
+.manning-tv-cell > header, .manning-carousel-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.manning-tv-cell > header { padding: 0.2rem 0.35rem 0.65rem; }
+.manning-tv-cell > header strong { font-size: clamp(1.3rem, 2.1vw, 2rem); }
+.manning-tv-cell > header span { color: var(--andon-muted); }
+.manning-tv-cell .manning-tv-stations {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+}
+.manning-tv-cell article { background: var(--andon-bg); }
+.manning-carousel-status {
+  border-block-end: 1px solid var(--andon-border);
+  padding-block-end: 0.6rem;
+  font-size: clamp(1.05rem, 1.8vw, 1.6rem);
+}
+.manning-carousel-settings { position: relative; }
+.manning-carousel-settings summary { cursor: pointer; white-space: nowrap; }
+.manning-carousel-settings form {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 0.7rem);
+  width: min(23rem, 73vw);
+  border: 1px solid var(--andon-border);
+  border-radius: 0.75rem;
+  background: var(--andon-panel);
+  box-shadow: 0 0.5rem 1.5rem #0005;
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.65rem;
+}
+.manning-carousel-settings fieldset { max-block-size: 35vh; overflow: auto; }
+.manning-carousel-settings legend { font-size: 1rem; font-weight: 700; }
+.manning-carousel-settings p { margin: 0 0 0.4rem; color: var(--andon-muted); }
+.manning-carousel-settings label { display: block; padding-block: 0.25rem; }
+.manning-carousel-settings input[type="number"] {
+  inline-size: 5rem;
+  margin-inline-start: 0.5rem;
+  border: 1px solid var(--andon-border);
+  border-radius: 0.25rem;
+  background: var(--andon-bg);
+  color: var(--andon-text);
+}
+.manning-carousel-actions, .manning-carousel-status > div { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.manning-carousel-status button {
+  font-size: 0.85rem;
+  background: var(--andon-panel);
+  color: var(--andon-text);
+  border: 1px solid var(--andon-border);
+  border-radius: 0.4rem;
+  padding: 0.25rem 0.55rem;
+}
+.manning-builder { color: var(--ss-text); }
+.manning-builder .manning-filters,
+.manning-builder .manning-builder-station,
+.manning-builder .manning-inline-editor {
+  color: var(--ss-text);
+  background: var(--ss-card);
+  border-color: var(--ss-border);
+}
+.manning-builder .manning-filters .form-control,
+.manning-builder .manning-filters .form-select,
+.manning-builder .manning-inline-editor .form-control,
+.manning-builder .manning-inline-editor .form-select {
+  color: var(--ss-text);
+  background-color: var(--ss-card);
+  border-color: var(--ss-border);
+}
+.manning-builder .manning-builder-station header {
+  color: var(--ss-text);
+  background: var(--ss-canvas);
+  border-color: var(--ss-border);
+}
+.manning-builder .manning-empty,
+.manning-builder .manning-builder-station header p { color: var(--ss-text-secondary); }
+.manning-builder .manning-time-chip {
+  color: var(--ss-link);
+  background: var(--ss-accent-soft);
+}
+.manning-builder .manning-note {
+  color: var(--ss-text);
+  background: var(--ss-canvas);
+}
+.manning-builder-groups,
+.manning-builder-area { display: grid; gap: .8rem; }
+.manning-builder-area + .manning-builder-area { margin-block-start: .65rem; }
+.manning-builder-area > h2 { margin: 0; font-size: 1.2rem; }
+.manning-builder-cell { border: 1px solid var(--ss-border); padding: .75rem; border-radius: .85rem; }
+.manning-builder-cell-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-block-end: .75rem;
+}
+.manning-builder-cell-header h3 { margin: 0; font-size: 1.05rem; }
+.manning-builder-cell-header span { font-size: .85rem; color: var(--ss-text-secondary); }
+.manning-builder-station h4 { margin: 0; font-size: 1rem; }
+.manning-day-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-inline-start: auto; }
+.manning-builder-dialog {
+  --bs-modal-bg: var(--ss-card);
+  --bs-modal-color: var(--ss-text);
+  --bs-modal-border-color: var(--ss-border);
+  --bs-modal-header-border-color: var(--ss-border);
+  --bs-modal-footer-border-color: var(--ss-border);
+  --bs-secondary-color: var(--ss-text-secondary);
+}
+[data-theme="dark"] :is(.manning-builder, .manning-builder-dialog) .form-select {
+  --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23cbd5e1' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+}
+[data-theme="dark"] .manning-builder-dialog .btn-close { filter: invert(1); }
