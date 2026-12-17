@@ -174,23 +174,27 @@ export function PullQueuePanel({ query, stationId, canSchedule, blocked, station
         <p role="status">{entry ? 'No orders are waiting in this cell’s schedule.' : 'No upstream units are ready yet.'}</p>
       )}
       <ul className="op-pull-orders">
-        {items.map((item) => (
-          <li key={item.id}>
-            <div>
-              <strong>{itemIdentity(item, 'Scheduled item')}</strong>
-              <div className="small">{identityDetails(item, item.step_sequence ?? station.step_sequence)}</div>
-              <div>{entry
-                ? `${item.planned_quantity} planned · ${item.step_processed} processed · ${item.available_quantity} remaining`
-                : `${item.available_quantity} ${item.available_quantity === 1 ? 'unit' : 'units'} ready`}</div>
-            </div>
-            <Button type="button" variant="success" onClick={() => pullOrder(item.id)}
-              aria-label={`${item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'} ${readableReference(item.order_number) || itemIdentity(item, 'scheduled item')}`}
-              disabled={blocked || stationBusy || pull.isPending || (!item.available_quantity && !item.can_reopen_to_close)}>
-              {pull.isPending && pull.variables?.orderId === item.id
-                ? 'Starting…' : item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'}
-            </Button>
-          </li>
-        ))}
+        {items.map((item) => {
+          const action = item.can_make_up ? 'Make up shortage'
+            : item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'
+          return (
+            <li key={item.id}>
+              <div>
+                <strong>{itemIdentity(item, 'Scheduled item')}</strong>
+                <div className="small">{identityDetails(item, item.step_sequence ?? station.step_sequence)}</div>
+                <div>{entry
+                  ? `${item.planned_quantity} planned · ${item.step_processed} processed · ${item.available_quantity} remaining`
+                  : `${item.available_quantity} ${item.available_quantity === 1 ? 'unit' : 'units'} ready`}</div>
+              </div>
+              <Button type="button" variant="success" onClick={() => pullOrder(item.id)}
+                aria-label={`${action} ${readableReference(item.order_number) || itemIdentity(item, 'scheduled item')}`}
+                disabled={blocked || stationBusy || pull.isPending || (!item.available_quantity && !item.can_reopen_to_close)}>
+                {pull.isPending && pull.variables?.orderId === item.id
+                  ? 'Starting…' : action}
+              </Button>
+            </li>
+          )
+        })}
       </ul>
       {entry && canSchedule && (
         <Form className="op-pull-scan" onSubmit={(event) => {

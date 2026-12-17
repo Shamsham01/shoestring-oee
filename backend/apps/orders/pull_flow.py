@@ -4,7 +4,8 @@ import hashlib
 from collections import defaultdict
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, When
+from django.db.models.functions import Coalesce
 
 from apps.core.errors import ApiError
 from apps.events.models import EventType
@@ -23,6 +24,7 @@ from apps.masterdata.models import ProductionCell, Station
 from apps.orders.models import OrderStatus, ProductionOrder
 from apps.orders.quantities import _accepted_and_scrap
 from apps.orders.references import next_reference
+from apps.quality.policy import GOOD_BY_DEFAULT
 
 
 def conflict(message, code="pull_flow_conflict", **details):
@@ -99,11 +101,12 @@ def quantities(job):
 
 
 def _available(order, number, by_step):
-    processed, _good, scrap = quantities(by_step.get(number))
+    processed = quantities(by_step.get(number))[0]
     if number == 1:
-        # The schedule asks for good units, not gross attempts. Only confirmed
-        # scrap frees capacity at entry; pending inspection/rework still counts.
-        return max(0, order.current_planned_quantity - (processed - scrap))
+        # Each scrapped part leaves the flow exactly once. Pending inspection,
+        # pending rework and good WIP already in the cell do not free capacity.
+        losses = sum(quantities(job)[2] for job in by_step.values())
+        return max(0, order.current_planned_quantity + losses - processed)
     return max(0, quantities(by_step.get(number - 1))[1] - processed)
 
 
@@ -130,8 +133,23 @@ def _order_ref(order):
 
 def scheduled_orders(cell, steps):
     """Active schedule rows and their step jobs, loaded in two queries."""
+    # Filter fulfilled final steps in SQL so an accumulating order history
+    # doesn't get loaded on each poll. This is the good-count rule in quantities():
+    # default-good subtracts first-pass scrap and unaccepted rework;
+    # explicit inspection counts accepted dispositions only.
+    def count(field):
+        return Coalesce(f"quality__{field}", 0, output_field=IntegerField())
+
     finished = ProductionJob.objects.filter(
-        order_id=OuterRef("pk"), step_sequence=len(steps), state__status=JobStatus.COMPLETED)
+        order_id=OuterRef("pk"), step_sequence=len(steps), state__status=JobStatus.COMPLETED,
+    ).alias(accepted=Case(
+        When(quality_policy__code=GOOD_BY_DEFAULT, then=(
+            F("state__processed_total") - count("first_pass_scrap")
+            - count("rework_required") + count("rework_accepted")
+        )),
+        default=count("first_pass_good") + count("rework_accepted"),
+        output_field=IntegerField(),
+    )).filter(accepted__gte=OuterRef("current_planned_quantity"))
     orders = list(cell.orders.filter(status=OrderStatus.OPEN).filter(~Exists(finished))
                   .select_related("product").order_by("-priority", "created_at", "id"))
     by_order = defaultdict(dict)
@@ -162,6 +180,8 @@ def board(cell, number=None):
                     "step_sequence": number,
                     "step_processed": quantities(job)[0], "available_quantity": available,
                     "can_reopen_to_close": _can_reopen_to_close(order, number, by_step),
+                    "can_make_up": available > 0 and job is not None
+                    and job.state.status == JobStatus.COMPLETED,
                     "status": order.status if job is None else job.state.status,
                 })
         for i, link in enumerate(links, 2):
@@ -200,14 +220,18 @@ def pull(*, actor, station, order_id, key, join=True):
             return replay
     if order.status != OrderStatus.OPEN:
         conflict("This order is no longer open.")
-    if job is not None and job.state.status == JobStatus.COMPLETED:
-        conflict("This step is already complete.")
+    final = by_step.get(len(steps))
+    if (final is not None and final.state.status == JobStatus.COMPLETED
+            and quantities(final)[1] >= order.current_planned_quantity):
+        conflict("This order already has the full quantity of good output.", "order_fulfilled")
+    make_up = job is not None and job.state.status == JobStatus.COMPLETED
     if _available(order, number, by_step) < 1 and not _can_reopen_to_close(
             order, number, by_step):
         conflict("Nothing is available to pull at this step.", "no_wip")
     if job is None:
         job = _create_step_job(actor, station, order, number, key)
-    result = start_job(actor=actor, idempotency_key=key, job_id=job.pk, station_id=station.pk)
+    result = start_job(actor=actor, idempotency_key=key, job_id=job.pk, station_id=station.pk,
+                       make_up=make_up)
     if join:
         _join_if_on_shift(actor, job, station, result.session.started_at)
     return result
@@ -259,8 +283,10 @@ def validate_production(order, job, events):
     if order is None:
         return
     number = job.step_sequence
-    neighbours = {item.step_sequence: item for item in step_jobs([order.pk]).filter(
-        step_sequence__in=[number - 1, number])}
+    rows = step_jobs([order.pk])
+    if number > 1:
+        rows = rows.filter(step_sequence__in=[number - 1, number])
+    neighbours = {item.step_sequence: item for item in rows}
     here = neighbours[number]
     addition = sum(event.quantity or 0 for event in events
                    if event.type.value == EventType.QUANTITY_RECORDED)
@@ -272,8 +298,6 @@ def validate_production(order, job, events):
     if any(event.type.value == EventType.JOB_COMPLETED for event in events):
         # Existing unclassified/rework units must be resolved before closing.
         # The new final quantity is only implicit-good under the default policy.
-        from apps.quality.policy import GOOD_BY_DEFAULT
-
         if processed != good + scrap or (addition and here.quality_policy.code != GOOD_BY_DEFAULT):
             conflict("Resolve outstanding quality or rework before closing this step.",
                      "quality_pending")

@@ -267,6 +267,7 @@ class Start:
     # Set when a suspended job resumes at a different workstation. The new
     # session is recorded there; earlier sessions keep the workstation they had.
     transferred_from: Hashable | None = None
+    make_up: bool = False
 
 
 @dataclass(frozen=True)
@@ -393,8 +394,11 @@ def _start(state: ProductionState, c: Start, limits: QuantityLimits):
         if other.job_id == job.id and other.is_current and other.id != job.current_session_id:
             raise InvalidEngineState("A session is current for the job but the job does not "
                                      "refer to it.", job=job.id, session=other.id)
-    if job.status is JobStatus.COMPLETED:
+    if job.status is JobStatus.COMPLETED and not c.make_up:
         raise Rejected("job_completed", "This job is already completed.")
+    if c.make_up and (job.status is not JobStatus.COMPLETED or transferred_from is not None):
+        raise Rejected("invalid_state",
+                       "Make-up work requires a completed step at its workstation.")
     if job.current_session_id is not None:
         current = _current_session_of_job(state, job)
         if current.station_id == c.station_id:
@@ -416,6 +420,8 @@ def _start(state: ProductionState, c: Start, limits: QuantityLimits):
     payload = {"trigger": str(trigger), "switched_from_session": switched_from}
     if transferred_from is not None:
         payload["transferred_from_workstation_id"] = transferred_from
+    if c.make_up:
+        payload["make_up"] = True
     yield Event(EventType.JOB_STARTED, c.at, job.id, c.station_id, c.session_id, payload)
 
 
@@ -635,6 +641,8 @@ def evolve(state: ProductionState, event: Event) -> ProductionState:
                           SessionState.ACTIVE, started_at=at, last_event_at=at)
         job = replace(state.jobs[event.job_id], status=JobStatus.IN_PROGRESS,
                       current_session_id=session.id)
+        if event.payload.get("make_up"):
+            job = replace(job, short_closed=False, short_close_reason="")
         workstation = replace(workstation, current_session_id=session.id)
     else:
         session = state.sessions[event.session_id]
