@@ -23,9 +23,10 @@ def _is_valid(row, accepted) -> bool:
     return engine.is_valid(row.completed_quantity, row.productive_seconds, flags)
 
 
-def valid_rows(product_id, operation_id, cell_id):
+def valid_rows(product_id, operation_id, cell_id, station_id=None):
     rows = CycleTimeObservation.objects.filter(
         product_id=product_id, operation_id=operation_id, cell_id=cell_id,
+        learning_station_id=station_id,
         staffing_arrangement__in=engine.STAFFED_LABELS,
     )
     # Older captures sometimes split one confirmation into multiple rows. Keep
@@ -46,12 +47,12 @@ def valid_rows(product_id, operation_id, cell_id):
     return list(chosen.values())
 
 
-def valid_count(product_id, operation_id, cell_id) -> int:
-    return len(valid_rows(product_id, operation_id, cell_id))
+def valid_count(product_id, operation_id, cell_id, station_id=None) -> int:
+    return len(valid_rows(product_id, operation_id, cell_id, station_id))
 
 
-def rolling_for(product_id, operation_id, cell_id, *, as_of=None):
-    rows = valid_rows(product_id, operation_id, cell_id)
+def rolling_for(product_id, operation_id, cell_id, station_id=None, *, as_of=None):
+    rows = valid_rows(product_id, operation_id, cell_id, station_id)
     if settings.LEARNING_WINDOW_DAYS and as_of is not None:
         cutoff = as_of - timedelta(days=settings.LEARNING_WINDOW_DAYS)
         rows = [row for row in rows if row.occurred_at >= cutoff]

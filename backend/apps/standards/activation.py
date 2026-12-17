@@ -49,7 +49,8 @@ def auto_approval_key(proposal_id) -> str:
 
 
 def sample_ids(proposal) -> list[str]:
-    valid = valid_rows(proposal.product_id, proposal.operation_id, proposal.cell_id)
+    valid = valid_rows(proposal.product_id, proposal.operation_id, proposal.cell_id,
+                       proposal.station_id)
     chosen = valid[-settings.LEARNING_ROLLING_SAMPLE_SIZE:]
     return [str(row.id) for row in chosen]
 
@@ -58,6 +59,7 @@ def initial_auto_effective_from(
         *,
         product_id,
         operation_id,
+        station_id=None,
         observation_ids: list[str],
         now,
 ):
@@ -72,11 +74,15 @@ def initial_auto_effective_from(
         )
         if obs_at is not None:
             earliest = obs_at
-    job_ids = JobState.objects.filter(
+    open_jobs = JobState.objects.filter(
         status__in=_OPEN_JOB_STATUSES,
         job__product_id=product_id,
         job__operation_id=operation_id,
-    ).values_list("job_id", flat=True)
+    )
+    open_sessions = ProductionSession.objects.filter(job_id__in=open_jobs.values("job_id"))
+    if station_id is not None:
+        open_sessions = open_sessions.filter(station_id=station_id)
+    job_ids = open_jobs.values("job_id") if station_id is None else open_sessions.values("job_id")
     if job_ids:
         event_at = (
             ProductionEvent.objects.filter(
@@ -84,6 +90,7 @@ def initial_auto_effective_from(
                 event_type=EventType.QUANTITY_RECORDED,
                 quantity_category=QuantityCategory.PROCESSED,
             )
+            .filter(**({"station_id": station_id} if station_id else {}))
             .order_by("occurred_at")
             .values_list("occurred_at", flat=True)
             .first()
@@ -91,7 +98,7 @@ def initial_auto_effective_from(
         if event_at is not None:
             earliest = event_at if earliest is None else min(earliest, event_at)
         session_at = (
-            ProductionSession.objects.filter(job_id__in=job_ids)
+            open_sessions
             .order_by("started_at")
             .values_list("started_at", flat=True)
             .first()
@@ -132,7 +139,7 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
                 return linked, False
             return None, False
         scope = dict(product_id=product_id, operation_id=proposal.operation_id,
-                     cell_id=proposal.cell_id)
+                     cell_id=proposal.cell_id, station_id=proposal.station_id)
         previous = StandardVersion.objects.filter(**scope).order_by("-version_number").first()
         if initial_only and previous is not None:
             return None, False
@@ -149,6 +156,7 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
             effective_from = initial_auto_effective_from(
                 product_id=proposal.product_id,
                 operation_id=proposal.operation_id,
+                station_id=proposal.station_id,
                 observation_ids=observations,
                 now=now,
             )
@@ -160,6 +168,7 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
                     product_id=proposal.product_id,
                     operation_id=proposal.operation_id,
                     cell_id=proposal.cell_id,
+                    station_id=proposal.station_id,
                     staffing_arrangement=STAFFED,
                     version_number=version_number,
                     cycle_milliseconds=rolling,
@@ -174,7 +183,8 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
         except IntegrityError:
             raced = StandardVersion.objects.filter(
                 product_id=proposal.product_id, operation_id=proposal.operation_id,
-                cell_id=proposal.cell_id, staffing_arrangement=STAFFED,
+                cell_id=proposal.cell_id, station_id=proposal.station_id,
+                staffing_arrangement=STAFFED,
                 version_number=version_number,
             ).first()
             if raced is not None:
@@ -188,16 +198,18 @@ def activate_proposal(*, proposal_id, approved_by, policy: str, approval_key: st
         return version, True
 
 
-def open_proposals(*, product_id, operation_id, cell_id):
+def open_proposals(*, product_id, operation_id, cell_id, station_id=None):
     return ProposedStandard.objects.filter(
-        product_id=product_id, operation_id=operation_id, cell_id=cell_id,
+        product_id=product_id, operation_id=operation_id, cell_id=cell_id, station_id=station_id,
         status=ProposedStandard.Status.PROPOSED,
     ).order_by("opened_at", "id")
 
 
-def try_auto_activate_initial_standard(*, product_id, operation_id, cell_id) -> None:
-    """Activate once per product, operation and assembly area."""
-    scope = dict(product_id=product_id, operation_id=operation_id, cell_id=cell_id)
+def try_auto_activate_initial_standard(
+        *, product_id, operation_id, cell_id, station_id=None) -> None:
+    """Activate once per product and operation within the area or pull step."""
+    scope = dict(product_id=product_id, operation_id=operation_id, cell_id=cell_id,
+                 station_id=station_id)
     if StandardVersion.objects.filter(**scope).exists():
         return
     proposal = open_proposals(**scope).first()

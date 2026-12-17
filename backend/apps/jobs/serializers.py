@@ -244,6 +244,10 @@ class HierarchyRefSerializer(serializers.Serializer):
 
 
 class StationSerializer(serializers.Serializer):
+    production_cell = serializers.DictField(allow_null=True)
+    step_sequence = serializers.IntegerField(allow_null=True)
+    is_output_station = serializers.BooleanField()
+
     id = serializers.UUIDField()
     code = serializers.CharField()
     name = serializers.CharField()
