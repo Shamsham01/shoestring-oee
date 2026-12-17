@@ -340,7 +340,7 @@ class StationListView(_Page):
     ], responses={200: StationSerializer})
     def get(self, request):
         rows = Station.objects.select_related(
-            "site", "cell", "cell__department", "production_state",
+            "site", "cell", "cell__department", "production_state", "production_cell",
         )
         include_inactive = request.query_params.get("include_inactive") == "true"
         if not (include_inactive and has_role(request.user, Role.SUPERVISOR, Role.ADMINISTRATOR)):
@@ -361,7 +361,7 @@ class StationDetailView(_Production):
                    responses={200: StationDetailSerializer})
     def get(self, request, station_id):
         station = (Station.objects.filter(pk=station_id, is_active=True)
-                   .select_related("site", "cell", "cell__department").first())
+                   .select_related("site", "cell", "cell__department", "production_cell").first())
         if station is None:
             raise ApiError("Unknown workstation.", code="not_found", status_code=404,
                            details={"field": "station"})

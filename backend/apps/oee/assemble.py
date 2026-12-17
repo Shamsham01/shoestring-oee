@@ -118,9 +118,10 @@ class StationRead:
         presence = _presence(sessions)
         outputs = self.outputs_between(start, end, presence)
         definition = _quality_definition_for_sessions(sessions)
+        history = self.quality_history(start, end)
         quality, problems = _window_quality(
             station_id=station.id, job=None, start=start, end=end, scope=self.scope,
-            definition=definition, history=self.quality_history(start, end))
+            definition=definition, history=history)
         standards = self.standards_between(outputs, sessions)
         states = self.states()
         remaining = _remaining_jobs(sessions, as_of, states)
@@ -148,12 +149,42 @@ class StationRead:
             quality_definition=definition,
         ))
         result = _apply_quality_problems(result, problems)
+        finished_quality, finished_problems = quality, problems
+        finished_good_by_product = None
+        if station.is_pull_step:
+            job_ids = history.job_ids()
+            events = history.events_for(job_ids)
+            if not station.is_output_station:
+                finished_events = [event for event in events if event.job.step_sequence is None]
+            else:
+                finished_events = events
+            projections = history.projections(job_ids)
+            if len(finished_events) != len(events):
+                finished_quality, finished_problems = _charge_quality(
+                    finished_events, station.id, start, end, definition, projections)
+            by_product = {}
+            for event in finished_events:
+                if event.product_id:
+                    by_product.setdefault(str(event.product_id), []).append(event)
+            finished_good_by_product = {
+                pid: order_fulfillment_quantity(
+                    _charge_quality(rows, station.id, start, end, definition, projections)[0],
+                    quality_definition=definition,
+                )
+                for pid, rows in by_product.items()
+            }
         return {
             "public": _envelope(
                 "workstation_period", station, None, Span(start, end), as_of, result),
             "result": result,
             "quality": quality,
+            "finished_quality": finished_quality,
+            "finished_problems": finished_problems,
+            "quality_problems": problems,
+            "finished_good_by_product": finished_good_by_product,
             "outputs": outputs,
+            "flow_active": any(row.job.step_sequence is not None for row in sessions)
+            or any(row.flow_step is not None for row in outputs),
             "recorded_downtime_seconds": _recorded_seconds(pauses, start, end),
             "idle_loss_seconds": _recorded_seconds(idle, start, end),
             "station": station,
@@ -213,7 +244,7 @@ class StationRead:
 
     def standards(self):
         if self._standards is None:
-            self._standards = _standards(self.processed(), self.sessions())
+            self._standards = _standards(self.processed(), self.sessions(), station=self.station)
         return self._standards
 
     def standards_between(self, outputs, sessions):
@@ -277,7 +308,8 @@ def _shift_target(sessions, calendar, standards, presence, start, end, done):
             for begin, finish in zip(points, points[1:], strict=False):
                 standard = resolve_standard(
                     relevant, str(job.product_id), str(job.operation_id), begin,
-                    cell_id=str(cell_id) if cell_id else None, staffing=_staffing(operators, begin))
+                    cell_id=str(cell_id) if cell_id else None, staffing=_staffing(operators, begin),
+                    station_id=str(session.station_id) if job.step_sequence is not None else None)
                 if standard is None:
                     return None
                 target += Fraction(
@@ -372,7 +404,8 @@ def _job_parts_for_window(
             quality, quality_definition=job.quality_policy.version)
         remaining_qty = max(0, planned_quantity - fulfillment)
         remaining = (Remaining(
-            str(job.product_id), str(job.operation_id), remaining_qty, cell_id, staffing),)
+            str(job.product_id), str(job.operation_id), remaining_qty, cell_id, staffing,
+            str(job.station_id) if job.step_sequence is not None else None),)
     standards = _standards(outputs, sessions, job)
     if windowed:
         cell_id, staffing = _run_context(job, sessions, as_of)
@@ -381,7 +414,8 @@ def _job_parts_for_window(
         remaining = (
             Remaining(
                 str(job.product_id), str(job.operation_id),
-                max(0, planned_quantity - fulfillment), cell_id, staffing),)
+                max(0, planned_quantity - fulfillment), cell_id, staffing,
+                str(job.station_id) if job.step_sequence is not None else None),)
     station = _run_station(sessions)
     result = evaluate(Scope(
         calendar_status=calendar["status"],
@@ -426,7 +460,7 @@ def _station(station_id):
 
 def _load_station(station_id):
     station = (
-        Station.objects.select_related("site", "cell", "cell__department")
+        Station.objects.select_related("site", "cell", "cell__department", "production_cell")
         .filter(pk=station_id).first()
     )
     if station is None:
@@ -546,7 +580,7 @@ def _processed(station_id=None, job_id=None, start=None, end=None, scope=None):
         events = events.filter(occurred_at__lt=end)
     if scope is not None and scope.active:
         events = scope.filter_events(events)
-    return events.order_by("occurred_at", "id")
+    return events.select_related("job").order_by("occurred_at", "id")
 
 
 def _presence(sessions):
@@ -565,6 +599,9 @@ def _outputs(events, presence) -> tuple[Output, ...]:
             quantity=event.quantity,
             cell_id=None if event.cell_id is None else str(event.cell_id),
             staffing=_staffing(presence.get(event.job_id, []), event.occurred_at),
+            flow_step=event.job.step_sequence if event.job_id else None,
+            station_id=(str(event.station_id) if event.job_id
+                        and event.job.step_sequence is not None else None),
         ))
     return tuple(outputs)
 
@@ -745,7 +782,7 @@ def _job_quality(job, state: JobState) -> QualityCounts:
     )
 
 
-def _standards(outputs, sessions, job=None) -> tuple[Standard, ...]:
+def _standards(outputs, sessions, job=None, *, station=None) -> tuple[Standard, ...]:
     product_ids = {output.product_id for output in outputs}
     operation_ids = {output.operation_id for output in outputs}
     if job is not None:
@@ -758,6 +795,12 @@ def _standards(outputs, sessions, job=None) -> tuple[Standard, ...]:
         return ()
     rows = StandardVersion.objects.filter(
         product_id__in=product_ids, operation_id__in=operation_ids)
+    if job is not None and job.step_sequence is not None:
+        rows = rows.filter(station_id=job.station_id)
+    elif station is not None and station.production_cell_id:
+        rows = rows.filter(Q(station_id=station.id) | Q(station_id__isnull=True))
+    else:
+        rows = rows.filter(station_id__isnull=True)
     return tuple(
         Standard(
             version_id=str(row.id),
@@ -767,6 +810,7 @@ def _standards(outputs, sessions, job=None) -> tuple[Standard, ...]:
             effective_from=row.effective_from,
             cell_id=None if row.cell_id is None else str(row.cell_id),
             staffing=row.staffing_arrangement,
+            station_id=str(row.station_id) if row.station_id else None,
         )
         for row in rows
     )
@@ -787,6 +831,7 @@ def _remaining_jobs(sessions, as_of, states=None) -> tuple[Remaining, ...]:
             str(session.job.product_id), str(session.job.operation_id),
             max(0, state.current_planned_quantity - state.processed_total),
             cell_id, staffing,
+            str(session.station_id) if session.job.step_sequence is not None else None,
         ))
     return tuple(remaining)
 

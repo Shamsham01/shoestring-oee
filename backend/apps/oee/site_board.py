@@ -40,6 +40,7 @@ from apps.oee.dashboard import (
     _withheld_reason,
 )
 from apps.oee.hour_by_hour import _finish_tallies, target_pieces
+from apps.oee.pull_rollup import is_exit, pull_cell, step_targets, timing_fields
 from apps.participation.labour import totals
 from apps.participation.models import ParticipationInterval
 from apps.quality.policy import EXPLICIT
@@ -101,11 +102,12 @@ class _Context:
         self.site = site
         self.now = now
         self.pieces = {fact.station.id: _piece(fact) for fact in facts}
+        self.station_pieces = {fact.station.id: _piece(fact, individual=True) for fact in facts}
         self.prices = _prices(self.pieces)
         self.intervals = _intervals(facts, now)
 
 
-def _piece(fact):
+def _piece(fact, *, individual=False):
     if fact.counts_withheld or fact.window is None:
         return {
             "withheld": True,
@@ -113,10 +115,17 @@ def _piece(fact):
             "by_product": None,
             "reason": _withheld_reason([fact]),
         }
+    quality = (fact.parts["quality"] if individual else
+               fact.parts.get("finished_quality", fact.parts["quality"]))
     good = order_fulfillment_quantity(
-        fact.parts["quality"], quality_definition=fact.parts["result"].quality_definition)
+        quality, quality_definition=fact.parts["result"].quality_definition)
+    breakdown = fact.parts.get("finished_good_by_product") if not individual else None
+    if breakdown is not None and sum(breakdown.values()) == good:
+        return {"withheld": False, "good": good, "by_product": breakdown, "reason": None}
     outputs = {
-        pid: qty for pid, qty in _output_by_product([fact]).items() if qty > 0}
+        pid: qty for pid, qty in _output_by_product([fact], individual=individual).items()
+        if qty > 0
+    }
     if good <= 0:
         return {"withheld": False, "good": 0, "by_product": {}, "reason": None}
     if len(outputs) == 1:
@@ -191,12 +200,25 @@ def _department_node(group, ctx):
 
 def _area_node(group, ctx):
     leaves = []
+    cells = {}
     for fact in group["facts"]:
         leaf = _node(
             [fact], kind="workstation", ident=fact.station.id, code=fact.station.code,
             name=fact.station.name, children=[], ctx=ctx)
         leaf["workstation"] = _station_ref(fact.station)
-        leaves.append(leaf)
+        cell = pull_cell(fact.station)
+        if cell is None:
+            leaves.append(leaf)
+        else:
+            bucket = cells.setdefault(cell.id, (cell, [], []))
+            bucket[1].append(fact)
+            bucket[2].append(leaf)
+    for cell, facts, stations in cells.values():
+        node = _node(facts, kind="cell", ident=cell.id, code=cell.code, name=cell.name,
+                     children=stations, ctx=ctx)
+        node["finished_output"] = node["good_output"]
+        node.update(timing_fields([(fact.station, fact.parts) for fact in facts], ctx.now))
+        leaves.append(node)
     area = group["row"]
     if area is None:
         return _node(
@@ -209,8 +231,8 @@ def _area_node(group, ctx):
 
 def _node(facts, *, kind, ident, code, name, children, ctx):
     row = _group_row(facts, kind=kind, ident=ident, code=code, name=name)
-    row["good_output"] = _good_figure(facts, ctx)
-    sales, margin = _profit(facts, ctx)
+    row["good_output"] = _good_figure(facts, ctx, individual=kind == "workstation")
+    sales, margin = _profit(facts, ctx, individual=kind == "workstation")
     row["sales_value"] = sales
     row["gross_margin"] = margin
     row["manning"] = _manning(facts, ctx)
@@ -218,18 +240,31 @@ def _node(facts, *, kind, ident, code, name, children, ctx):
     return row
 
 
-def _good_figure(facts, ctx):
-    if any(ctx.pieces[fact.station.id]["withheld"] for fact in facts):
+def _good_figure(facts, ctx, *, individual=False):
+    pieces = ctx.station_pieces if individual else ctx.pieces
+    if any(pieces[fact.station.id]["withheld"] for fact in facts):
         return _withheld_counts(_withheld_reason(facts))
-    total = sum(ctx.pieces[fact.station.id]["good"] for fact in facts)
+    if not individual and any(pull_cell(fact.station) for fact in facts):
+        totals = {}
+        for fact in facts:
+            piece = pieces[fact.station.id]
+            if piece["good"] and not piece["by_product"]:
+                break
+            for pid, qty in (piece["by_product"] or {}).items():
+                if qty > 0:
+                    totals[pid] = totals.get(pid, 0) + qty
+        else:
+            return _good_counts(_quantity_count(totals))
+    total = sum(pieces[fact.station.id]["good"] for fact in facts)
     product_ids = []
     for fact in facts:
-        piece = ctx.pieces[fact.station.id]
+        piece = pieces[fact.station.id]
         if piece["by_product"]:
             product_ids.extend(piece["by_product"])
         elif piece["good"] > 0:
             product_ids.extend(
-                pid for pid, qty in _output_by_product([fact]).items() if qty > 0)
+                pid for pid, qty in _output_by_product([fact], individual=individual).items()
+                if qty > 0)
     if total <= 0:
         info = _quantity_count({})
         return _good_counts(info)
@@ -268,14 +303,15 @@ def _good_counts(info):
     }
 
 
-def _profit(facts, ctx):
-    if any(ctx.pieces[fact.station.id]["withheld"] for fact in facts):
+def _profit(facts, ctx, *, individual=False):
+    pieces = ctx.station_pieces if individual else ctx.pieces
+    if any(pieces[fact.station.id]["withheld"] for fact in facts):
         missing = _money_missing(_withheld_reason(facts))
         return missing, missing
     priced = []
     costed = []
     for fact in facts:
-        piece = ctx.pieces[fact.station.id]
+        piece = pieces[fact.station.id]
         if piece["good"] <= 0:
             continue
         if not piece["by_product"]:
@@ -558,15 +594,33 @@ def _hour_points(facts, buckets, now, ctx, zone):
                 row for row in events
                 if row["station_id"] == station_id and start <= row["occurred_at"] < end]
             good_n, scrap_n = _tally(bucket_events)
-            good += good_n
+            if is_exit(station):
+                good += good_n
+            else:
+                good += _tally([row for row in bucket_events
+                                if row["job__step_sequence"] is None])[0]
             scrap += scrap_n
             downtime += _overlap(pauses.get(station_id, ()), start, end)
             session = _best_session(sessions, station_id, start, end)
             if session is None and not bucket_events:
                 continue
+            if (not is_exit(station) and session is not None
+                    and session.job.step_sequence is not None):
+                continue
             product_id, operation_id, cell_id = _pace_identity(session, bucket_events, station)
             staffing = _staffing_at(ctx.intervals, station_id, start)
             version = None
+            flow = session is not None and session.job.step_sequence is not None
+            if flow and product_id and operation_id:
+                steps = [step for step in stations.values()
+                         if step.production_cell_id == station.production_cell_id]
+                values = step_targets(steps, product_id, operation_id, start)
+                if values:
+                    elapsed = _session_elapsed(session, start, end)
+                    targets.append(target_pieces(elapsed, max(cycle for cycle, _ in values)))
+                else:
+                    learning = True
+                continue
             if product_id and operation_id:
                 version = resolve_standard(
                     standards, product_id, operation_id, start, cell_id, staffing)
@@ -607,7 +661,8 @@ def _pace_events(station_ids, origin, finish):
         job_id__isnull=False,
     ).filter(processed | Q(event_type__in=QUALITY_EVENTS)).values(
         "station_id", "occurred_at", "quantity", "quantity_category", "event_type",
-        "job_id", "product_id", "operation_id", "cell_id", "job__quality_policy__code")
+        "job_id", "product_id", "operation_id", "cell_id", "job__quality_policy__code",
+        "job__step_sequence")
 
 
 def _tally(rows):
@@ -655,7 +710,7 @@ def _load_standards(events, sessions):
     if not product_ids or not operation_ids:
         return ()
     rows = StandardVersion.objects.filter(
-        product_id__in=product_ids, operation_id__in=operation_ids)
+        product_id__in=product_ids, operation_id__in=operation_ids, station_id__isnull=True)
     return tuple(
         Standard(
             version_id=str(row.id),

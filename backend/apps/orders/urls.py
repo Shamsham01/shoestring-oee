@@ -1,8 +1,18 @@
 from django.urls import path
 
-from . import import_views, views
+from . import import_views, pull_views, views
 
 urlpatterns = [
+    path("cells/<uuid:cell_id>/schedule/", pull_views.ScheduleView.as_view(), name="cell-schedule"),
+    path("cells/<uuid:cell_id>/schedule/<uuid:order_id>/",
+         pull_views.ScheduleView.as_view(), name="cell-schedule-order"),
+    path("cells/<uuid:cell_id>/schedule/scan/", pull_views.ScanScheduleView.as_view(),
+         name="cell-schedule-scan"),
+    path("cells/<uuid:cell_id>/wip/", pull_views.CellWipView.as_view(), name="cell-wip"),
+    path("workstations/<uuid:station_id>/pull-queue/", pull_views.PullQueueView.as_view(),
+         name="workstation-pull-queue"),
+    path("workstations/<uuid:station_id>/pull/", pull_views.PullView.as_view(),
+         name="workstation-pull"),
     path("orders/schedule/template/", import_views.TemplateView.as_view(),
          name="schedule-template"),
     path("orders/schedule/import/preview/", import_views.PreviewView.as_view(),

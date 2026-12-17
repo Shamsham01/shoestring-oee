@@ -5,7 +5,7 @@ operators keep using the read-only workstation list on ``/stations/``.
 """
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.pagination import PageNumberPagination
@@ -17,10 +17,11 @@ from apps.accounts.permissions import IsAdministrator, IsProduction, IsSuperviso
 from apps.catalogue.services import installation_site
 from apps.core.errors import ApiError
 from apps.masterdata.hierarchy import area_payload, workstation_payload
-from apps.masterdata.models import AssemblyCell, Department, Station
+from apps.masterdata.models import AssemblyCell, Department, ProductionCell, Station
 from apps.masterdata.serializers import (
     AreaSerializer,
     DepartmentSerializer,
+    ProductionCellSerializer,
     WorkstationWriteSerializer,
 )
 
@@ -56,7 +57,15 @@ def _clean(obj):
                        details=details) from exc
 
 
+@transaction.atomic
 def _save(obj):
+    if isinstance(obj, ProductionCell):
+        list(ProductionCell.objects.select_for_update(no_key=True).filter(pk=obj.pk))
+    if isinstance(obj, Station):
+        old_cell_id = Station.objects.filter(pk=obj.pk).values_list(
+            "production_cell_id", flat=True).first()
+        ids = {pk for pk in (old_cell_id, obj.production_cell_id) if pk is not None}
+        list(ProductionCell.objects.filter(pk__in=ids).order_by("pk").select_for_update(no_key=True))
     _clean(obj)
     try:
         obj.save()
@@ -173,6 +182,20 @@ class AreaDetailView(_OrgRow):
         return Response(payload)
 
 
+class ProductionCellView(_OrgRow):
+    model = ProductionCell
+    serializer_class = ProductionCellSerializer
+
+    def _queryset(self):
+        return ProductionCell.objects.filter(site=installation_site())
+
+    def _load(self, row_id):
+        row = self._queryset().filter(pk=row_id).first()
+        if row is None:
+            raise ApiError("Unknown production cell.", code="not_found", status_code=404)
+        return row
+
+
 class WorkstationOrganisationView(_Hierarchy):
     """Create or update a workstation and return full hierarchy context."""
 
@@ -185,7 +208,8 @@ class WorkstationOrganisationView(_Hierarchy):
         fields = dict(serializer.validated_data)
         fields.setdefault("site", installation_site())
         station = _save(Station(**fields))
-        station = (Station.objects.select_related("site", "cell", "cell__department")
+        station = (Station.objects.select_related(
+                       "site", "cell", "cell__department", "production_cell")
                    .get(pk=station.pk))
         return Response(workstation_payload(station), status=201)
 
@@ -194,7 +218,8 @@ class WorkstationOrganisationDetailView(_Hierarchy):
     @extend_schema(summary="Update a workstation", request=WorkstationWriteSerializer,
                    responses={200: dict})
     def patch(self, request, station_id):
-        station = (Station.objects.select_related("site", "cell", "cell__department")
+        station = (Station.objects.select_related(
+                       "site", "cell", "cell__department", "production_cell")
                    .filter(pk=station_id).first())
         if station is None:
             raise ApiError("Unknown workstation.", code="not_found", status_code=404,
@@ -205,7 +230,8 @@ class WorkstationOrganisationDetailView(_Hierarchy):
         for key, value in serializer.validated_data.items():
             setattr(station, key, value)
         station = _save(station)
-        station = (Station.objects.select_related("site", "cell", "cell__department")
+        station = (Station.objects.select_related(
+                       "site", "cell", "cell__department", "production_cell")
                    .get(pk=station.pk))
         return Response(workstation_payload(station))
 
@@ -220,16 +246,29 @@ class OrganisationTreeView(_Hierarchy):
         include_inactive = request.query_params.get("include_inactive") == "true"
         departments = Department.objects.filter(site=site).order_by("code")
         areas = AssemblyCell.objects.filter(site=site).select_related("department").order_by("code")
-        stations = Station.objects.filter(site=site).select_related("cell", "cell__department")
+        production_cells = ProductionCell.objects.filter(site=site).order_by("code")
+        stations = Station.objects.filter(site=site).select_related(
+            "cell", "cell__department", "production_cell")
         if not include_inactive:
             departments = departments.filter(is_active=True)
             areas = areas.filter(is_active=True)
+            production_cells = production_cells.filter(is_active=True)
             stations = stations.filter(is_active=True)
         departments = list(departments)
         areas = list(areas)
         stations = list(stations.order_by("code"))
         dept_map = {row.id: {**_ref(row), "areas": []} for row in departments}
-        area_map = {row.id: {**area_payload(row), "workstations": []} for row in areas}
+        # Keep the legacy flat area workstation list while exposing the five-level tree.
+        area_map = {
+            row.id: {**area_payload(row), "workstations": [], "production_cells": []}
+            for row in areas
+        }
+        cell_map = {}
+        for cell in production_cells:
+            if cell.area_id in area_map:
+                bucket = {**_ref(cell), "flow_mode": cell.flow_mode, "workstations": []}
+                cell_map[cell.id] = bucket
+                area_map[cell.area_id]["production_cells"].append(bucket)
         unassigned_areas = []
         for area in areas:
             bucket = area_map[area.id]
@@ -244,6 +283,10 @@ class OrganisationTreeView(_Hierarchy):
                 unassigned_stations.append(payload)
             else:
                 area_map.get(station.cell_id, {}).setdefault("workstations", []).append(payload)
+            if station.production_cell_id in cell_map:
+                cell_map[station.production_cell_id]["workstations"].append(payload)
+        for bucket in cell_map.values():
+            bucket["workstations"].sort(key=lambda row: (row["step_sequence"] or 0, row["code"]))
         return Response({
             "site": _ref(site),
             "departments": list(dept_map.values()),

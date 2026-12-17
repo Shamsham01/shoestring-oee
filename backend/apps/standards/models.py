@@ -80,6 +80,8 @@ class CycleTimeObservation(models.Model):
         "masterdata.AssemblyCell", on_delete=models.PROTECT, null=True, blank=True,
         related_name="+",
         help_text="Set only when the job or the session had an assembly area.")
+    learning_station = models.ForeignKey(
+        "masterdata.Station", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     staffing_arrangement = models.CharField(max_length=16)
     operator_count = models.PositiveIntegerField(default=0)
     productive_seconds = models.PositiveIntegerField()
@@ -109,7 +111,8 @@ class CycleTimeObservation(models.Model):
         ]
         indexes = [
             models.Index(
-                fields=["product", "operation", "cell", "staffing_arrangement", "occurred_at"],
+                fields=["product", "operation", "cell", "learning_station",
+                        "staffing_arrangement", "occurred_at"],
                 name="observation_learning_key"),
         ]
 
@@ -161,6 +164,8 @@ class ProposedStandard(models.Model):
     cell = models.ForeignKey(
         "masterdata.AssemblyCell", on_delete=models.PROTECT, null=True, blank=True,
         related_name="+")
+    station = models.ForeignKey(
+        "masterdata.Station", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     staffing_arrangement = models.CharField(max_length=16)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PROPOSED)
     opened_at = models.DateTimeField()
@@ -168,7 +173,7 @@ class ProposedStandard(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["product", "operation", "cell", "staffing_arrangement"],
+                fields=["product", "operation", "cell", "station", "staffing_arrangement"],
                 condition=Q(status="PROPOSED"),
                 name="uniq_open_proposal",
                 nulls_distinct=False,
@@ -198,6 +203,8 @@ class StandardVersion(models.Model):
     cell = models.ForeignKey(
         "masterdata.AssemblyCell", on_delete=models.PROTECT, null=True, blank=True,
         related_name="+")
+    station = models.ForeignKey(
+        "masterdata.Station", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     staffing_arrangement = models.CharField(max_length=16)
     version_number = models.PositiveIntegerField()
     cycle_milliseconds = models.PositiveIntegerField()
@@ -215,7 +222,8 @@ class StandardVersion(models.Model):
         ordering = ["version_number"]
         constraints = [
             models.UniqueConstraint(
-                fields=["product", "operation", "cell", "staffing_arrangement", "version_number"],
+                fields=["product", "operation", "cell", "station", "staffing_arrangement",
+                        "version_number"],
                 name="uniq_standard_version",
                 nulls_distinct=False,
             ),

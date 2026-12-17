@@ -67,6 +67,7 @@ class ProductionJob(models.Model):
         help_text="Set when the job is created. Existing jobs stay unassigned, and the "
                   "link cannot be changed afterwards. A later split of remaining plan "
                   "would be another job on the same order.")
+    step_sequence = models.PositiveIntegerField(null=True, blank=True, editable=False)
     external_reference = models.CharField(
         max_length=120, blank=True,
         help_text="Free-text note. It is not the production order.")
@@ -96,6 +97,13 @@ class ProductionJob(models.Model):
         ordering = ["-created_at"]
         constraints = [
             models.UniqueConstraint(fields=["site", "job_number"], name="uniq_job_site_number"),
+            models.UniqueConstraint(
+                fields=["order", "step_sequence"], condition=Q(step_sequence__isnull=False),
+                name="uniq_job_order_pull_step"),
+            models.CheckConstraint(
+                condition=Q(step_sequence__isnull=True)
+                | Q(step_sequence__gte=1, order__isnull=False, station__isnull=False),
+                name="job_pull_step_fields_consistent"),
             models.CheckConstraint(condition=Q(planned_quantity__gte=1),
                                    name="job_planned_quantity_positive"),
             models.CheckConstraint(condition=Q(quantity_mode__in=["SINGLE_UNIT", "BATCH"]),

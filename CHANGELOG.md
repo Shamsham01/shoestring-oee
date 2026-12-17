@@ -9,6 +9,13 @@ described below.
 
 ## [Unreleased]
 
+### Added
+
+- **Pull-flow production cells.** Opt-in routes add a cell between the assembly
+  area and its workstations. Supervisors can schedule items at the entry step;
+  downstream operators pull released units without rescanning. Each step learns
+  its own target. Reports count the final step once and keep scrap from all steps.
+
 ### Fixed
 
 - **Target Learning.** Operator overlap and same-station handovers no longer split

@@ -79,6 +79,8 @@ class Output:
     quantity: int
     cell_id: str | None = None
     staffing: str | None = None
+    flow_step: int | None = None
+    station_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,7 @@ class Standard:
     effective_from: datetime
     cell_id: str | None = None
     staffing: str | None = None
+    station_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,7 @@ class Remaining:
     quantity: int
     cell_id: str | None = None
     staffing: str | None = None
+    station_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -232,7 +236,8 @@ def performance(operating: Factor, outputs: tuple[Output, ...], standards: tuple
             continue
         total += output.quantity
         version = resolve_standard(standards, output.product_id, output.operation_id,
-                                   output.occurred_at, output.cell_id, output.staffing)
+                                   output.occurred_at, output.cell_id, output.staffing,
+                                   station_id=output.station_id)
         if version is None:
             missing = True
             continue
@@ -439,7 +444,8 @@ def _sum_counts(rows: tuple[Counts, ...]) -> Counts:
 
 
 def resolve_standard(standards: tuple[Standard, ...], product_id: str, operation_id: str,
-                     at: datetime, cell_id: str | None, staffing: str | None) -> Standard | None:
+                     at: datetime, cell_id: str | None, staffing: str | None, *,
+                     station_id: str | None = None) -> Standard | None:
     """The approved version in force at ``at`` for this product and operation.
 
     A later version does not apply before its ``effective_from``. A version for
@@ -453,6 +459,7 @@ def resolve_standard(standards: tuple[Standard, ...], product_id: str, operation
         row for row in standards
         if row.product_id == product_id
         and row.operation_id == operation_id
+        and row.station_id == station_id
         and row.cycle_milliseconds > 0
         and row.effective_from <= at
     ]
@@ -485,7 +492,8 @@ def eta_at_standard(as_of: datetime, remaining: tuple[Remaining, ...],
     remaining_need_ms = 0
     for row in pending:
         version = resolve_standard(
-            standards, row.product_id, row.operation_id, as_of, row.cell_id, row.staffing)
+            standards, row.product_id, row.operation_id, as_of, row.cell_id, row.staffing,
+            station_id=row.station_id)
         if version is None:
             return Estimate("eta_at_standard", False, LEARNING, None, None, False)
         remaining_need_ms += row.quantity * version.cycle_milliseconds

@@ -37,6 +37,11 @@ class ProductionOrder(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     site = models.ForeignKey(Site, on_delete=models.PROTECT, related_name="production_orders")
+    production_cell = models.ForeignKey(
+        "masterdata.ProductionCell", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="orders")
+    flow_operation = models.ForeignKey(
+        "masterdata.Operation", on_delete=models.PROTECT, null=True, blank=True)
     order_number = models.CharField(max_length=64)
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="production_orders")
     planned_quantity = models.PositiveIntegerField(
@@ -68,6 +73,10 @@ class ProductionOrder(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["site", "order_number"],
                                     name="uniq_order_site_number"),
+            models.CheckConstraint(
+                condition=(Q(production_cell__isnull=True, flow_operation__isnull=True)
+                           | Q(production_cell__isnull=False, flow_operation__isnull=False)),
+                name="order_flow_fields_consistent"),
             models.CheckConstraint(condition=Q(planned_quantity__gte=1),
                                    name="order_planned_quantity_positive"),
             models.CheckConstraint(condition=Q(current_planned_quantity__gte=1),

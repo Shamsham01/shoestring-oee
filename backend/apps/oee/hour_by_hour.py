@@ -67,7 +67,8 @@ def build_hour_by_hour(*, station, job_id, shift_window, now: datetime) -> list[
                 cell_id, staffing = _run_context(owner, owner_sessions, moment)
                 version = resolve_standard(
                     standards, str(owner.product_id), str(owner.operation_id),
-                    moment, cell_id, staffing)
+                    moment, cell_id, staffing,
+                    station_id=str(owner.station_id) if owner.step_sequence is not None else None)
                 if version is not None:
                     target = _target_pieces(elapsed, version.cycle_milliseconds)
         buckets.append({

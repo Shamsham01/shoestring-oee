@@ -862,3 +862,50 @@ A semi-automatic machine with a Digital Shoestring sensing module detecting stop
 | Site and workstation labour cost per hour | Blank. A workstation rate overrides the site rate | Implemented |
 | Site organisation UI | `/admin/setup` | Implemented |
 | Shift calendar React admin | API and Django admin only | Planned |
+
+## Pull-flow production cells
+
+Pull flow is opt-in. Existing standalone workstations, shift-calendar assignments,
+and Manning Board plans keep working unchanged. The existing **Assembly area**
+stays the parent used by the shift calendar and Manning Board.
+
+1. In Django admin or `/api/v1/cells/`, create a **Production cell** under an
+   existing assembly area. Set **Flow mode** to **Pull cell**.
+2. Assign the workstations within that area to the new cell. Number them
+   consecutively starting at 1. Mark only the final workstation as the **output
+   station**. A route with missing steps or an invalid output workstation cannot
+   take new work. Set up the route before adding the first order: a route with
+   schedule history is kept fixed so WIP and historical reporting remain auditable.
+3. As a supervisor or administrator, scan an item on step 1's **Cell Schedule**.
+   Enter a planned quantity and pick the operation if there is no unambiguous
+   default. To create a named order or change its priority, use
+   `POST /api/v1/cells/<cell>/schedule/` or
+   `PATCH /api/v1/cells/<cell>/schedule/<order>/`. The schedule's **Delete**
+   action cancels an unstarted order rather than deleting history. Quantities
+   can only be revised before the first pull. The existing CSV importer remains
+   for standalone jobs, not pull schedules.
+4. Start or claim your shift. At step 1, **Pull & Start** opens the order for
+   work. At step 2 onward, **Work on WIP** becomes available as soon as the
+   previous step releases good units. No rescanning. Use **Cell Flow & WIP**
+   to see units waiting between adjacent steps. Suspend the current job if you
+   need another item first; step jobs resume only on their own workstation.
+
+**What the counts mean.** Available WIP is upstream accepted output minus units
+already processed at the current step. Processed units with quality still pending
+reserve upstream units but do not release new WIP. Under explicit quality
+confirmation, accept the good units to release them. Under good-by-default,
+processed units are released unless recorded as scrap or open rework. A late
+disposition cannot retract units the next step already processed; record defects
+before downstream work whenever possible. Close a downstream step after its
+upstream step is complete and all released units have been processed. Resolve
+unclassified output and pending rework before closing.
+
+**Targets and OEE.** Each pull workstation learns its own standard for the
+product and operation, regardless of crew size. Other stations running in the
+same cell do not invalidate its observations. Cell, area, department and site
+finished output count only the last step; cell quality includes scrap from all
+steps. Cell Availability uses the exit workstation's clock, while Cell
+Performance uses the slowest approved step as the cycle-time target. Total
+work content is the sum of those step standards, not the capacity target.
+If a step has no target, Cell Performance is withheld. With mixed products,
+timings are listed per product and operation rather than as one blended value.
