@@ -226,3 +226,37 @@ def test_floater_can_reopen_suspended_step_to_close_when_upstream_finishes(
     assert reopened["session_id"] != downstream["session_id"]
     result = post(api_client, "/api/v1/production/complete/", {"session": reopened["session_id"]})
     assert result.status_code == 201, result.content
+
+
+@pytest.mark.django_db
+def test_site_setup_creates_a_cell_and_assigns_a_workstation(api_client, job, make_user):
+    login(api_client, make_user("cell-setup-admin", "administrator"))
+    response = post(api_client, "/api/v1/cells/", {
+        "site": str(job.site_id), "area": str(job.cell_id), "code": "PACK",
+        "name": "Packing cell", "flow_mode": "pull_cell",
+    })
+    assert response.status_code == 201, response.content
+    cell_id = response.json()["id"]
+    location = {
+        "site": str(job.site_id), "area": str(job.cell_id),
+        "code": "OUT", "name": "Packing exit",
+    }
+    response = post(api_client, "/api/v1/organisation/workstations/", location)
+    assert response.status_code == 201, response.content
+    station = response.json()
+    assert station["production_cell"] is None
+    invalid = api_client.patch(f"/api/v1/organisation/workstations/{station['id']}/", {
+        "production_cell": cell_id, "step_sequence": 1, "area": None,
+    }, format="json")
+    assert invalid.status_code == 400, invalid.content
+    changed = api_client.patch(f"/api/v1/organisation/workstations/{station['id']}/", {
+        "production_cell": cell_id, "step_sequence": 1, "is_output_station": True,
+    }, format="json")
+    assert changed.status_code == 200, changed.content
+    detail = api_client.get(f"/api/v1/stations/{station['id']}/").json()
+    assert detail["production_cell"]["name"] == "Packing cell"
+    assert detail["step_sequence"] == 1
+    assert detail["is_output_station"] is True
+    assert str(detail["area"]) == str(job.cell_id)
+    assert ProductionCell._meta.verbose_name_plural == "production cells"
+    assert Station._meta.verbose_name_plural == "workstations"

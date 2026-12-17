@@ -869,9 +869,11 @@ Pull flow is opt-in. Existing standalone workstations, shift-calendar assignment
 and Manning Board plans keep working unchanged. The existing **Assembly area**
 stays the parent used by the shift calendar and Manning Board.
 
-1. In Django admin or `/api/v1/cells/`, create a **Production cell** under an
-   existing assembly area. Set **Flow mode** to **Pull cell**.
-2. Assign the workstations within that area to the new cell. Number them
+1. In **Admin → Site organisation**, select **Add production cell** and choose
+   its **Assembly area**. Set **Flow mode** to **Pull flow**. Django admin
+   also lists **Production cells** separately from **Workstations**.
+2. Select **Add workstation to cell** in the production cell's row, or open
+   **Edit workstation** to assign an existing one. Number them
    consecutively starting at 1. Mark only the final workstation as the **output
    station**. A route with missing steps or an invalid output workstation cannot
    take new work. Set up the route before adding the first order: a route with

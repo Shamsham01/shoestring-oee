@@ -60,11 +60,24 @@ for model in (models.ProductFamily, models.Operation):
 @admin.register(models.ProductionCell)
 class ProductionCellAdmin(SiteScopedAdmin):
     list_display = ("code", "name", "site", "area", "flow_mode", "is_active")
+    list_filter = ("site", "area", "flow_mode", "is_active")
+    fieldsets = (
+        ("Production cell", {"fields": ("site", "area", "code", "name", "is_active")}),
+        ("Route behaviour", {
+            "description": "A production cell groups workstations within one assembly area.",
+            "fields": ("flow_mode",),
+        }),
+    )
 
 
 @admin.register(models.Station)
 class StationAdmin(SiteScopedAdmin):
-    list_display = ("code", "name", "cell", "standard_manning", "site", "is_active")
+    list_display = (
+        "code", "name", "cell", "production_cell", "step_sequence", "is_output_station",
+        "standard_manning", "site", "is_active",
+    )
+    list_filter = ("site", "production_cell", "is_active")
+    list_select_related = ("site", "cell", "production_cell")
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "cell":
@@ -74,7 +87,11 @@ class StationAdmin(SiteScopedAdmin):
 
     fieldsets = (
         (None, {"fields": ("site", "code", "name", "cell", "is_active")}),
-        ("Pull flow", {"fields": ("production_cell", "step_sequence", "is_output_station")}),
+        ("Production cell and route", {
+            "description": "Optional. For a pull cell, number workstations from 1 in flow order. "
+            "Mark only the final workstation as output.",
+            "fields": ("production_cell", "step_sequence", "is_output_station"),
+        }),
         ("Labour cost", {
             "description": _COST_HELP + " When this is blank, the site labour cost is used "
             "if one is set.",

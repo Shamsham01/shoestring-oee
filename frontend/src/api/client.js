@@ -178,6 +178,9 @@ export const api = {
   departments: (params, signal) => request(query('/departments/', params), { signal }),
   areas: (params, signal) => request(query('/areas/', params), { signal }),
   organisationTree: (params, signal) => request(query('/organisation/tree/', params), { signal }),
+  productionCells: (params, signal) => request(query('/cells/', params), { signal }),
+  createProductionCell: (body) => request('/cells/', { method: 'POST', body }),
+  updateProductionCell: (id, body) => request(`/cells/${id}/`, { method: 'PATCH', body }),
   createOrganisationWorkstation: (body) => request('/organisation/workstations/', {
     method: 'POST', body,
   }),
