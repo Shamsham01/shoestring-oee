@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { filterAdminNav } from '../shell/adminNav'
 import EmptyState from './EmptyState'
@@ -6,6 +6,7 @@ import { SIDE_ICONS } from './icons'
 
 export default function AdminSidebar({ query, open, onNavigate }) {
   const { user } = useAuth()
+  const { pathname, hash } = useLocation()
   const groups = filterAdminNav(query, { roles: user?.roles ?? [] })
   const count = groups.reduce((total, group) => total + group.items.length, 0)
   return (
@@ -26,6 +27,15 @@ export default function AdminSidebar({ query, open, onNavigate }) {
                   {item.label}
                 </>
               )
+              // NavLink matches pathname only; organisation tabs also match the fragment.
+              if (item.to?.startsWith('/admin/setup')) {
+                return (
+                  <Link key={item.label} to={item.to} className="ss-side-link" onClick={onNavigate}
+                    aria-current={pathname + hash === item.to ? 'page' : undefined}>
+                    {body}
+                  </Link>
+                )
+              }
               if (item.to) {
                 return (
                   <NavLink key={item.label} to={item.to} end className="ss-side-link" onClick={onNavigate}>
@@ -43,7 +53,7 @@ export default function AdminSidebar({ query, open, onNavigate }) {
         </div>
       ))}
       <p className="ss-side-note">
-        Site organisation is managed on this app. Other master data still opens in <a href="/django-admin/">Django admin</a>.
+        Manage the full site hierarchy in Site organisation.
       </p>
     </nav>
   )

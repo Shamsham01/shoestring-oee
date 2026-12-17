@@ -411,7 +411,8 @@ def test_schema_lists_the_production_api(api_client, operator):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_concurrent_starts_through_the_api(site, make_user):
+@pytest.mark.parametrize("overtake", [False, True], ids=["parallel", "later-request-locks-first"])
+def test_concurrent_starts_through_the_api(site, make_user, monkeypatch, overtake):
     _roles()
     operator = make_user("race-op", "operator")
     supervisor = make_user("race-sup", "supervisor")
@@ -432,6 +433,20 @@ def test_concurrent_starts_through_the_api(site, make_user):
 
     first, second = create("RACE-A"), create("RACE-B")
     results = []
+    first_reached_lock = threading.Event()
+    second_finished = threading.Event()
+    if overtake:
+        from apps.jobs import services
+
+        original_prepare = services._prepare
+
+        def prepare_in_commit_order(station_ids, job_ids, **kwargs):
+            if uuid.UUID(first) in job_ids and not second_finished.is_set():
+                first_reached_lock.set()
+                assert second_finished.wait(timeout=10)
+            return original_prepare(station_ids, job_ids, **kwargs)
+
+        monkeypatch.setattr(services, "_prepare", prepare_in_commit_order)
 
     def start(job_id):
         close_old_connections()
@@ -442,14 +457,26 @@ def test_concurrent_starts_through_the_api(site, make_user):
                                 {"station": str(station.pk), "job": job_id}))
         finally:
             connection.close()
+            if job_id == second:
+                second_finished.set()
 
     threads = [threading.Thread(target=start, args=(job_id,)) for job_id in (first, second)]
-    for thread in threads:
-        thread.start()
+    threads[0].start()
+    try:
+        if overtake:
+            assert first_reached_lock.wait(timeout=10)
+    finally:
+        threads[1].start()
     for thread in threads:
         thread.join(timeout=30)
         assert not thread.is_alive()
-    assert [response.status_code for response in results] == [201, 201]
+    assert [response.status_code for response in results] == [201, 201], [
+        response.json() for response in results]
+    if overtake:
+        started = list(ProductionEvent.objects.filter(station=station, event_type="JOB_STARTED")
+                       .order_by("station_sequence").values_list("job_id", "occurred_at"))
+        assert [str(job_id) for job_id, _at in started] == [second, first]
+        assert started[0][1] <= started[1][1]
     assert ProductionSession.objects.filter(
         station=station, state__in=["ACTIVE", "PAUSED"]).count() == 1
 

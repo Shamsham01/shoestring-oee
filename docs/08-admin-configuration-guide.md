@@ -2,7 +2,7 @@
 
 For the person who installs and looks after Shoestring OEE at a site. No programming knowledge is needed. Commands are typed in a terminal on the machine running the system (usually a Raspberry Pi), in the folder where Shoestring OEE was installed.
 
-> **Read this first: what works today.** You can install the system, secure it, back it up, create users, and maintain master data in the Django admin and in **Administration** screens. **Site organisation** at **Administration → Site organisation** (`/admin/setup`) links **Site → Department → Assembly area → Workstation/line** (§4.1). Operators sign in at **`/operator`**. A supervisor or administrator chooses the workstation for that device. Operators create jobs by default (`JOB_CREATION_ROLES`, §6.1): scan an item or order to create and start (with batch quantity when needed), or scan a job number to select it and press **Start**. They must confirm **Start my shift** before starting or resuming a job. They record output, operator-coded downtime, scrap, rework, suspend, and completion on a single-screen active-job cockpit with a horizontal panel switcher, loss summaries, and **Location Chat** for lightweight fault photos. **Report downtime** with an operator-selectable **unplanned** reason counts immediately against Availability and True OEE (`OPERATOR_RECORDED`, §8.2). Pauses with no reason or with a reason that is not operator-selectable unplanned downtime stay unverified until a supervisor or calendar confirms them. The job screen shows True OEE, Availability, Performance, Quality, progress, two ETAs, Target Learning, and a **Run** / **shift** KPI toggle with an hourly OEE strip and compact downtime and scrap loss bars. Missing calendar, standard, or quality inputs show **not available**, not 0% or 100%. **Target Learning** auto-activates the first approved standard at 10 valid observations (policy `AUTO`, §11–§12); later recalibration stays manual. Initial v1 `effective_from` is backdated so mid-job Performance and True OEE can use that standard. Supervisors use **Home** and **Dashboard** with filters for product, family, operation, preset windows, and a free date range; **Andon TV** at `/tv`; **labour productivity and unit cost** at `/reporting/labour`; and **Administration → Production orders** (`/admin/orders`) for orders, schedule CSV import, transfer, and split. Shift calendars are maintained at **Administration → Shift calendar** (`/admin/calendar`, §7) or through the API/Django admin. Product catalogue import can set optional **unit_cost** and **selling_price** (§5.3). New jobs default to **Good by Default** quality (`GOOD_BY_DEFAULT_V1`); explicit confirmation (`FPY_V1`) remains available (§9). Sensor MQTT downtime is not built (§8.4). Items labelled **Planned** in this guide are not configurable yet.
+> **Read this first: what works today.** You can install the system, secure it, back it up, create users, and maintain master data in the Django admin and in **Administration** screens. **Site organisation** at **Administration → Site organisation** (`/admin/setup`) links **Site → Department → Assembly area → Production cell → Workstation** (§4.1). Operators sign in at **`/operator`**. A supervisor or administrator chooses the workstation for that device. Operators create jobs by default (`JOB_CREATION_ROLES`, §6.1): scan an item or order to create and start (with batch quantity when needed), or scan a job number to select it and press **Start**. They must confirm **Start my shift** before starting or resuming a job. They record output, operator-coded downtime, scrap, rework, suspend, and completion on a single-screen active-job cockpit with a horizontal panel switcher, loss summaries, and **Location Chat** for lightweight fault photos. **Report downtime** with an operator-selectable **unplanned** reason counts immediately against Availability and True OEE (`OPERATOR_RECORDED`, §8.2). Pauses with no reason or with a reason that is not operator-selectable unplanned downtime stay unverified until a supervisor or calendar confirms them. The job screen shows True OEE, Availability, Performance, Quality, progress, two ETAs, Target Learning, and a **Run** / **shift** KPI toggle with an hourly OEE strip and compact downtime and scrap loss bars. Missing calendar, standard, or quality inputs show **not available**, not 0% or 100%. **Target Learning** auto-activates the first approved standard at 10 valid observations (policy `AUTO`, §11–§12); later recalibration stays manual. Initial v1 `effective_from` is backdated so mid-job Performance and True OEE can use that standard. Supervisors use **Home** and **Dashboard** with filters for product, family, operation, preset windows, and a free date range; **Andon TV** at `/tv`; **labour productivity and unit cost** at `/reporting/labour`; and **Administration → Production orders** (`/admin/orders`) for orders, schedule CSV import, transfer, and split. Shift calendars are maintained at **Administration → Shift calendar** (`/admin/calendar`, §7) or through the API/Django admin. Product catalogue import can set optional **unit_cost** and **selling_price** (§5.3). New jobs default to **Good by Default** quality (`GOOD_BY_DEFAULT_V1`); explicit confirmation (`FPY_V1`) remains available (§9). Sensor MQTT downtime is not built (§8.4). Items labelled **Planned** in this guide are not configurable yet.
 
 Status labels used throughout:
 
@@ -263,9 +263,18 @@ The stored record is still an assembly cell. [15](15-remaining-development-roadm
 
 ### 4.1 Site organisation, departments, assembly areas, and workstations — Implemented
 
-**Administration → Site organisation** (`/admin/setup`) shows the hierarchy **Site → Department → Assembly area → Workstation** (line). You can create and rename departments and assembly areas, assign an assembly area to a department, and link each workstation to an assembly area. A workstation with no assembly area remains valid. The stored model names are still `AssemblyCell` and `Station`; the operator and Home screens say **Assembly area** and **Workstation**.
+**Administration → Site organisation** (`/admin/setup`) is the main workspace for
+**Site → Department → Assembly area → Production cell → Workstation**.
+The sidebar links for Sites, Departments, Assembly areas, Production cells, and
+Workstations open their sections in that same workspace. A workstation can still
+sit directly under an area or have no area. The stored model names for assembly
+areas and workstations are still `AssemblyCell` and `Station`.
 
-In the Django admin you can still maintain the same records: **Departments** (optional grouping), **Assembly cells** (assembly areas), and **Stations** (workstations).
+Create a department or assembly area in its own section. When you add an
+assembly area, select its department if applicable. For standalone stations,
+use **Workstations → Add standalone workstation** and choose an area if needed.
+Use **System / Advanced → Django administration** for low-level record tools,
+not for everyday hierarchy setup.
 
 | | |
 |---|---|
@@ -869,15 +878,17 @@ Pull flow is opt-in. Existing standalone workstations, shift-calendar assignment
 and Manning Board plans keep working unchanged. The existing **Assembly area**
 stays the parent used by the shift calendar and Manning Board.
 
-1. In **Admin → Site organisation**, select **Add production cell** and choose
-   its **Assembly area**. Set **Flow mode** to **Pull flow**. Django admin
-   also lists **Production cells** separately from **Workstations**.
-2. Select **Add workstation to cell** in the production cell's row, or open
-   **Edit workstation** to assign an existing one. Number them
-   consecutively starting at 1. Mark only the final workstation as the **output
-   station**. A route with missing steps or an invalid output workstation cannot
-   take new work. Set up the route before adding the first order: a route with
-   schedule history is kept fixed so WIP and historical reporting remain auditable.
+1. In **Administration → Site organisation → Production cells**, choose
+   **Add production cell**, select its assembly area and set **Flow mode** to
+   **Pull flow**.
+2. On the cell, use **Add workstation** to build its route. The workstation
+   inherits the cell, area and site and is added as the next step. Reorder steps
+   before production begins; the final workstation is selected automatically as
+   the only output station. Once the cell has production history, the route is
+   protected to preserve WIP and historical reporting. Set up a new cell for a
+   materially different route instead of rewriting the old one. To move an unused
+   workstation between cells, use **Remove from cell** and then **Assign existing
+   workstation** on the destination cell. Removing it keeps the workstation record.
 3. As a supervisor or administrator, scan an item on step 1's **Cell Schedule**.
    Enter a planned quantity and pick the operation if there is no unambiguous
    default. To create a named order or change its priority, use

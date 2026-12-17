@@ -1,6 +1,11 @@
+import uuid
+
 from django.contrib import admin
+from django.core.exceptions import ValidationError
+from django.forms.models import BaseInlineFormSet
 
 from . import models
+from .cell_workstations import append_workstation, locked_cell
 
 
 class SiteScopedAdmin(admin.ModelAdmin):
@@ -57,8 +62,52 @@ for model in (models.ProductFamily, models.Operation):
     admin.site.register(model, SiteScopedAdmin)
 
 
+class StationInlineFormSet(BaseInlineFormSet):
+    def _construct_form(self, i, **kwargs):
+        form = super()._construct_form(i, **kwargs)
+        if form.instance._state.adding:
+            form.instance.production_cell = self.instance
+            form.instance._inherit_cell_location()
+            if self.instance.flow_mode == models.ProductionCell.FlowMode.PULL:
+                highest = max((row.step_sequence or 0 for row in self.get_queryset()), default=0)
+                form.instance.step_sequence = highest + i + 1
+                form.instance.is_output_station = False
+        return form
+
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        codes = set()
+        for form in self.forms:
+            data = form.cleaned_data
+            if not data.get("code"):
+                continue
+            code = data["code"]
+            if code in codes or models.Station.objects.filter(
+                    site_id=self.instance.site_id, code=code).exclude(pk=form.instance.pk).exists():
+                raise ValidationError(f"Workstation code {code!r} is already in use.")
+            codes.add(code)
+
+
+class StationInline(admin.TabularInline):
+    model = models.Station
+    formset = StationInlineFormSet
+    fk_name = "production_cell"
+    fields = ("code", "name", "step_sequence", "is_output_station")
+    readonly_fields = ("step_sequence", "is_output_station")
+    ordering = ("step_sequence", "code")
+    extra = 1
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return (super().has_add_permission(request, obj)
+                and (obj is None or (obj.is_active and not obj.orders.exists())))
+
+
 @admin.register(models.ProductionCell)
 class ProductionCellAdmin(SiteScopedAdmin):
+    inlines = (StationInline,)
     list_display = ("code", "name", "site", "area", "flow_mode", "is_active")
     list_filter = ("site", "area", "flow_mode", "is_active")
     fieldsets = (
@@ -70,6 +119,18 @@ class ProductionCellAdmin(SiteScopedAdmin):
     )
 
 
+    def save_formset(self, request, form, formset, change):
+        if not isinstance(formset, StationInlineFormSet):
+            return super().save_formset(request, form, formset, change)
+        parent = locked_cell(form.instance.pk)
+        for station in formset.save(commit=False):
+            if station._state.adding:
+                append_workstation(parent.pk, code=station.code, name=station.name)
+            else:
+                station.save(update_fields={"code", "name", "updated_at"})
+        formset.save_m2m()
+
+
 @admin.register(models.Station)
 class StationAdmin(SiteScopedAdmin):
     list_display = (
@@ -79,11 +140,32 @@ class StationAdmin(SiteScopedAdmin):
     list_filter = ("site", "production_cell", "is_active")
     list_select_related = ("site", "cell", "production_cell")
 
+    class Media:
+        js = ("masterdata/station-location.js",)
+
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "cell":
             kwargs["queryset"] = models.AssemblyCell.objects.select_related("department").order_by(
                 "code")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def get_fieldsets(self, request, obj=None):
+        collected = super().get_fieldsets(request, obj)
+        inherited = obj is not None and obj.production_cell_id
+        selected = request.POST.get("production_cell")
+        if selected:
+            try:
+                parent_id = uuid.UUID(selected)
+                inherited = models.ProductionCell.objects.filter(pk=parent_id).exists()
+            except ValueError:
+                pass
+        if inherited:
+            return [
+                (title, {**options, "fields": tuple(
+                    field for field in options["fields"] if field not in {"site", "cell"})})
+                for title, options in collected
+            ]
+        return collected
 
     fieldsets = (
         (None, {"fields": ("site", "code", "name", "cell", "is_active")}),

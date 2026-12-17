@@ -16,6 +16,13 @@ described below.
   downstream operators pull released units without rescanning. Each step learns
   its own target. Reports count the final step once and keep scrap from all steps.
 
+### Changed
+
+- **Site organisation.** Manage sites, departments, assembly areas, production
+  cells and workstations in one setup screen. Adding from a parent row fills in
+  the location and appends the next pull step. Reorder before production; the
+  last step is automatically the output station, and route history is protected.
+
 ### Fixed
 
 - **Target Learning.** Operator overlap and same-station handovers no longer split
