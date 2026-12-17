@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "apps.oee",
     "apps.reporting",
     "apps.notifications",
+    "apps.manning",
 ]
 
 MIDDLEWARE = [

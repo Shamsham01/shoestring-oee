@@ -1,3 +1,4 @@
+import { andonViewPath } from './paths'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
@@ -167,7 +168,7 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
   async function copyKioskUrl() {
     const slug = form.slug || initial?.slug
     if (!slug) return
-    const url = window.location.origin + '/tv/' + slug + '?kiosk=1'
+    const url = window.location.origin + andonViewPath(slug) + '?kiosk=1'
     if (await copyText(url)) {
       setCopyNote('Kiosk URL copied')
     } else {
@@ -179,7 +180,8 @@ export default function ViewBuilder({ open, onClose, initial, canWrite }) {
   const perPageChoice = !customPerPage && PER_PAGE_PRESETS.includes(perPageValue)
     ? String(perPageValue)
     : 'custom'
-  const kioskPath = (form.slug || initial?.slug) ? '/tv/' + (form.slug || initial?.slug) + '?kiosk=1' : ''
+  const savedSlug = form.slug || initial?.slug
+  const kioskPath = savedSlug ? andonViewPath(savedSlug) + '?kiosk=1' : ''
   return (
     <div className="andon-drawer-backdrop" role="presentation" onClick={onClose}>
       <div

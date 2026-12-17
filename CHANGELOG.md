@@ -11,6 +11,13 @@ described below.
 
 ### Added
 
+- **Manning Board.** Supervisors and administrators can plan workstation staffing
+  by local date and optional calendar shift, copy an earlier plan, or split a
+  block into a timed move. The planner rejects double-booking, including across
+  shifts. Operators can open the read-only Andon Manning Board at
+  `/tv/manning?kiosk=1` to see who is on station, upcoming moves, and the full
+  timeline. It shows planned staffing only and contains no costs.
+
 - **Shift assignments for a department or an assembly area.** The Shift calendar
   Assignments tab now has a Scope choice on New assignment: whole site, one
   department, one assembly area, or one workstation. Before, the form could only

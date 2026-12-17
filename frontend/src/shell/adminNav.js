@@ -33,6 +33,7 @@ export const ADMIN_NAV = [
     label: 'Production',
     items: [
       { label: 'Production orders', to: '/admin/orders', icon: 'orders', roles: AREA_ROLES.production },
+      { label: 'Manning board', to: '/admin/manning', icon: 'users', roles: AREA_ROLES.production },
       { label: 'Production events', href: '/django-admin/events/productionevent/', icon: 'activity', roles: AREA_ROLES.admin },
       { label: 'Production jobs', href: '/django-admin/jobs/productionjob/', icon: 'jobs', roles: AREA_ROLES.admin },
       { label: 'Quality policies', href: '/django-admin/quality/qualitypolicy/', icon: 'shield', roles: AREA_ROLES.admin },
@@ -72,6 +73,11 @@ const CRUMB_BY_PATH = {
     { label: 'Administration' },
     { label: 'Production' },
     { label: 'Production orders' },
+  ],
+  '/admin/manning': [
+    { label: 'Administration' },
+    { label: 'Production' },
+    { label: 'Manning board' },
   ],
   '/admin/calendar': [
     { label: 'Administration' },

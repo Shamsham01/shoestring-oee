@@ -523,6 +523,44 @@ The same paths accept `GET`, `PATCH`, and `DELETE`. `GET` on a collection return
 
 Jobs are never closed automatically at the end of a shift.
 
+### 7.1 Manning Board — Implemented
+
+Open **Administration → Production → Manning board** (`/admin/manning`) or select
+**Edit manning plan** in the Andon TV toolbar. Supervisors and administrators can
+edit plans. Operators can view the live board, but cannot edit plans or read the
+planning API. The planner uses active user accounts with the **Operator** role;
+there is no separate list of names to maintain.
+
+1. Choose the **local date** and, if applicable, a **shift** from the shift
+   calendar. Choose **Whole day** for an unlinked plan. Department and assembly
+   area filters help find workstations without changing the plan itself.
+2. Add an assignment by choosing a workstation, operator, start and end, and an
+   optional short note such as *Lead*, *Trainee* or *Relief*. Times use the site's
+   timezone. An overnight shift uses the date it starts. If the calendar assigns
+   the selected shift to specific locations, the planner follows that scope.
+3. Use **Split & move** to shorten a block and move the remaining time to another
+   workstation at a chosen handover time. Back-to-back blocks and multiple
+   operators on one workstation are valid. One operator cannot have overlapping
+   blocks, even across stations or plans. A conflict rejects the whole change and
+   names the conflicting station.
+4. Use **Copy previous day or shift** to start from the latest earlier populated
+   plan for the same shift, or choose a specific source date and earlier shift.
+   The blocks keep their position relative to the start of the shift. An existing
+   plan with assignments is never overwritten, and a failed copy adds nothing.
+
+In **Andon TV**, choose **Manning board**, or open
+`/tv/manning?kiosk=1` for a full-screen board. It refreshes every ten seconds
+while visible. The board shows who is **On station now**, **Upcoming moves**, and
+the plan timeline. Put `department=<id>`, `area=<id>`, or `workstation=<id>` in
+the URL to scope a screen; an optional `date=YYYY-MM-DD` and `shift=<id>` pin it to
+one plan. A pinned date is useful for previewing a plan; leave the date out on
+a shop-floor TV so it follows the current or next shift.
+
+This is a **plan**, not attendance. Editing the board never signs an operator
+in or out, moves a running job, changes booked labour, or calculates cost.
+Django admin can inspect the plan and assignments; use the planner to change
+them so the same conflict checks apply.
+
 ## 8. Downtime Configuration
 
 ### 8.1 Downtime reason codes — Implemented (records only)
