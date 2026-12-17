@@ -151,6 +151,7 @@ export default function Operator() {
   const [shiftBusy, setShiftBusy] = useState(false)
   const [shiftNotice, setShiftNotice] = useState('')
   const [shiftError, setShiftError] = useState('')
+  const [batchNotice, setBatchNotice] = useState(null)
   const stationRef = useRef(station)
   stationRef.current = station
   const scanSerial = useRef(0)
@@ -165,7 +166,18 @@ export default function Operator() {
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
     onSuccess: (result) => {
-      applyResult(queryClient, stationRef.current, result)
+      const currentStation = stationRef.current
+      applyResult(queryClient, currentStation, result)
+      if (currentStation?.id && result?.job?.status === 'SUSPENDED'
+          && result.events?.some((event) => event.event_type === 'SESSION_SUSPENDED'
+            && (event.batch_complete === true || event.payload?.batch_complete === true))
+          && (result.session?.station || result.job.station) === currentStation.id) {
+        queryClient.invalidateQueries({ queryKey: ['pull-queue', currentStation.id] })
+        if (!selectedId || selectedId === result.job.id) {
+          clearSelectedJob()
+          setBatchNotice({ station: currentStation.id })
+        }
+      }
     },
   })
 
@@ -239,6 +251,7 @@ export default function Operator() {
   const stepCount = pullQueue.data?.steps?.length
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
+  const downstreamPullStep = pullCell && Number(detail?.step_sequence) > 1
   const listsReady = !pullCell && Boolean(station?.id) && !showPicker && (Boolean(debounced) || Boolean(stationQuery.data))
   const activeQuery = useQuery({
     queryKey: ['jobs', 'active', debounced, listCell, listStation, listPage.active],
@@ -896,6 +909,11 @@ export default function Operator() {
               </button>
             )}
           </header>
+          {panelIndex === 0 && batchNotice?.station === station.id && (
+            <Alert variant="success" role="status" className="mb-0">
+              Batch complete. This workstation session ended. Pull this step again when more units are ready.
+            </Alert>
+          )}
           <div className={`op-ws-stage${panelIndex === 0 ? ' op-ws-stage-jobs' : ''}${panelIndex === 2 ? ' op-ws-stage-analytics' : ''}`}>
             <SlideTrack
               index={panelIndex}
@@ -917,6 +935,7 @@ export default function Operator() {
                       stationBusy={['ACTIVE', 'PAUSED'].includes(detail.current_session?.state)}
                       onOpenCurrent={() => setPanelIndex(1)}
                       onPulled={(jobId) => {
+                        setBatchNotice(null)
                         if (jobFromUrl && jobFromUrl !== jobId) {
                           ignoreJobUrl.current = true
                           setSearchParams((current) => {
@@ -1256,6 +1275,7 @@ export default function Operator() {
       <CompleteDialog
         dialog={dialog}
         job={job}
+        pullStep={downstreamPullStep ? detail.step_sequence : null}
         sessionId={job ? sessionIdFor(job, detail) : null}
         busy={blocked}
         onDismiss={() => setDialog(null)}
@@ -1265,7 +1285,9 @@ export default function Operator() {
           if (outcome.kind === 'confirm') setDialog((current) => current && ({ ...current, confirm: true }))
           else if (outcome.kind === 'short_close') {
             setDialog((current) => current && ({
-              ...current, error: 'A reason is required to finish below the plan.',
+              ...current, error: downstreamPullStep
+                ? (outcome.message || 'The workstation session could not be closed.')
+                : 'A reason is required to finish below the plan.',
             }))
           } else {
             setDialog(null)
@@ -2224,7 +2246,7 @@ function QuantityDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
   )
 }
 
-function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onSubmit }) {
+function CompleteDialog({ dialog, job, pullStep, sessionId, busy, onDismiss, onChange, onSubmit }) {
   const titleId = useId()
   const sending = useRef(false)
   const open = dialog?.type === 'complete'
@@ -2244,11 +2266,11 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       onChange((current) => ({ ...current, error: preview.error }))
       return
     }
-    if (preview.empty) {
+    if (preview.empty && !pullStep) {
       onChange((current) => ({ ...current, error: 'Record a quantity before completing, or enter a final quantity.' }))
       return
     }
-    if (preview.short && !dialog.reason.trim()) {
+    if (!pullStep && preview.short && !dialog.reason.trim()) {
       onChange((current) => ({ ...current, error: 'Enter a reason to finish below the plan.' }))
       return
     }
@@ -2263,7 +2285,7 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
       confirm_over_production: Boolean(confirmed || preview.over),
     }
     if (dialog.digits !== '') fields.final_quantity = { method: dialog.method, value: Number(dialog.digits) }
-    if (dialog.reason.trim()) fields.short_close_reason = dialog.reason.trim()
+    if (!pullStep && dialog.reason.trim()) fields.short_close_reason = dialog.reason.trim()
     sending.current = true
     try {
       await onSubmit(fields, occurredAt)
@@ -2273,7 +2295,8 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
   }
   return (
     <Modal open={open} labelledBy={titleId} onDismiss={onDismiss}>
-      <h1 id={titleId} className="h4">Complete job</h1>
+      <h1 id={titleId} className="h4">{pullStep ? `Complete Step ${pullStep}` : 'Complete job'}</h1>
+      {pullStep && <p>This ends this workstation session. If more units remain for this step, you can pull it again when work is ready.</p>}
       <dl className="op-figures">
         <div><dt>Planned</dt><dd>{quantityWithUnit(job.planned_quantity, unitLabel(job))}</dd></div>
         <div><dt>Already processed</dt><dd>{quantityWithUnit(job.processed_total, unitLabel(job))}</dd></div>
@@ -2296,7 +2319,7 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
           onChange((current) => ({ ...current, digits, error: '', confirm: false }))
         }} />
       </Form.Group>
-      {preview.short && (
+      {!pullStep && preview.short && (
         <Form.Group className="mb-3" controlId="short-reason">
           <Form.Label>Reason for finishing below the plan</Form.Label>
           <Form.Control value={dialog.reason} maxLength={200} onChange={(event) => onChange((current) => ({
@@ -2316,7 +2339,7 @@ function CompleteDialog({ dialog, job, sessionId, busy, onDismiss, onChange, onS
         {dialog.confirm ? (
           <Button type="button" variant="warning" disabled={busy} onClick={() => submit(true)}>Confirm and complete</Button>
         ) : (
-          <Button type="button" variant="success" disabled={busy} onClick={() => submit(false)}>Complete</Button>
+          <Button type="button" variant="success" disabled={busy} onClick={() => submit(false)}>{pullStep ? 'Complete step' : 'Complete'}</Button>
         )}
       </div>
     </Modal>

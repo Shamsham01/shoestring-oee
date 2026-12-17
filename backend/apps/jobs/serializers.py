@@ -177,6 +177,7 @@ class EventSerializer(serializers.Serializer):
     quantity_entered = serializers.IntegerField(allow_null=True)
     supersedes = serializers.UUIDField(allow_null=True)
     client_occurred_at = serializers.CharField(allow_null=True)
+    batch_complete = serializers.BooleanField(required=False)
 
 
 class SessionStateSerializer(serializers.Serializer):

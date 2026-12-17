@@ -704,6 +704,9 @@ describe('operator screen', () => {
       if (pathname === '/api/v1/quality/summary/') {
         return json(200, world.qualitySummaryByDay?.[lossDay] || world.qualitySummary || { by_reason: [] })
       }
+      if (pathname === '/api/v1/workstations/st-1/pull-queue/' && world.pullQueue) {
+        return json(200, world.pullQueue)
+      }
       return json(404, { error: { code: 'not_found', message: 'Not found.', details: null } })
     })
   })
@@ -789,15 +792,17 @@ describe('operator screen', () => {
         row.processed_total = added
         row.good_total = added
       }
-      row.status = 'COMPLETED'
+      const batchComplete = world.batchComplete && Number(world.station.step_sequence) > 1
+      row.status = batchComplete ? 'SUSPENDED' : 'COMPLETED'
       row.current_session_status = null
       row.current_session = null
-      row.short_closed = row.processed_total < row.planned_quantity
+      row.short_closed = !batchComplete && row.processed_total < row.planned_quantity
       row.over_produced = row.processed_total > row.planned_quantity
       const ended = sessionFor(row, 'ENDED', world.station.current_session?.id || 'sess-1')
       world.station.current_session = null
       world.events = [{
-        id: 'ev-complete', event_type: 'JOB_COMPLETED', occurred_at: '2026-12-09T11:00:00.000Z',
+        id: 'ev-complete', event_type: batchComplete ? 'SESSION_SUSPENDED' : 'JOB_COMPLETED',
+        ...(batchComplete ? { batch_complete: true } : {}), occurred_at: '2026-12-09T11:00:00.000Z',
         operator_name: 'Sam Lee', station_name: 'Bench 1', quantity: null,
         quantity_method: null, quantity_entered: null, reason_name: null,
       }, ...(world.events || [])]
@@ -1587,6 +1592,46 @@ describe('operator screen', () => {
       workstation: 'st-1', job: 'job-1', quantity: 2, reason: 'rework-1',
     })
     expect(posts[0].body).not.toHaveProperty('disposition')
+  })
+
+  async function openPullStep(batchComplete, processed) {
+    const cell = { id: 'flow-1', name: 'Cell A', flow_mode: 'pull_cell' }
+    const first = { id: 'st-0', code: 'WS1', step_sequence: 1 }
+    const second = { id: 'st-1', code: 'WS2', step_sequence: 2 }
+    Object.assign(world.station, { production_cell: cell, step_sequence: 2 })
+    world.batchComplete = batchComplete
+    world.pullQueue = {
+      production_cell: cell, station: second, upstream: first, steps: [first, second], links: [], items: [],
+    }
+    running({ processed_total: processed, planned_quantity: 10 })
+    renderOnShift('job-1')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'Live Cockpit' }))
+    await user.click(await screen.findByRole('button', { name: 'Complete job' }))
+    return user
+  }
+
+  it.each([4, 0])('closes a %i-of-10 pull batch without a short-close reason and returns to the queue', async (processed) => {
+    const user = await openPullStep(true, processed)
+    expect(screen.getByRole('heading', { name: 'Complete Step 2' })).toBeVisible()
+    expect(screen.getByText(/you can pull it again/)).toBeVisible()
+    expect(screen.queryByLabelText('Reason for finishing below the plan')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Complete step' }))
+    expect(await screen.findByText(/Batch complete. This workstation session ended/)).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Jobs & Schedule' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('heading', { name: 'Available WIP from WS1' })).toBeVisible()
+    expect(posts.filter((row) => row.url.endsWith('/complete/'))).toHaveLength(1)
+    const fields = posts.find((row) => row.url.endsWith('/complete/')).body
+    expect(fields).not.toHaveProperty('short_close_reason')
+    expect(fields).not.toHaveProperty('final_quantity')
+  })
+
+  it('keeps the finished cockpit when the server completes a terminal pull step below its original plan', async () => {
+    const user = await openPullStep(false, 4)
+    await user.click(screen.getByRole('button', { name: 'Complete step' }))
+    await waitFor(() => expect(world.jobs['job-1'].status).toBe('COMPLETED'))
+    expect(screen.getByRole('tab', { name: 'Live Cockpit' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText(/Batch complete. This workstation session ended/)).not.toBeInTheDocument()
   })
 
   it('requires a reason to finish below the plan and completes at the plan', async () => {

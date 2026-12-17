@@ -316,6 +316,8 @@ class Complete:
     final_quantity: QuantityEntry | None = None
     confirm_over_production: bool = False
     short_close_reason: str = ""
+    downstream_pull: bool = False
+    final_upstream_quantity: int | None = None
 
 
 Command = Start | Pause | SetPauseReason | Resume | Suspend | RecordQuantity | Complete
@@ -538,10 +540,23 @@ def _complete(state: ProductionState, c: Complete, limits: QuantityLimits):
                                 confirmed, c.at, limits)
         total = event.payload["total_after"]
         yield event
+    short = total < job.planned_quantity
+    if c.downstream_pull and (total == 0 or (
+            short and total != c.final_upstream_quantity)):
+        # End this block of work without ending the step. A later pull creates
+        # a new session on the same job, retaining output, scrap and history.
+        payload = {"reason": str(SuspendReason.MANUAL), "batch_complete": True,
+                   "processed_total": total, "planned_quantity": job.planned_quantity}
+        if reason:
+            payload["suspend_reason_note"] = reason
+        yield Event(EventType.SESSION_SUSPENDED, c.at, job.id, session.station_id,
+                    session.id, payload)
+        return
     if total == 0:
         raise Rejected("quantity_required",
                        "Record the quantity processed before completing the job.")
-    short = total < job.planned_quantity
+    if short and c.downstream_pull and not reason:
+        reason = f"Processed all {total} units released by the upstream step."
     if short and not reason:
         raise Rejected("short_close_reason_required",
                        "This job is below its planned quantity. Give a reason to complete it.",

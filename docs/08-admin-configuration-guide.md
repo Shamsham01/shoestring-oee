@@ -917,9 +917,17 @@ reserve upstream units but do not release new WIP. Under explicit quality
 confirmation, accept the good units to release them. Under good-by-default,
 processed units are released unless recorded as scrap or open rework. A late
 disposition cannot retract units the next step already processed; record defects
-before downstream work whenever possible. Close a downstream step after its
-upstream step is complete and all released units have been processed. Resolve
-unclassified output and pending rework before closing.
+before downstream work whenever possible.
+
+At a downstream station, choose **Complete step** to stop the workstation
+session. If further WIP can still arrive, the step stays available to pull again
+with its existing counts. Time between sessions is not recorded as run time
+for that step. When the step reaches the planned quantity, it can finish
+without waiting for an upstream Complete click. If upstream has definitively
+finished below plan, the step can finish after processing every released unit.
+Resolve unclassified output and pending rework before finishing a step
+permanently. The final workstation's completion is what closes the order
+on the cell schedule.
 
 **Targets and OEE.** Each pull workstation learns its own standard for the
 product and operation, regardless of crew size. Other stations running in the
