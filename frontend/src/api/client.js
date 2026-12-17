@@ -151,6 +151,14 @@ export const api = {
   systemStatus: (signal) => request('/system/status/', { signal }),
   stations: (params, signal) => request(query('/stations/', params), { signal }),
   station: (id, signal) => request(`/stations/${id}/`, { signal }),
+  pullQueue: (id, signal) => request(`/workstations/${id}/pull-queue/`, { signal }),
+  pullOrder: (id, orderId, idempotencyKey) => request(`/workstations/${id}/pull/`, {
+    method: 'POST', body: { order_id: orderId }, headers: { 'Idempotency-Key': idempotencyKey },
+  }),
+  scanCellSchedule: (id, scan, plannedQuantity, operationId, idempotencyKey) => request(`/cells/${id}/schedule/scan/`, {
+    method: 'POST', headers: { 'Idempotency-Key': idempotencyKey },
+    body: { scan, planned_quantity: plannedQuantity, ...(operationId && { operation_id: operationId }) },
+  }),
   workstationChat: (id, signal) => request(`/workstations/${id}/chat/`, { signal }),
   postWorkstationChat: (id, { body, jobId, image }, signal) => {
     if (image) {
@@ -170,6 +178,9 @@ export const api = {
   departments: (params, signal) => request(query('/departments/', params), { signal }),
   areas: (params, signal) => request(query('/areas/', params), { signal }),
   organisationTree: (params, signal) => request(query('/organisation/tree/', params), { signal }),
+  productionCells: (params, signal) => request(query('/cells/', params), { signal }),
+  createProductionCell: (body) => request('/cells/', { method: 'POST', body }),
+  updateProductionCell: (id, body) => request(`/cells/${id}/`, { method: 'PATCH', body }),
   createOrganisationWorkstation: (body) => request('/organisation/workstations/', {
     method: 'POST', body,
   }),

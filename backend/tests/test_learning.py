@@ -690,3 +690,62 @@ def test_legacy_approved_targets_remain_shared_on_upgrade(job, station, actor, r
     duplicate.refresh_from_db()
     assert duplicate.status == ProposedStandard.Status.SUPERSEDED
     assert StandardVersion.objects.filter(version_number=1).count() == 2
+
+
+@pytest.mark.django_db
+def test_pull_steps_learn_independent_targets_in_the_same_area(job, actor, make_user, event_fields):
+    from apps.jobs.models import ProductionSession
+    from apps.masterdata.models import ProductionCell
+    from apps.orders.models import ProductionOrder
+    from apps.standards.capture import capture_quantity
+
+    started_at = timezone.now() - timedelta(seconds=1500)
+    _calendar(job.site)
+    cell = ProductionCell.objects.create(site=job.site, area=job.cell, code="FLOW",
+                                         name="Flow", flow_mode="pull_cell")
+    order = ProductionOrder.objects.create(
+        site=job.site, product=job.product, production_cell=cell, flow_operation=job.operation,
+        order_number="FLOW-ORDER", planned_quantity=20, current_planned_quantity=20,
+        source="MANUAL", created_by=actor.user)
+    sessions = []
+    for step in (1, 2):
+        station = Station.objects.create(
+            site=job.site, cell=job.cell, production_cell=cell, code=f"WS-{step}",
+            name=f"Step {step}", step_sequence=step, is_output_station=step == 2)
+        step_job = ProductionJob.objects.create(
+            product=job.product, operation=job.operation, site=job.site, cell=job.cell,
+            order=order, station=station, step_sequence=step, quantity_mode="BATCH",
+            planned_quantity=20, job_number=f"FLOW-{step}")
+        start_event = ProductionEvent.objects.create(
+            **event_fields(job=step_job, station=station, occurred_at=started_at,
+                           event_type="JOB_STARTED", quantity=None, quantity_category=None),
+            idempotency_key=key(), request_fingerprint=key())
+        session = ProductionSession.objects.create(
+            job=step_job, station=station, cell=job.cell, state="ACTIVE", started_at=started_at,
+            last_event_at=started_at, started_event=start_event, last_event=start_event)
+        operator = make_user(f"flow-learning-{step}", "operator")
+        _staff(step_job, operator, station, started_at)
+        sessions.append(session)
+    # Replay quantity confirmations through the capture entry point. Both jobs'
+    # sessions overlap for every confirmation; WIP commands are tested separately.
+    for index in range(1, 11):
+        for session, seconds in zip(sessions, (30, 60), strict=True):
+            at = started_at + timedelta(seconds=seconds * index)
+            event = ProductionEvent.objects.create(
+                **event_fields(job=session.job, station=session.station, occurred_at=at,
+                               quantity=1, session_id=session.id, command_id=uuid.uuid4(),
+                               command_index=1, job_sequence=index, station_sequence=index,
+                               payload={"actor_method": "SESSION_LOGIN"}),
+                idempotency_key=key(), request_fingerprint=key())
+            capture_quantity(event)
+    for session, cycle in zip(sessions, (30_000, 60_000), strict=True):
+        rows = CycleTimeObservation.objects.filter(job=session.job)
+        assert rows.count() == 10
+        assert all("concurrent_jobs" not in row.flags for row in rows)
+        assert all(row.learning_station_id == session.station_id for row in rows)
+        assert job_status(session.job)["valid_observations"] == 10
+        assert job_status(session.job)["learning_mode"] is False
+        standard = StandardVersion.objects.get(station=session.station)
+        assert standard.cycle_milliseconds == cycle
+        assert standard.version_number == 1
+    assert {row["workstation_code"] for row in review_board()["standards"]} == {"WS-1", "WS-2"}

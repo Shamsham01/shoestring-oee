@@ -28,6 +28,7 @@ from apps.masterdata.unit_of_measure import DEFAULT_UNIT_OF_MEASURE
 from apps.oee.assemble import station_read
 from apps.oee.costs import downtime_cost, price_lines
 from apps.oee.filters import blank_filters
+from apps.oee.pull_rollup import finished_outputs, is_exit, rolled_result
 from apps.oee.read_cache import memo, read_scope
 from engines.oee import (
     NO_PLANNED_PRODUCTION_TIME,
@@ -36,7 +37,6 @@ from engines.oee import (
     Scope,
     Span,
     evaluate,
-    rollup,
     to_public_dict,
 )
 from engines.quality import Counts
@@ -181,7 +181,7 @@ def _charts(*, period, department, area, workstation, now, scope, bounds, applie
         shared = None
     else:
         shared = _shared_window(site, window, now)
-    points = _trend(scoped, window, zone, shared)
+    points = _trend(scoped, window, zone, shared, individual=station is not None)
     losses = _losses(scoped)
     chart_scope = _chart_scope(station, area_row, dept, area, department)
     return {
@@ -267,7 +267,7 @@ def _site():
 def _stations(site):
     return list(
         Station.objects.filter(is_active=True, site=site)
-        .select_related("site", "cell", "cell__department")
+        .select_related("site", "cell", "cell__department", "production_cell")
         .order_by("code"))
 
 
@@ -542,21 +542,19 @@ def _group_row(facts, *, kind, ident, code, name) -> dict:
         "name": name,
         "unassigned": ident is None and kind in {"department", "area"},
         "workstations": len(facts),
-        "counts": _counts(facts),
+        "counts": _counts(facts, individual=kind == "workstation"),
         **factors,
-        "scrap_percent": _scrap_percent(facts),
-        "costs": _costs(facts),
+        "scrap_percent": _scrap_percent(facts, individual=kind == "workstation"),
+        "costs": _costs(facts, individual=kind == "workstation"),
     }
 
 
 def _rolled_factors(facts) -> dict:
-    results = tuple(fact.parts["result"] for fact in facts)
-    qualities = tuple(fact.parts["quality"] for fact in facts)
-    public = to_public_dict(rollup(results, qualities))
+    public = to_public_dict(rolled_result([(fact.station, fact.parts) for fact in facts]))
     return {name: _with_label(public[name]) for name in _FACTORS}
 
 
-def _counts(facts) -> dict:
+def _counts(facts, *, individual=False) -> dict:
     defined = [fact for fact in facts if not fact.counts_withheld]
     if not defined:
         reason = _withheld_reason(facts)
@@ -565,7 +563,7 @@ def _counts(facts) -> dict:
     scrap_by_product: dict[str, int] = {}
     downtime = 0
     for fact in defined:
-        for product_id, quantity in _output_by_product([fact]).items():
+        for product_id, quantity in _output_by_product([fact], individual=individual).items():
             output_by_product[product_id] = output_by_product.get(product_id, 0) + quantity
         for product_id, quantity in _scrap_by_product([fact]).items():
             scrap_by_product[product_id] = scrap_by_product.get(product_id, 0) + quantity
@@ -659,11 +657,22 @@ def _withheld_counts(reason) -> dict:
     }
 
 
-def _scrap_percent(facts) -> dict:
+def _scrap_percent(facts, *, individual=False) -> dict:
     defined = [fact for fact in facts if not fact.counts_withheld]
     if not defined:
         return _ratio_na(_withheld_reason(facts))
-    processed = sum(fact.parts["quality"].processed for fact in defined)
+    processed = sum(
+        (fact.parts["quality"] if individual or is_exit(fact.station) else
+         fact.parts.get("finished_quality", Counts())).processed for fact in defined)
+    if not individual:
+        # Exit-stage processed already includes exit scrap; add only in-process
+        # scrap, excluding legacy standalone scrap already in the denominator.
+        processed += sum(
+            (fact.parts["quality"].first_pass_scrap + fact.parts["quality"].rework_scrap)
+            - (fact.parts["finished_quality"].first_pass_scrap
+               + fact.parts["finished_quality"].rework_scrap)
+            for fact in defined if not is_exit(fact.station))
+
     scrap = sum(
         fact.parts["quality"].first_pass_scrap + fact.parts["quality"].rework_scrap
         for fact in defined)
@@ -680,7 +689,7 @@ def _scrap_percent(facts) -> dict:
     }
 
 
-def _costs(facts) -> dict:
+def _costs(facts, *, individual=False) -> dict:
     defined = [fact for fact in facts if not fact.counts_withheld]
     if len(defined) != len(facts) or not defined:
         return _withheld_costs(_withheld_reason(facts))
@@ -688,7 +697,7 @@ def _costs(facts) -> dict:
     output_lines = []
     scrap_lines = []
     sales_lines = []
-    for product_id, quantity in _output_by_product(defined).items():
+    for product_id, quantity in _output_by_product(defined, individual=individual).items():
         unit_cost, selling = prices.get(product_id, (None, None))
         output_lines.append((quantity, unit_cost))
         sales_lines.append((quantity, selling))
@@ -730,10 +739,10 @@ def _prices(facts):
     return {str(row.id): (row.unit_cost, row.selling_price) for row in rows}
 
 
-def _output_by_product(facts) -> dict:
+def _output_by_product(facts, *, individual=False) -> dict:
     totals: dict[str, int] = {}
     for fact in facts:
-        for output in fact.parts["outputs"]:
+        for output in finished_outputs(fact.parts, fact.station, individual=individual):
             if not isinstance(output, Output) or output.quantity <= 0:
                 continue
             totals[output.product_id] = totals.get(output.product_id, 0) + output.quantity
@@ -792,7 +801,8 @@ def _withheld_reason(facts) -> str:
     return NO_PLANNED_PRODUCTION_TIME
 
 
-def _trend(facts, period, zone, shared, *, with_output=False, daily_limit=8, hourly_limit=48):
+def _trend(facts, period, zone, shared, *, with_output=False, daily_limit=8, hourly_limit=48,
+           individual=False):
     """OEE per hour or per day, from one read of each station's rows.
 
     A bucket clips every station's window to the bucket and asks the engine for
@@ -804,10 +814,11 @@ def _trend(facts, period, zone, shared, *, with_output=False, daily_limit=8, hou
     with read_scope():
         return _trend_points(
             facts, period, zone, shared, with_output=with_output,
-            daily_limit=daily_limit, hourly_limit=hourly_limit)
+            daily_limit=daily_limit, hourly_limit=hourly_limit, individual=individual)
 
 
-def _trend_points(facts, period, zone, shared, *, with_output, daily_limit, hourly_limit):
+def _trend_points(facts, period, zone, shared, *, with_output, daily_limit, hourly_limit,
+                  individual=False):
     windows = [fact.window for fact in facts if fact.window is not None]
     if period == "current_shift":
         if not windows:
@@ -838,14 +849,11 @@ def _trend_points(facts, period, zone, shared, *, with_output, daily_limit, hour
             finish = min(fact.window[1], bucket_end)
             if finish <= begin:
                 continue
-            included.append(read.parts(begin, finish))
+            included.append((fact.station, read.parts(begin, finish)))
         if not included:
             oee = _ratio_na(NO_PLANNED_PRODUCTION_TIME)
         else:
-            public = to_public_dict(rollup(
-                tuple(part["result"] for part in included),
-                tuple(part["quality"] for part in included),
-            ))
+            public = to_public_dict(rolled_result(included, individual=individual))
             oee = _with_label(public["oee"])
         point = {
             "label": text,
@@ -854,15 +862,15 @@ def _trend_points(facts, period, zone, shared, *, with_output, daily_limit, hour
             "oee": oee,
         }
         if with_output:
-            point["output"] = _bucket_output(included)
+            point["output"] = _bucket_output(included, individual=individual)
         points.append(point)
     return points
 
 
-def _bucket_output(parts) -> dict:
+def _bucket_output(parts, *, individual=False) -> dict:
     totals: dict[str, int] = {}
-    for part in parts:
-        for output in part["outputs"]:
+    for station, part in parts:
+        for output in finished_outputs(part, station, individual=individual):
             if not isinstance(output, Output) or output.quantity <= 0:
                 continue
             totals[output.product_id] = totals.get(output.product_id, 0) + output.quantity
@@ -948,10 +956,8 @@ def _losses_for(facts) -> dict:
             })
             slot["quantity"] += event.quantity
     if defined:
-        public = to_public_dict(rollup(
-            tuple(fact.parts["result"] for fact in defined),
-            tuple(fact.parts["quality"] for fact in defined),
-        ))
+        public = to_public_dict(rolled_result(
+            [(fact.station, fact.parts) for fact in defined]))
         verified = public["availability"].get("verified_loss_minutes")
         unverified = public["unverified_downtime_minutes"]
     else:

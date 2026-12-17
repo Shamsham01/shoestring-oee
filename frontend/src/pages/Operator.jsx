@@ -29,6 +29,7 @@ import { promptGap } from '../components/operator/shiftTimelineModel'
 import ShiftPanel, { openIntervalFor } from '../operator/ShiftPanel'
 import ScanDraft from '../operator/ScanFlow'
 import SchedulePanel from '../operator/SchedulePanel'
+import PullQueue from '../operator/PullQueue'
 import { loadStation, saveStation } from '../operator/queue'
 import { useMatchMedia } from '../shell/media'
 import { useCommandQueue } from '../operator/useCommandQueue'
@@ -228,9 +229,12 @@ export default function Operator() {
     },
     refetchIntervalInBackground: false,
   })
+  const detail = stationQuery.data
+  const pullCell = Boolean(detail?.production_cell)
+    && (detail.production_cell.flow_mode ?? detail.flow_mode) === 'pull_cell'
   const listCell = debounced ? '' : (stationQuery.data?.cell || '')
   const listStation = debounced || listCell ? '' : (station?.id || '')
-  const listsReady = Boolean(station?.id) && !showPicker && (Boolean(debounced) || Boolean(stationQuery.data))
+  const listsReady = !pullCell && Boolean(station?.id) && !showPicker && (Boolean(debounced) || Boolean(stationQuery.data))
   const activeQuery = useQuery({
     queryKey: ['jobs', 'active', debounced, listCell, listStation, listPage.active],
     queryFn: ({ signal }) => api.jobs({
@@ -293,7 +297,6 @@ export default function Operator() {
     enabled: dialog?.type === 'suspend',
   })
 
-  const detail = stationQuery.data
   const job = jobQuery.data
   const mode = job ? panelMode(job, detail) : 'start'
 
@@ -362,7 +365,7 @@ export default function Operator() {
   const scheduleQuery = useQuery({
     queryKey: ['schedule', station?.id],
     queryFn: ({ signal }) => api.currentSchedule(station.id, signal),
-    enabled: Boolean(station?.id) && !showPicker,
+    enabled: Boolean(detail) && !pullCell && !showPicker,
   })
 
   const performanceQuery = useQuery({
@@ -877,7 +880,34 @@ export default function Operator() {
                 {stationQuery.isPending && !detail && <Loading label="Loading workstation" />}
                 {stationQuery.error && <ErrorAlert error={stationQuery.error} onRetry={() => stationQuery.refetch()} />}
                 {detail && (
-                  searchOpen && !selectedId ? (
+                  pullCell ? (
+                    <PullQueue
+                      key={station.id}
+                      stationId={station.id}
+                      canSchedule={canConfigure}
+                      blocked={startBlocked}
+                      stationBusy={['ACTIVE', 'PAUSED'].includes(detail.current_session?.state)}
+                      onOpenCurrent={() => setPanelIndex(1)}
+                      onPulled={(jobId) => {
+                        if (jobFromUrl && jobFromUrl !== jobId) {
+                          ignoreJobUrl.current = true
+                          setSearchParams((current) => {
+                            const params = new URLSearchParams(current)
+                            params.delete('job')
+                            return params
+                          }, { replace: true })
+                        }
+                        setSelectedId(jobId)
+                        setTab('work')
+                        setPanelIndex(1)
+                        setWorkQuality(null)
+                        queryClient.invalidateQueries({ queryKey: ['job', jobId] })
+                        queryClient.invalidateQueries({ queryKey: ['station'] })
+                        queryClient.invalidateQueries({ queryKey: ['jobs'] })
+                        queryClient.invalidateQueries({ queryKey: ['participation', 'coverage', station.id] })
+                      }}
+                    />
+                  ) : searchOpen && !selectedId ? (
               <JobSearch
                 search={search}
                 onSearch={setSearch}

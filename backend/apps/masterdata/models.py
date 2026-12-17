@@ -140,6 +140,43 @@ class AssemblyCell(SiteScopedModel):
             raise ValidationError({"department": "The department belongs to another site."})
 
 
+class ProductionCell(SiteScopedModel):
+    """A production unit below the existing assembly area."""
+
+    class FlowMode(models.TextChoices):
+        STANDALONE = "standalone", "Standalone"
+        PULL = "pull_cell", "Pull cell"
+
+    area = models.ForeignKey(
+        AssemblyCell, on_delete=models.PROTECT, related_name="production_cells")
+    flow_mode = models.CharField(max_length=16, choices=FlowMode.choices,
+                                 default=FlowMode.STANDALONE)
+
+    class Meta(SiteScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=["site", "code"], name="uniq_production_cell_site_code"),
+            models.CheckConstraint(condition=models.Q(flow_mode__in=["standalone", "pull_cell"]),
+                                   name="production_cell_flow_mode_known"),
+        ]
+
+    @property
+    def department(self):
+        return self.area.department
+
+    def clean(self):
+        super().clean()
+        if self.area_id and self.area.site_id != self.site_id:
+            raise ValidationError({"area": "The assembly area belongs to another site."})
+        original = ProductionCell.objects.filter(pk=self.pk).first()
+        if original and self.stations.exists() and any(
+            getattr(original, field) != getattr(self, field)
+            for field in ("site_id", "area_id", "flow_mode")
+        ):
+            raise ValidationError("Remove the cell's stations before changing its area or mode.")
+        if original and original.is_active != self.is_active and self.orders.exists():
+            raise ValidationError("A cell with schedule history cannot be deactivated or reset.")
+
+
 class Station(SiteScopedModel):
     """A workstation (or shared tablet) where production is recorded. It is the unit of
     concurrency: at most one current production session at a time (Decision 4)."""
@@ -153,6 +190,11 @@ class Station(SiteScopedModel):
         verbose_name="assembly area",
         help_text="Assembly area (line) where this workstation is located, when fixed.",
     )
+    production_cell = models.ForeignKey(
+        ProductionCell, on_delete=models.PROTECT, null=True, blank=True, related_name="stations")
+    step_sequence = models.PositiveIntegerField(null=True, blank=True)
+    is_output_station = models.BooleanField(default=True, db_default=True)
+
     labour_cost_per_hour = models.DecimalField(
         max_digits=12, decimal_places=4, null=True, blank=True,
         help_text="Optional labour cost per hour at this workstation. Leave blank to use "
@@ -168,6 +210,17 @@ class Station(SiteScopedModel):
         verbose_name = "workstation"
         constraints = [
             models.UniqueConstraint(fields=["site", "code"], name="uniq_station_site_code"),
+            models.UniqueConstraint(fields=["production_cell", "step_sequence"],
+                                    name="uniq_production_cell_step"),
+            models.UniqueConstraint(
+                fields=["production_cell"],
+                condition=models.Q(step_sequence__isnull=False, is_output_station=True),
+                name="uniq_production_cell_output"),
+            models.CheckConstraint(
+                condition=models.Q(step_sequence__isnull=True, is_output_station=True)
+                | models.Q(production_cell__isnull=False, step_sequence__isnull=False,
+                           step_sequence__gte=1),
+                name="station_flow_fields_consistent"),
             models.CheckConstraint(
                 condition=models.Q(labour_cost_per_hour__isnull=True)
                 | models.Q(labour_cost_per_hour__gt=0),
@@ -180,12 +233,35 @@ class Station(SiteScopedModel):
             ),
         ]
 
+    @property
+    def is_pull_step(self):
+        return bool(self.production_cell_id
+                    and self.production_cell.flow_mode == ProductionCell.FlowMode.PULL)
+
     def clean(self):
         super().clean()
         reject_non_positive_money(self, ("labour_cost_per_hour",))
         reject_non_positive_manning(self)
         if self.cell_id is not None and self.cell.site_id != self.site_id:
             raise ValidationError({"cell": "The assembly area belongs to another site."})
+
+        if self.production_cell_id and (self.production_cell.site_id != self.site_id
+                                        or self.production_cell.area_id != self.cell_id):
+            raise ValidationError({
+                "production_cell": "Choose a cell within the workstation's area."})
+        if self.is_pull_step and not self.step_sequence:
+            raise ValidationError({"step_sequence": "A pull-cell step must be a positive integer."})
+        if not self.is_pull_step and (self.step_sequence is not None or not self.is_output_station):
+            raise ValidationError("Standalone workstations always count as output workstations.")
+        old = Station.objects.filter(pk=self.pk).select_related("production_cell").first()
+        route_fields = ("production_cell_id", "step_sequence", "is_output_station",
+                        "cell_id", "site_id", "is_active")
+        if old and any(getattr(old, field) != getattr(self, field) for field in route_fields):
+            cells = [row for row in (old.production_cell, self.production_cell) if row]
+            if any(cell.orders.exists() for cell in cells):
+                raise ValidationError("This pull route has schedule history and cannot be changed.")
+        elif not old and self.is_pull_step and self.production_cell.orders.exists():
+            raise ValidationError("This pull route has schedule history and cannot be changed.")
 
 
 class ProductFamily(SiteScopedModel):

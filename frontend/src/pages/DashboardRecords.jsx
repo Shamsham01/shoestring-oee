@@ -350,9 +350,9 @@ function LearningBoard() {
       </p>
       <ul className="learn-bars" aria-label="Articles in learning">
         {(body.standards || []).map((row) => (
-          <li key={`${row.product_code}-${row.operation_name}-${row.assembly_area}-bar`}>
+          <li key={`${row.product_code}-${row.operation_name}-${row.assembly_area}-${row.workstation_code}-bar`}>
             <span className="ss-mono">{row.product_code}</span>
-            <span>{row.operation_name}</span>
+            <span>{row.operation_name}{row.workstation_code ? ` · ${row.workstation_code}` : ''}</span>
             <progress
               value={Math.min(row.valid_observations, row.min_observations)}
               max={row.min_observations || 1}
@@ -384,10 +384,11 @@ function LearningBoard() {
         </thead>
         <tbody>
           {(body.standards || []).map((row) => (
-            <tr key={`${row.product_code}-${row.operation_name}-${row.assembly_area}`}>
+            <tr key={`${row.product_code}-${row.operation_name}-${row.assembly_area}-${row.workstation_code}`}>
               <td>
                 {row.product_code} · {row.operation_name}
                 {row.assembly_area ? ` · ${row.assembly_area}` : ''}
+                {row.workstation_code ? ` · ${row.workstation_code}` : ''}
                 {row.learning_mode && <div>Learning mode</div>}
               </td>
               <td>{row.valid_observations} of {row.min_observations}</td>

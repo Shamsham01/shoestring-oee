@@ -38,7 +38,8 @@ class OrderResult:
 
 def create_order(*, actor: Actor, idempotency_key: str, product_id, order_number: str,
                  planned_quantity, source: str = OrderSource.MANUAL, external_reference: str = "",
-                 due_date: date | None = None, priority: int = 0) -> OrderResult:
+                 due_date: date | None = None, priority: int = 0,
+                 production_cell=None, flow_operation=None) -> OrderResult:
     _require_supervisor(actor, "You are not allowed to manage production orders.")
     key = _check_key(idempotency_key)
     number = _text(order_number, "order_number", 64)
@@ -48,7 +49,16 @@ def create_order(*, actor: Actor, idempotency_key: str, product_id, order_number
     when = _due_date(due_date)
     rank = _priority(priority)
     product = _product(product_id)
+    flow = {}
+    if production_cell is not None:
+        if not flow_operation or not (
+                product.site_id == flow_operation.site_id == production_cell.site_id):
+            raise ApiError("The item, operation and cell must be at the same site.",
+                           code="site_mismatch", status_code=409)
+        flow = {"production_cell_id": str(production_cell.pk),
+                "flow_operation_id": str(flow_operation.pk)}
     fingerprint = _fingerprint({
+        **flow,
         "command": "create_order", "user_id": str(actor.user.pk),
         "product_id": str(product.pk), "order_number": number, "planned_quantity": quantity,
         "source": origin, "external_reference": reference,
@@ -64,7 +74,7 @@ def create_order(*, actor: Actor, idempotency_key: str, product_id, order_number
                 planned_quantity=quantity, current_planned_quantity=quantity,
                 status=OrderStatus.OPEN, source=origin, external_reference=reference,
                 due_date=when, priority=rank, created_by=actor.user,
-                creation_key=key, creation_fingerprint=fingerprint)
+                creation_key=key, creation_fingerprint=fingerprint, **flow)
     except IntegrityError as exc:
         constraint = _constraint_name(exc)
         if constraint == "orders_productionorder_creation_key_key":
@@ -93,6 +103,9 @@ def revise_order(*, actor: Actor, idempotency_key: str, order_id, quantity, reas
     try:
         with transaction.atomic():
             order = _lock_order(order_id)
+            if order.production_cell_id and order.jobs.exists():
+                raise ApiError("Quantity cannot be changed after the first pull.",
+                               code="pull_flow_conflict", status_code=409)
             _lock_order_jobs(order.pk)
             stored = ProductionOrderRevision.objects.filter(idempotency_key=key).first()
             if stored is not None:

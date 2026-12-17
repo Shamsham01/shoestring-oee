@@ -20,6 +20,8 @@ from engines.quality import account, account_good_by_default
 def quantity_summary(order) -> dict:
     jobs = ProductionJob.objects.filter(order_id=order.pk).select_related(
         "state", "quality", "quality_policy")
+    if order.production_cell_id:
+        return _pull_quantity_summary(order, jobs)
     allocated = 0
     processed = 0
     scrap = 0
@@ -76,3 +78,24 @@ def _accepted_and_scrap(job, state) -> tuple[int, int]:
     else:
         report = account(counts)
     return report["final_accepted"], report["scrap"]
+
+def _pull_quantity_summary(order, jobs):
+    from apps.orders.pull_flow import quantities
+
+    allocated = processed = scrap = final_accepted = 0
+    for job in jobs.select_related("station"):
+        done, accepted, loss = quantities(job)
+        scrap += loss
+        if job.step_sequence == 1:
+            allocated += job.state.current_planned_quantity
+        if job.station and job.station.is_output_station:
+            processed += done
+            final_accepted += accepted
+    current = order.current_planned_quantity
+    outstanding = max(0, current - final_accepted)
+    cancelled = outstanding if order.status == OrderStatus.CANCELLED else 0
+    return {
+        "original_ordered": order.planned_quantity, "current_ordered": current,
+        "allocated": allocated, "processed": processed, "final_accepted": final_accepted,
+        "scrap": scrap, "outstanding": outstanding - cancelled, "cancelled": cancelled,
+    }

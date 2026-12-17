@@ -42,6 +42,11 @@ def workstation_payload(
         "cell": station.cell_id,
         "area": station.cell_id,
         "is_active": station.is_active,
+        "production_cell": (
+            None if not station.production_cell_id else
+            {**_ref(station.production_cell), "flow_mode": station.production_cell.flow_mode}),
+        "step_sequence": station.step_sequence,
+        "is_output_station": station.is_output_station,
         "site_detail": _ref(site),
         "department": _ref(department),
         "area_detail": area_payload(cell),

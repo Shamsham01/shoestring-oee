@@ -40,6 +40,7 @@ from apps.oee.dashboard import (
 )
 from apps.oee.filters import blank_filters
 from apps.oee.pareto import build_paretos
+from apps.oee.pull_rollup import finished_outputs, pull_cell, timing_fields
 from apps.oee.read_cache import read_scope
 from apps.oee.site_board import headline as build_headline
 from apps.participation.models import ParticipationInterval
@@ -146,6 +147,7 @@ def _overview(*, period, department, area, start, end, now, scope, applied,
         "site": _site_block(site, facts, live, missing=missing),
         "departments": departments,
         "areas": areas,
+        "cells": _production_cells(scoped, live, now),
         "workstations": [
             _workstation_block(
                 station, by_station.get(station.id), live.get(station.id), missing=missing)
@@ -159,6 +161,22 @@ def _overview(*, period, department, area, start, end, now, scope, applied,
             "paretos": build_paretos(scoped, as_of=now),
         },
     }
+
+
+def _production_cells(facts, live, at):
+    groups = {}
+    for fact in facts:
+        cell = pull_cell(fact.station)
+        if cell is not None:
+            groups.setdefault(cell.id, (cell, []))[1].append(fact)
+    return _ordered([{
+        "id": str(cell.id), "code": cell.code, "name": cell.name,
+        "area_id": str(cell.area_id), "unassigned": False,
+        **_actuals(rows, [live[row.station.id]["state"] for row in rows
+                          if row.station.id in live]),
+        "finished_output": _good_rollups(rows)["quantity"],
+        **timing_fields([(row.station, row.parts) for row in rows], at),
+    } for cell, rows in groups.values()])
 
 
 def _zone_choices(site, stations) -> list:
@@ -311,7 +329,7 @@ def _workstation_block(station, fact, snapshot, missing=None) -> dict:
     if missing:
         factors = {name: _ratio_na(missing) for name in _FACTORS}
     else:
-        factors = _factors([fact] if fact is not None else [])
+        factors = _factors([fact] if fact is not None else [], individual=True)
     return {
         "id": str(station.id),
         "code": station.code,
@@ -361,12 +379,11 @@ def _missing_counts(reason) -> dict:
     }
 
 
-def _factors(facts) -> dict:
+def _factors(facts, *, individual=False) -> dict:
     if not facts:
         return {name: _ratio_na(NO_PLANNED_PRODUCTION_TIME) for name in _FACTORS}
-    if len(facts) == 1:
-        public = facts[0].parts["public"]
-        return {name: _with_label(public[name]) for name in _FACTORS}
+    if len(facts) == 1 and (individual or pull_cell(facts[0].station) is None):
+        return {name: _with_label(facts[0].parts["public"][name]) for name in _FACTORS}
     return _rolled_factors(facts)
 
 
@@ -415,6 +432,14 @@ def _good_rollups(facts) -> dict:
         return dict(_EMPTY_GOOD)
     totals: dict[str, int] = {}
     for fact in defined:
+        by_product = fact.parts.get("finished_good_by_product")
+        if by_product is not None:
+            if fact.parts["finished_problems"]:
+                return dict(_EMPTY_GOOD)
+            for product_id, good in by_product.items():
+                if good > 0:
+                    totals[product_id] = totals.get(product_id, 0) + good
+            continue
         good, product_id = _fact_good(fact)
         if good is None:
             return dict(_EMPTY_GOOD)
@@ -425,7 +450,9 @@ def _good_rollups(facts) -> dict:
 
 
 def _fact_good(fact):
-    quality = fact.parts["quality"]
+    quality = fact.parts.get("finished_quality", fact.parts["quality"])
+    if fact.parts.get("finished_problems"):
+        return None, None
     definition = fact.parts["result"].quality_definition
     if definition == GOOD_BY_DEFAULT_VERSION:
         reported = account_good_by_default(quality)
@@ -438,7 +465,7 @@ def _fact_good(fact):
     if not isinstance(good, int) or isinstance(good, bool):
         return None, None
     products = {
-        output.product_id for output in fact.parts["outputs"]
+        output.product_id for output in finished_outputs(fact.parts, fact.station)
         if isinstance(output, Output) and output.quantity > 0
     }
     if len(products) > 1:

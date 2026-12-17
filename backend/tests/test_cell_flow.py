@@ -1,0 +1,262 @@
+"""Integration tests for pull-flow against the production and quality APIs."""
+
+import uuid
+
+import pytest
+
+from apps.jobs.models import JobState, ProductionJob, ProductionSession
+from apps.masterdata.models import Product, ProductionCell, ReasonCode, Station
+from apps.orders.models import ProductionOrder
+from apps.quality.policy import GOOD_BY_DEFAULT, select_policy
+
+from .test_production_api import login, post
+
+
+@pytest.fixture
+def line(job):
+    cell = ProductionCell.objects.create(
+        site=job.site, area=job.cell, code="PULL", name="Pull line", flow_mode="pull_cell")
+    stations = [
+        Station.objects.create(
+            site=job.site, cell=job.cell, production_cell=cell, step_sequence=index,
+            code=f"WS{index}", name=f"Workstation {index}", is_output_station=index == 5)
+        for index in range(1, 6)
+    ]
+    return cell, stations
+
+
+def _order(job, cell, user, number, *, product=None, quantity=5):
+    return ProductionOrder.objects.create(
+        site=job.site, production_cell=cell, flow_operation=job.operation,
+        order_number=number, product=product or job.product, planned_quantity=quantity,
+        current_planned_quantity=quantity, source="MANUAL", created_by=user)
+
+
+def _queue(client, station):
+    response = client.get(f"/api/v1/workstations/{station.pk}/pull-queue/")
+    assert response.status_code == 200, response.content
+    return response.json()
+
+
+def _pull(client, station, order, key=None):
+    response = post(client, f"/api/v1/workstations/{station.pk}/pull/",
+                    {"order_id": str(order.pk)}, key)
+    assert response.status_code in (200, 201), response.content
+    body = response.json()
+    step = ProductionJob.objects.get(pk=body["job_id"])
+    assert (step.order_id, step.station_id, step.step_sequence) == (
+        order.pk, station.pk, station.step_sequence)
+    return body
+
+
+def _quantity(client, step, count, status=201):
+    response = post(client, "/api/v1/production/quantity/", {
+        "session": step["session_id"], "method": "ADDITIONAL", "value": count,
+        "confirm_over_production": True,
+    })
+    assert response.status_code == status, response.content
+
+
+def _scrap(client, station, step, reason, *, status):
+    response = post(client, "/api/v1/quality/scrap/", {
+        "workstation": str(station.pk), "job": step["job_id"],
+        "quantity": 1, "reason": str(reason.pk),
+    })
+    assert response.status_code == status, response.content
+
+
+def _availability(body, order):
+    return {item["id"]: item["available_quantity"] for item in body["items"]}.get(
+        str(order.pk), 0)
+
+
+@pytest.mark.django_db
+def test_five_step_line_pipelines_orders_and_releases_only_good_units(
+        api_client, job, line, make_user):
+    operator = make_user("flow-operator", "operator")
+    lead = make_user("flow-lead", "supervisor")
+    cell, stations = line
+    ws1, ws2, ws3, ws4, ws5 = stations
+    select_policy(GOOD_BY_DEFAULT)
+    item_a = _order(job, cell, lead, "FLOW-A")
+    other = Product.objects.create(site=job.site, code="B", name="Item B")
+    item_b = _order(job, cell, lead, "FLOW-B", product=other, quantity=10)
+    scrap = ReasonCode.objects.create(
+        site=job.site, code="FLOW-SCRAP", name="Damaged", kind=ReasonCode.Kind.SCRAP,
+        operator_selectable=True, applies_to=["FIRST_PASS_SCRAP"],
+    )
+    login(api_client, operator)
+    assert _availability(_queue(api_client, ws1), item_a) == 5
+    assert _availability(_queue(api_client, ws2), item_a) == 0
+    blocked = post(api_client, f"/api/v1/workstations/{ws2.pk}/pull/",
+                   {"order_id": str(item_a.pk)})
+    assert blocked.status_code == 409, blocked.content
+
+    retry_key = uuid.uuid4().hex
+    s1 = _pull(api_client, ws1, item_a, retry_key)
+    again = _pull(api_client, ws1, item_a, retry_key)
+    assert (again["job_id"], again["session_id"]) == (s1["job_id"], s1["session_id"])
+    _quantity(api_client, s1, 2)
+    assert _availability(_queue(api_client, ws2), item_a) == 2
+    s2 = _pull(api_client, ws2, item_a)
+    _quantity(api_client, s2, 3, status=409)
+    overcomplete = post(api_client, "/api/v1/production/complete/", {
+        "session": s2["session_id"], "final_quantity": {"method": "ADDITIONAL", "value": 3},
+        "short_close_reason": "test guard", "confirm_over_production": True,
+    })
+    assert overcomplete.status_code == 409, overcomplete.content
+    assert JobState.objects.get(job_id=s2["job_id"]).processed_total == 0
+
+    _quantity(api_client, s2, 2)
+    assert _availability(_queue(api_client, ws2), item_a) == 0
+    # WS2 already consumed both units released by WS1; a late loss cannot retract them.
+    _scrap(api_client, ws1, s1, scrap, status=409)
+    _scrap(api_client, ws2, s2, scrap, status=201)
+    assert _availability(_queue(api_client, ws3), item_a) == 1
+    response = api_client.get(f"/api/v1/cells/{cell.pk}/wip/")
+    assert response.status_code == 200, response.content
+    links = _queue(api_client, ws3)["links"]
+    assert [link["available_quantity"] for link in links] == [0, 1, 0, 0]
+    s3 = _pull(api_client, ws3, item_a)
+    _quantity(api_client, s3, 1)
+    s4 = _pull(api_client, ws4, item_a)
+    _quantity(api_client, s4, 1)
+    s5 = _pull(api_client, ws5, item_a)
+    _quantity(api_client, s5, 1)
+    for step in (s1, s2, s3, s4, s5):
+        _quantity(api_client, step, 3)
+
+    completed = post(api_client, "/api/v1/production/complete/", {"session": s1["session_id"]})
+    assert completed.status_code == 201, completed.content
+    second = _pull(api_client, ws1, item_b)
+    _quantity(api_client, second, 1)
+    assert ProductionSession.objects.filter(
+        pk__in=[s5["session_id"], second["session_id"]], state="ACTIVE").count() == 2
+    assert ProductionJob.objects.filter(order=item_a).count() == 5
+    assert JobState.objects.get(job_id=s5["job_id"]).processed_total == 4
+
+    login(api_client, lead)
+    report = api_client.get("/api/v1/dashboards/overview/", {"period": "today"})
+    assert report.status_code == 200, report.content
+    data = report.json()
+    assert data["site"]["counts"]["processed"] == 4
+    assert data["site"]["counts"]["good"] == 4
+    assert data["site"]["counts"]["scrap"] == 1
+    assert len(data["cells"]) == 1
+    assert data["cells"][0]["finished_output"] == 4
+    assert data["cells"][0]["counts"]["scrap"] == 1
+
+
+
+@pytest.mark.django_db
+def test_schedule_roles_and_standalone_workstation(api_client, job, line, make_user):
+    cell, stations = line
+    standalone = Station.objects.create(site=job.site, cell=job.cell, code="OLD", name="Legacy")
+    schedule = f"/api/v1/cells/{cell.pk}/schedule/"
+    scan = {
+        "scan": job.product.code, "planned_quantity": 4, "operation_id": str(job.operation_id),
+    }
+    login(api_client, make_user("flow-op", "operator"))
+    response = post(api_client, f"{schedule}scan/", scan)
+    assert response.status_code == 403, response.content
+    response = api_client.get(f"/api/v1/workstations/{standalone.pk}/pull-queue/")
+    assert response.status_code == 404, response.content
+    assert api_client.get(f"/api/v1/stations/{standalone.pk}/").status_code == 200
+
+    login(api_client, make_user("flow-supervisor", "supervisor"))
+    response = post(api_client, f"{schedule}scan/", scan)
+    assert response.status_code in (200, 201), response.content
+    order = ProductionOrder.objects.get(production_cell=cell)
+    assert order.current_planned_quantity == 4
+    assert _availability(_queue(api_client, stations[0]), order) == 4
+    assert api_client.get(schedule).status_code == 200
+
+
+@pytest.mark.django_db
+def test_explicit_quality_requires_acceptance_before_downstream_pull(
+        api_client, job, line, make_user):
+    from apps.quality.policy import EXPLICIT
+
+    select_policy(EXPLICIT)
+    user = make_user("flow-quality", "supervisor")
+    cell, stations = line
+    ws1, ws2, *_ = stations
+    order = _order(job, cell, user, "FLOW-EXPLICIT")
+    login(api_client, user)
+    upstream = _pull(api_client, ws1, order)
+    _quantity(api_client, upstream, 2)
+    assert _availability(_queue(api_client, ws2), order) == 0
+    accepted = post(api_client, "/api/v1/quality/first-pass-accepted/", {
+        "job": upstream["job_id"], "workstation": str(ws1.pk), "quantity": 1,
+    })
+    assert accepted.status_code == 201, accepted.content
+    assert _availability(_queue(api_client, ws2), order) == 1
+    downstream = _pull(api_client, ws2, order)
+    _quantity(api_client, downstream, 2, status=409)
+    _quantity(api_client, downstream, 1)
+
+
+@pytest.mark.django_db
+def test_floater_can_reopen_suspended_step_to_close_when_upstream_finishes(
+        api_client, job, line, make_user):
+    from apps.jobs.actor import Actor
+    from apps.jobs.services import suspend_job
+
+    cell, (ws1, ws2, *_remaining) = line
+    select_policy(GOOD_BY_DEFAULT)
+    user = make_user("flow-close", "supervisor")
+    order = _order(job, cell, user, "FLOW-CLOSE", quantity=1)
+    login(api_client, user)
+    upstream = _pull(api_client, ws1, order)
+    _quantity(api_client, upstream, 1)
+    downstream = _pull(api_client, ws2, order)
+    _quantity(api_client, downstream, 1)
+    suspend_job(actor=Actor(user), idempotency_key=uuid.uuid4().hex,
+                session_id=downstream["session_id"], reason_text="Rotating to another step")
+    item, = _queue(api_client, ws2)["items"]
+    assert item["can_reopen_to_close"] is False
+
+    result = post(api_client, "/api/v1/production/complete/", {"session": upstream["session_id"]})
+    assert result.status_code == 201, result.content
+    item, = _queue(api_client, ws2)["items"]
+    assert item["available_quantity"] == 0
+    assert item["can_reopen_to_close"] is True
+    reopened = _pull(api_client, ws2, order)
+    assert reopened["job_id"] == downstream["job_id"]
+    assert reopened["session_id"] != downstream["session_id"]
+    result = post(api_client, "/api/v1/production/complete/", {"session": reopened["session_id"]})
+    assert result.status_code == 201, result.content
+
+
+@pytest.mark.django_db
+def test_site_setup_creates_a_cell_and_assigns_a_workstation(api_client, job, make_user):
+    login(api_client, make_user("cell-setup-admin", "administrator"))
+    response = post(api_client, "/api/v1/cells/", {
+        "site": str(job.site_id), "area": str(job.cell_id), "code": "PACK",
+        "name": "Packing cell", "flow_mode": "pull_cell",
+    })
+    assert response.status_code == 201, response.content
+    cell_id = response.json()["id"]
+    location = {
+        "site": str(job.site_id), "area": str(job.cell_id),
+        "code": "OUT", "name": "Packing exit",
+    }
+    response = post(api_client, "/api/v1/organisation/workstations/", location)
+    assert response.status_code == 201, response.content
+    station = response.json()
+    assert station["production_cell"] is None
+    invalid = api_client.patch(f"/api/v1/organisation/workstations/{station['id']}/", {
+        "production_cell": cell_id, "step_sequence": 1, "area": None,
+    }, format="json")
+    assert invalid.status_code == 400, invalid.content
+    changed = api_client.patch(f"/api/v1/organisation/workstations/{station['id']}/", {
+        "production_cell": cell_id, "step_sequence": 1, "is_output_station": True,
+    }, format="json")
+    assert changed.status_code == 200, changed.content
+    detail = api_client.get(f"/api/v1/stations/{station['id']}/").json()
+    assert detail["production_cell"]["name"] == "Packing cell"
+    assert detail["step_sequence"] == 1
+    assert detail["is_output_station"] is True
+    assert str(detail["area"]) == str(job.cell_id)
+    assert ProductionCell._meta.verbose_name_plural == "production cells"
+    assert Station._meta.verbose_name_plural == "workstations"

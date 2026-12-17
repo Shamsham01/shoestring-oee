@@ -10,6 +10,7 @@ export const ADMIN_NAV = [
       { label: 'Site organisation', to: '/admin/setup', icon: 'building' },
       { label: 'Supervisors and managers', to: '/admin/ownership', icon: 'users' },
       { label: 'Assembly areas', href: '/django-admin/masterdata/assemblycell/', icon: 'grid' },
+      { label: 'Production cells', href: '/django-admin/masterdata/productioncell/', icon: 'grid' },
       { label: 'Departments', href: '/django-admin/masterdata/department/', icon: 'building' },
       { label: 'Operations', href: '/django-admin/masterdata/operation/', icon: 'list' },
       { label: 'Product families', href: '/django-admin/masterdata/productfamily/', icon: 'layers' },
