@@ -252,11 +252,11 @@ def test_zones_query_rejects_bad_ids_and_keeps_permissions(api_client, make_user
     assert unassigned["workstations"] == []
 
     login(api_client, make_user("pareto-floor", "operator"))
-    assert _open(api_client, OVERVIEW, {"zones": str(job.cell_id)}).status_code == 200
+    assert_error(_open(api_client, OVERVIEW, {"zones": str(job.cell_id)}), 403, "permission_denied")
     assert_error(api_client.get(HOME, {"zones": str(job.cell_id)}), 403, "permission_denied")
     login(api_client, make_user("pareto-report", "reporting"))
     assert _open(api_client, OVERVIEW, {"zones": "none"}).status_code == 200
-    assert_error(api_client.get(HOME, {"zones": "none"}), 403, "permission_denied")
+    assert api_client.get(HOME, {"zones": "none"}).status_code == 200
 
 
 @pytest.mark.django_db
