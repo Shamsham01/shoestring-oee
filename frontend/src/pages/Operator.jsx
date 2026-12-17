@@ -17,6 +17,7 @@ import {
 import Loading from '../components/Loading'
 import StatusBadge from '../components/StatusBadge'
 import { clock } from '../operator/clock'
+import { identityDetails, itemIdentity, readableReference } from '../operator/jobIdentity'
 import LearningStatus from '../operator/LearningStatus'
 import LocationChat from '../operator/LocationChat'
 import OperatorCockpit from '../operator/OperatorCockpit'
@@ -537,8 +538,8 @@ export default function Operator() {
     try {
       const result = await api.addScheduleEntry(station.id, jobRow.id)
       storeSchedule(result)
-      const number = result.schedule?.entries?.find((entry) => entry.job?.id === jobRow.id)?.job?.job_number
-        || jobRow.job_number
+      const scheduled = result.schedule?.entries?.find((entry) => entry.job?.id === jobRow.id)?.job
+      const number = readableReference(scheduled?.job_number) || itemIdentity(jobRow, 'Job')
       const message = result.added
         ? `${number} added to your schedule.`
         : `${number} is already on your schedule.`
@@ -567,7 +568,7 @@ export default function Operator() {
       if (serial !== scanSerial.current) return
       if (found.outcome === 'job' || found.outcome === 'already_open') {
         if (found.job?.status === 'COMPLETED') {
-          setScanError(`${found.job.job_number} is finished. It was not added.`)
+          setScanError(`${itemIdentity(found.job, 'This job')} is finished. It was not added.`)
           return
         }
         setScan('')
@@ -595,7 +596,7 @@ export default function Operator() {
       if (result.job) queryClient.setQueryData(['job', result.job.id], result.job)
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
       setDraft(null)
-      setScheduleNotice(`${result.job.job_number} added to your schedule.`)
+      setScheduleNotice(`${itemIdentity(result.job, 'Job')} added to your schedule.`)
     } catch (error) {
       setCreateError(error.message || 'The job was not added.')
     } finally {
@@ -657,7 +658,7 @@ export default function Operator() {
     const current = detail?.current_session
     if (current && current.job !== target.id && (current.state === 'ACTIVE' || current.state === 'PAUSED')) {
       const other = (detail.unfinished_jobs ?? []).find((item) => item.id === current.job)
-      setDialog({ type: 'switch', job: target, otherNumber: other?.job_number || 'the current job' })
+      setDialog({ type: 'switch', job: target, otherNumber: readableReference(other?.job_number) || itemIdentity(other, 'the current job') })
       return
     }
     const outcome = await commands.perform('/production/start/', {
@@ -1852,10 +1853,11 @@ function JobPanel({
       </div>
       <div className="op-panel op-work-card">
         <div className="op-work-head">
-          <h2 className="ss-mono">{job.job_number}</h2>
+          <h2>{itemIdentity(job, 'Production job')}</h2>
           <StatusBadge tone={statusTone(job)}>{statusLabel(job)}</StatusBadge>
         </div>
-        <p className="op-work-product">{job.product_name} · {job.operation_name}</p>
+        {identityDetails(job) && <p className="op-work-product ss-mono" data-testid="operator-job-reference">{identityDetails(job)}</p>}
+        {job.operation_name && <p className="op-work-product">{job.operation_name}</p>}
         <p className="op-work-where">{job.station_name || 'No workstation'}</p>
         <p className="op-progress" data-testid="progress">{progressText(job)}</p>
         {notice && <Alert variant="info">{notice}</Alert>}
@@ -2339,7 +2341,7 @@ function SuspendDialog({ dialog, job, station, reasons, loading, error, busy, on
       <h1 id={titleId} className="h4">Suspend job</h1>
       <p>This job can be resumed later. Suspending it does not finish the job, and it does not remove the quantity already recorded.</p>
       <dl className="op-figures">
-        <div><dt>Job number</dt><dd>{job.job_number}</dd></div>
+        {readableReference(job.job_number) && <div><dt>Job number</dt><dd>{readableReference(job.job_number)}</dd></div>}
         <div>
           <dt>Processed quantity</dt>
           <dd data-testid="suspend-processed">{quantityWithUnit(job.processed_total, unitLabel(job))}</dd>
@@ -2415,10 +2417,10 @@ function SwitchDialog({ dialog, busy, onDismiss, onConfirm }) {
   return (
     <Modal open labelledBy={titleId} onDismiss={onDismiss}>
       <h1 id={titleId} className="h4">Switch job</h1>
-      <p>{dialog.otherNumber} will be suspended. Start {dialog.job.job_number}?</p>
+      <p>{dialog.otherNumber} will be suspended. Start {readableReference(dialog.job.job_number) || itemIdentity(dialog.job)}?</p>
       <div className="op-dialog-actions">
         <Button type="button" variant="outline-secondary" onClick={onDismiss} autoFocus>Cancel</Button>
-        <Button type="button" variant="primary" disabled={busy} onClick={onConfirm}>Start {dialog.job.job_number}</Button>
+        <Button type="button" variant="primary" disabled={busy} onClick={onConfirm}>Start {readableReference(dialog.job.job_number) || itemIdentity(dialog.job)}</Button>
       </div>
     </Modal>
   )

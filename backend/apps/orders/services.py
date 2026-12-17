@@ -12,6 +12,7 @@ maintenance.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -25,6 +26,7 @@ from apps.jobs.services import _check_key, _constraint_name, _fingerprint
 from apps.masterdata.models import Product
 from apps.orders.models import OrderSource, OrderStatus, ProductionOrder, ProductionOrderRevision
 from apps.orders.quantities import allocated_and_processed
+from apps.orders.references import next_reference
 
 _MAX_QUANTITY = 2_147_483_647
 
@@ -36,13 +38,14 @@ class OrderResult:
     revision: ProductionOrderRevision | None = None
 
 
-def create_order(*, actor: Actor, idempotency_key: str, product_id, order_number: str,
+def create_order(*, actor: Actor, idempotency_key: str, product_id, order_number: str | None,
                  planned_quantity, source: str = OrderSource.MANUAL, external_reference: str = "",
                  due_date: date | None = None, priority: int = 0,
                  production_cell=None, flow_operation=None) -> OrderResult:
     _require_supervisor(actor, "You are not allowed to manage production orders.")
     key = _check_key(idempotency_key)
-    number = _text(order_number, "order_number", 64)
+    generated = order_number is None and production_cell is not None
+    number = None if generated else _text(order_number, "order_number", 64)
     quantity = _quantity(planned_quantity, "planned_quantity")
     origin = _source(source)
     reference = _optional_text(external_reference, "external_reference", 120)
@@ -57,35 +60,53 @@ def create_order(*, actor: Actor, idempotency_key: str, product_id, order_number
                            code="site_mismatch", status_code=409)
         flow = {"production_cell_id": str(production_cell.pk),
                 "flow_operation_id": str(flow_operation.pk)}
-    fingerprint = _fingerprint({
+    fingerprint_fields = {
         **flow,
         "command": "create_order", "user_id": str(actor.user.pk),
         "product_id": str(product.pk), "order_number": number, "planned_quantity": quantity,
         "source": origin, "external_reference": reference,
         "due_date": None if when is None else when.isoformat(), "priority": rank,
-    })
+    }
+    fingerprint = _fingerprint(fingerprint_fields)
+    legacy_fingerprint = None
+    if generated:
+        # Old scan retries sent a deterministic key-derived reference. An exact
+        # replay must return that original order, not allocate a second one.
+        old_suffix = hashlib.sha256(key.encode()).hexdigest()[:20]
+        legacy_fingerprint = _fingerprint(
+            {**fingerprint_fields, "order_number": f"CELL-{old_suffix}"})
     existing = ProductionOrder.objects.filter(creation_key=key).first()
     if existing is not None:
-        return OrderResult(created=False, order=_same_order(existing, fingerprint))
-    try:
-        with transaction.atomic():
-            order = ProductionOrder.objects.create(
-                site_id=product.site_id, order_number=number, product=product,
-                planned_quantity=quantity, current_planned_quantity=quantity,
-                status=OrderStatus.OPEN, source=origin, external_reference=reference,
-                due_date=when, priority=rank, created_by=actor.user,
-                creation_key=key, creation_fingerprint=fingerprint, **flow)
-    except IntegrityError as exc:
-        constraint = _constraint_name(exc)
-        if constraint == "orders_productionorder_creation_key_key":
-            return OrderResult(
-                created=False,
-                order=_same_order(ProductionOrder.objects.get(creation_key=key), fingerprint))
-        if constraint == "uniq_order_site_number":
-            raise ApiError("An order with this number already exists at the site.",
-                           code="order_number_exists", status_code=409) from exc
-        raise
-    return OrderResult(created=True, order=order)
+        return OrderResult(
+            created=False, order=_same_order(existing, fingerprint, legacy_fingerprint))
+
+    for attempt in range(4):
+        try:
+            with transaction.atomic():
+                if generated:
+                    stem = production_cell.code.strip()[:28].rstrip("- ") or "CELL"
+                    number = next_reference(
+                        ProductionOrder, "order_number", product.site_id, stem, numbered=True)
+                order = ProductionOrder.objects.create(
+                    site_id=product.site_id, order_number=number, product=product,
+                    planned_quantity=quantity, current_planned_quantity=quantity,
+                    status=OrderStatus.OPEN, source=origin, external_reference=reference,
+                    due_date=when, priority=rank, created_by=actor.user,
+                    creation_key=key, creation_fingerprint=fingerprint, **flow)
+        except IntegrityError as exc:
+            constraint = _constraint_name(exc)
+            if constraint == "orders_productionorder_creation_key_key":
+                return OrderResult(created=False, order=_same_order(
+                    ProductionOrder.objects.get(creation_key=key), fingerprint, legacy_fingerprint))
+            if constraint == "uniq_order_site_number":
+                if generated and attempt < 3:
+                    # A manual order/import can still claim the same number.
+                    # Roll back the insert savepoint and choose the next one.
+                    continue
+                raise ApiError("An order with this number already exists at the site.",
+                               code="order_number_exists", status_code=409) from exc
+            raise
+        return OrderResult(created=True, order=order)
 
 
 def revise_order(*, actor: Actor, idempotency_key: str, order_id, quantity, reason: str
@@ -169,8 +190,9 @@ def _reject_order_quantity(order, quantity):
                        details={"allocated": allocated, "quantity": quantity})
 
 
-def _same_order(order, fingerprint):
-    if order.creation_fingerprint != fingerprint:
+def _same_order(order, fingerprint, legacy_fingerprint=None):
+    if (order.creation_fingerprint != fingerprint
+            and (legacy_fingerprint is None or order.creation_fingerprint != legacy_fingerprint)):
         raise IdempotencyConflict(details={"order_id": str(order.id)})
     return order
 

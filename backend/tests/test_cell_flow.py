@@ -1,5 +1,6 @@
 """Integration tests for pull-flow against the production and quality APIs."""
 
+import hashlib
 import uuid
 
 import pytest
@@ -260,3 +261,96 @@ def test_site_setup_creates_a_cell_and_assigns_a_workstation(api_client, job, ma
     assert str(detail["area"]) == str(job.cell_id)
     assert ProductionCell._meta.verbose_name_plural == "production cells"
     assert Station._meta.verbose_name_plural == "workstations"
+
+
+@pytest.mark.django_db
+def test_generated_cell_schedule_references_are_readable_and_idempotent(
+        api_client, job, line, make_user):
+    from apps.jobs.actor import Actor
+    from apps.orders.services import create_order
+
+    cell, stations = line
+    lead = make_user("readable-orders", "supervisor")
+    login(api_client, lead)
+    url = f"/api/v1/cells/{cell.pk}/schedule/"
+    scan = {"scan": job.product.code, "planned_quantity": 4,
+            "operation_id": str(job.operation_id)}
+
+    reserved = post(api_client, f"{url}scan/", {**scan, "order_number": "PULL-001"})
+    assert reserved.status_code == 201, reserved.content
+    assert reserved.json()["order_number"] == "PULL-001"
+
+    key = uuid.uuid4().hex
+    first = post(api_client, f"{url}scan/", scan, key)
+    assert first.status_code == 201, first.content
+    assert first.json()["order_number"] == "PULL-002"
+    replay = post(api_client, f"{url}scan/", scan, key)
+    assert replay.status_code == 200, replay.content
+    assert replay.json()["id"] == first.json()["id"]
+    conflict = post(api_client, f"{url}scan/", {**scan, "planned_quantity": 5}, key)
+    assert conflict.status_code == 409, conflict.content
+    changed_mode = post(api_client, f"{url}scan/", {**scan, "order_number": "PULL-002"}, key)
+    assert changed_mode.status_code == 409, changed_mode.content
+
+    second = post(api_client, url, {
+        "product_id": str(job.product_id), "planned_quantity": 4,
+        "operation_id": str(job.operation_id),
+    })
+    assert second.status_code == 201, second.content
+    assert second.json()["order_number"] == "PULL-003"
+
+    old_key = uuid.uuid4().hex
+    old_ref = f"CELL-{hashlib.sha256(old_key.encode()).hexdigest()[:20]}"
+    legacy = create_order(
+        actor=Actor(lead), idempotency_key=old_key, product_id=job.product_id,
+        order_number=old_ref, planned_quantity=4, production_cell=cell,
+        flow_operation=job.operation).order
+    legacy_replay = post(api_client, f"{url}scan/", scan, old_key)
+    assert legacy_replay.status_code == 200, legacy_replay.content
+    assert legacy_replay.json()["id"] == str(legacy.pk)
+    assert legacy_replay.json()["order_number"] == old_ref
+    legacy_conflict = post(api_client, f"{url}scan/", {**scan, "planned_quantity": 5}, old_key)
+    assert legacy_conflict.status_code == 409, legacy_conflict.content
+    assert ProductionOrder.objects.filter(production_cell=cell).count() == 4
+    assert _queue(api_client, stations[0])["items"][0]["step_sequence"] == 1
+
+
+@pytest.mark.django_db
+def test_pulled_job_uses_item_and_step_with_collision_suffix(api_client, job, line, make_user):
+    select_policy(GOOD_BY_DEFAULT)
+    operator = make_user("readable-jobs", "operator")
+    cell, (ws1, ws2, *_more) = line
+    item_code = "000.0000.00A"
+    product = Product.objects.create(site=job.site, code=item_code, name="American Mains Lead")
+    first = _order(job, cell, operator, "ORDER-A", product=product, quantity=1)
+    second = _order(job, cell, operator, "ORDER-B", product=product, quantity=1)
+    login(api_client, operator)
+
+    key = uuid.uuid4().hex
+    started = _pull(api_client, ws1, first, key)
+    assert _pull(api_client, ws1, first, key) == started
+    first_job = ProductionJob.objects.get(pk=started["job_id"])
+    assert first_job.job_number == f"{item_code}-WS1"
+    detail = api_client.get(f"/api/v1/jobs/{first_job.id}/").json()
+    assert (detail["product_code"], detail["order_number"], detail["step_sequence"]) == (
+        item_code, "ORDER-A", 1)
+    coverage = api_client.get("/api/v1/participation/coverage/", {"workstation": str(ws1.pk)})
+    assert coverage.status_code == 200, coverage.content
+    assert coverage.json()["unattended"] is True
+    assert coverage.json()["job"] == {
+        "id": str(first_job.id), "job_number": f"{item_code}-WS1", "status": "IN_PROGRESS",
+        "product_code": item_code, "product_name": "American Mains Lead",
+        "order_number": "ORDER-A", "step_sequence": 1,
+    }
+    _quantity(api_client, started, 1)
+    completed = post(api_client, "/api/v1/production/complete/", {"session": started["session_id"]})
+    assert completed.status_code == 201, completed.content
+    downstream = _pull(api_client, ws2, first)
+    downstream_job = ProductionJob.objects.get(pk=downstream["job_id"])
+    assert downstream_job.job_number == f"{item_code}-WS2"
+    queue_item, = _queue(api_client, ws2)["items"]
+    assert (queue_item["job_number"], queue_item["step_sequence"]) == (
+        f"{item_code}-WS2", 2)
+
+    next_job = ProductionJob.objects.get(pk=_pull(api_client, ws1, second)["job_id"])
+    assert next_job.job_number == f"{item_code}-WS1-2"

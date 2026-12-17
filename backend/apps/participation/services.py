@@ -226,7 +226,9 @@ def coverage(*, workstation, at=None):
     moment = _moment(at)
     station = _station(workstation)
     state = (WorkstationState.objects.filter(station=station)
-             .select_related("current_session", "current_session__job").first())
+             .select_related(
+                 "current_session__job__state", "current_session__job__product",
+                 "current_session__job__order").first())
     session = None if state is None else state.current_session
     production_running = session is not None and session.state == SessionState.ACTIVE
     job_payload = None
@@ -235,8 +237,13 @@ def coverage(*, workstation, at=None):
     if session is not None:
         job_status = session.job.state.status
         job_completed = job_status == JobStatus.COMPLETED
-        job_payload = {"id": str(session.job_id), "job_number": session.job.job_number,
-                       "status": job_status}
+        job = session.job
+        job_payload = {
+            "id": str(job.id), "job_number": job.job_number, "status": job_status,
+            "product_code": job.product.code, "product_name": job.product.name,
+            "order_number": None if job.order_id is None else job.order.order_number,
+            "step_sequence": job.step_sequence,
+        }
         open_on_job = ParticipationInterval.objects.filter(
             job_id=session.job_id, ended_at__isnull=True).count()
     open_rows = list(_rows().filter(workstation=station, ended_at__isnull=True))

@@ -1,3 +1,4 @@
+import { coverageJobLabel, coverageJobReference, itemIdentity } from './jobIdentity'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button, Form } from 'react-bootstrap'
 import ErrorAlert from '../components/ErrorAlert'
@@ -249,7 +250,7 @@ export default function ShiftPanel({
                 <span>{shiftName || 'Shift'} · On shift</span>
                 <span className="visually-hidden">On shift: {shiftName || 'confirmed'}</span>
                 {mine.job?.job_number ? (
-                  <span className="visually-hidden">Joined {mine.job.job_number}</span>
+                  <span className="visually-hidden">Joined {itemIdentity(mine.job)}</span>
                 ) : (
                   <span className="visually-hidden">Not on a job</span>
                 )}
@@ -296,8 +297,14 @@ export default function ShiftPanel({
             <p className="op-unattended op-shift-alert" role="status">
               Unattended production. No operator has joined
               {' '}
-              {coverage.job?.job_number || 'this job'}
+              {coverageJobLabel(coverage.job)}
               .
+              {coverageJobReference(coverage.job) !== coverageJobLabel(coverage.job)
+                && coverageJobReference(coverage.job) && (
+                  <small className="ms-2 text-body-secondary ss-mono">
+                    {coverageJobReference(coverage.job)}
+                  </small>
+                )}
             </p>
           )}
           {uncertain.map((row) => (

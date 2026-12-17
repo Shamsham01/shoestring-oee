@@ -74,7 +74,7 @@ test('operator records a job from scan through completion', async ({ page }) => 
   await page.locator('#job-search').fill('E2E-WALK-D')
   await jobCard(page, 'E2E-WALK-D').click()
   await startJob(page)
-  await expect(page.getByRole('heading', { level: 2, name: 'E2E-WALK-D' })).toBeVisible()
+  await expect(page.getByTestId('operator-job-reference').filter({ hasText: 'Job E2E-WALK-D' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Report downtime' })).toBeVisible()
 
   await page.getByRole('button', { name: 'All jobs' }).click()

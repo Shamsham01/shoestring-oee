@@ -1,3 +1,4 @@
+import { identityDetails, itemIdentity, readableReference } from './jobIdentity'
 import { useRef, useState } from 'react'
 import { Alert, Button, Form } from 'react-bootstrap'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -111,14 +112,14 @@ export default function PullQueue({ stationId, canSchedule, blocked, stationBusy
         {items.map((item) => (
           <li key={item.id}>
             <div>
-              <strong>{item.product_code}</strong>{item.product_name && <> · {item.product_name}</>}
-              <div className="small">{item.order_number}</div>
+              <strong>{itemIdentity(item, 'Scheduled item')}</strong>
+              <div className="small">{identityDetails(item, item.step_sequence ?? station.step_sequence)}</div>
               <div>{entry
                 ? `${item.planned_quantity} planned · ${item.step_processed} processed · ${item.available_quantity} remaining`
                 : `${item.available_quantity} ${item.available_quantity === 1 ? 'unit' : 'units'} ready`}</div>
             </div>
             <Button type="button" variant="success" onClick={() => pullOrder(item.id)}
-              aria-label={`${item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'} ${item.order_number}`}
+              aria-label={`${item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'} ${readableReference(item.order_number) || itemIdentity(item, 'scheduled item')}`}
               disabled={blocked || stationBusy || pull.isPending || (!item.available_quantity && !item.can_reopen_to_close)}>
               {pull.isPending && pull.variables?.orderId === item.id
                 ? 'Starting…' : item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'}

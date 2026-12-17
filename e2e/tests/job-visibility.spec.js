@@ -70,7 +70,7 @@ test('active, suspended and completed jobs stay searchable', async ({ page, requ
   await page.getByRole('button', { name: 'Back to jobs' }).click()
   await page.locator('#scan-job').fill('E2E-OTHER')
   await page.locator('#scan-job').press('Enter')
-  await expect(page.getByRole('heading', { level: 2, name: 'E2E-OTHER' })).toBeVisible()
+  await expect(page.getByTestId('operator-job-reference').filter({ hasText: 'Job E2E-OTHER' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'All jobs' }).click()

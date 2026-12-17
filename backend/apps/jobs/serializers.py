@@ -229,6 +229,8 @@ class JobSerializer(serializers.Serializer):
     quality_policy_version = serializers.CharField()
     quality_policy_effective_at = serializers.DateTimeField()
     order = serializers.UUIDField(allow_null=True)
+    order_number = serializers.CharField(allow_null=True)
+    step_sequence = serializers.IntegerField(allow_null=True)
 
 
 class CommandResponseSerializer(serializers.Serializer):
