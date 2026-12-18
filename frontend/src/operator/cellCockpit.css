@@ -66,7 +66,7 @@
 }
 .op-cell-status-running { color: var(--ss-good-text); background: var(--ss-good-bg); }
 .op-cell-status-down { color: var(--ss-error-text); background: var(--ss-error-bg); }
-.op-cell-status-unstaffed, .op-cell-status-paused { color: var(--ss-warning-text); background: var(--ss-warning-bg); }
+.op-cell-status-unstaffed, .op-cell-status-paused, .op-cell-status-suspended { color: var(--ss-warning-text); background: var(--ss-warning-bg); }
 .op-cell-columns, .op-cell-content, .op-cell-losses { display: grid; gap: 1rem; min-width: 0; align-items: start; }
 .op-cell-losses { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
 .op-cell-stats { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fit, minmax(7.7rem, 1fr)); margin: 0; }
