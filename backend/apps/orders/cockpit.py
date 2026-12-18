@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from apps.calendar.services import planned_time, prime_calendar_rows
 from apps.events.models import ProductionEvent
-from apps.jobs.models import GapDeclaration, ProductionJob
+from apps.jobs.models import GapDeclaration, JobStatus, ProductionJob
 from apps.masterdata.models import ProductionCell, ReasonCode
 from apps.oee.assemble import (
     _calendar,
@@ -28,6 +28,7 @@ from apps.oee.quality_history import quality_window
 from apps.oee.read_cache import read_scope
 from apps.oee.timeline import _calendar_rows, _merge, _pieces, _segment_payload, _shift_runs
 from apps.orders.cell_chat import cell_messages
+from apps.orders.models import OrderStatus
 from apps.orders.pull_flow import _available, _order_ref, quantities, scheduled_orders
 from apps.participation.services import suggest_shift
 from engines.oee import to_public_dict
@@ -46,7 +47,8 @@ def station_ref(station):
 def cockpit(cell, stations, *, now=None):
     now = now or timezone.now()
     live = _live_index(stations)
-    tiles = [_tile(row, live[row.pk]) for row in stations]
+    suspended = _suspended_by_station(cell, live)
+    tiles = [_tile(row, live[row.pk], suspended.get(row.pk)) for row in stations]
     orders, wip = _flow(cell, stations)
     exit_stations = [station for station in stations if is_exit(station)]
     anchor = (exit_stations or stations or [None])[0]
@@ -74,13 +76,27 @@ def cockpit(cell, stations, *, now=None):
     }
 
 
-def _tile(station, snapshot):
+def _suspended_by_station(cell, live):
+    if cell.flow_mode != ProductionCell.FlowMode.PULL:
+        return {}
+    idle = [station_id for station_id, snapshot in live.items() if snapshot["session"] is None]
+    if not idle:
+        return {}
+    jobs = (ProductionJob.objects.filter(
+        station_id__in=idle, step_sequence__isnull=False, order__production_cell=cell,
+        order__status=OrderStatus.OPEN, state__status=JobStatus.SUSPENDED,
+    ).select_related("state", "quality", "quality_policy", "product")
+        .order_by("station_id", "-state__last_event_at", "id").distinct("station_id"))
+    return {job.station_id: job for job in jobs}
+
+
+def _tile(station, snapshot, suspended=None):
     state = snapshot["state"]
     operators = snapshot["operators"]
     session = snapshot["session"]
     job = None
-    if session:
-        row = session.job
+    row = session.job if session else suspended
+    if row is not None:
         processed, good, scrap = quantities(row)
         job = {
             "id": row.pk, "product_code": row.product.code, "product_name": row.product.name,
@@ -88,7 +104,8 @@ def _tile(station, snapshot):
             "processed_quantity": processed, "good_quantity": good, "scrap_quantity": scrap,
             "unit": row.product.unit_of_measure,
         }
-    status = ("down" if state in {"downtime", "paused"}
+    status = ("suspended" if session is None and suspended is not None
+              else "down" if state in {"downtime", "paused"}
               else "unstaffed" if state == "running" and not operators else state)
     pause = snapshot["pause"]
     return {

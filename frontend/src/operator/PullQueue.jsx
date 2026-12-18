@@ -1,6 +1,6 @@
 import { identityDetails, itemIdentity, readableReference } from './jobIdentity'
 import { useRef, useState } from 'react'
-import { Alert, Button, Form } from 'react-bootstrap'
+import { Alert, Badge, Button, Form } from 'react-bootstrap'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api, pageRows } from '../api/client'
 import ErrorAlert from '../components/ErrorAlert'
@@ -175,12 +175,13 @@ export function PullQueuePanel({ query, stationId, canSchedule, blocked, station
       )}
       <ul className="op-pull-orders">
         {items.map((item) => {
-          const action = item.can_make_up ? 'Make up shortage'
+          const action = item.can_resume ? 'Resume' : item.can_make_up ? 'Make up shortage'
             : item.can_reopen_to_close ? 'Reopen to close' : entry ? 'Pull & Start' : 'Work on WIP'
           return (
             <li key={item.id}>
               <div>
                 <strong>{itemIdentity(item, 'Scheduled item')}</strong>
+                {item.can_resume && <Badge bg="warning" text="dark" className="ms-2">Suspended</Badge>}
                 <div className="small">{identityDetails(item, item.step_sequence ?? station.step_sequence)}</div>
                 <div>{entry
                   ? `${item.planned_quantity} planned · ${item.step_processed} processed · ${item.available_quantity} remaining`
@@ -188,9 +189,9 @@ export function PullQueuePanel({ query, stationId, canSchedule, blocked, station
               </div>
               <Button type="button" variant="success" onClick={() => pullOrder(item.id)}
                 aria-label={`${action} ${readableReference(item.order_number) || itemIdentity(item, 'scheduled item')}`}
-                disabled={blocked || stationBusy || pull.isPending || (!item.available_quantity && !item.can_reopen_to_close)}>
+                disabled={blocked || stationBusy || pull.isPending || (!item.available_quantity && !item.can_resume && !item.can_reopen_to_close)}>
                 {pull.isPending && pull.variables?.orderId === item.id
-                  ? 'Starting…' : action}
+                  ? (item.can_resume ? 'Resuming…' : 'Starting…') : action}
               </Button>
             </li>
           )

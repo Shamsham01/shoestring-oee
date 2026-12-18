@@ -88,6 +88,21 @@ describe('Pull Queue', () => {
     await waitFor(() => expect(api.pullOrder).toHaveBeenCalledWith(second.id, order.id, expect.any(String)))
   })
 
+  it('shows and resumes a suspended job even when no upstream WIP is ready', async () => {
+    api.pullQueue.mockResolvedValue(packet({
+      station: second, upstream: first,
+      items: [{ ...order, available_quantity: 0, can_resume: true, job_id: 'job-2' }],
+    }))
+    api.pullOrder.mockResolvedValue({ job_id: 'job-2', session_id: 'resumed-session' })
+    const { onPulled, user } = mount({ stationId: second.id })
+    const resume = await screen.findByRole('button', { name: 'Resume ORD-1' })
+    expect(screen.getByText('Suspended')).toBeVisible()
+    expect(resume).toBeEnabled()
+    await user.click(resume)
+    await waitFor(() => expect(onPulled).toHaveBeenCalledWith('job-2'))
+    expect(api.pullOrder).toHaveBeenCalledWith(second.id, order.id, expect.any(String))
+  })
+
   it('reopens a suspended step for closure without asking for more WIP', async () => {
     api.pullQueue.mockResolvedValue(packet({
       station: second, upstream: first,

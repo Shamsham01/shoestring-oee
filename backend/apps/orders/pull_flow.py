@@ -110,9 +110,14 @@ def _available(order, number, by_step):
     return max(0, quantities(by_step.get(number - 1))[1] - processed)
 
 
+def _can_resume(job):
+    return job is not None and job.state.status == JobStatus.SUSPENDED
+
+
 def _can_reopen_to_close(order, number, by_step):
+    """Legacy UI hint; this does not govern whether a step can resume."""
     job = by_step.get(number)
-    if job is None or job.state.status != JobStatus.SUSPENDED:
+    if not _can_resume(job):
         return False
     if number == 1:
         return _available(order, number, by_step) == 0
@@ -131,7 +136,7 @@ def _order_ref(order):
     }
 
 
-def scheduled_orders(cell, steps):
+def scheduled_orders(cell, steps, *, resume_step=None):
     """Active schedule rows and their step jobs, loaded in two queries."""
     # Filter fulfilled final steps in SQL so an accumulating order history
     # doesn't get loaded on each poll. This is the good-count rule in quantities():
@@ -150,7 +155,16 @@ def scheduled_orders(cell, steps):
         default=count("first_pass_good") + count("rework_accepted"),
         output_field=IntegerField(),
     )).filter(accepted__gte=OuterRef("current_planned_quantity"))
-    orders = list(cell.orders.filter(status=OrderStatus.OPEN).filter(~Exists(finished))
+    visible = ~Exists(finished)
+    if resume_step is not None:
+        # A fulfilled order is no longer new work, but an already-suspended
+        # upstream step must remain reachable for the operator to close it.
+        suspended = ProductionJob.objects.filter(
+            order_id=OuterRef("pk"), step_sequence=resume_step,
+            state__status=JobStatus.SUSPENDED,
+        )
+        visible |= Exists(suspended)
+    orders = list(cell.orders.filter(visible, status=OrderStatus.OPEN)
                   .select_related("product").order_by("-priority", "created_at", "id"))
     by_order = defaultdict(dict)
     for job in step_jobs([order.pk for order in orders]):
@@ -160,7 +174,7 @@ def scheduled_orders(cell, steps):
 
 def board(cell, number=None):
     steps = route(cell)
-    orders, by_order = scheduled_orders(cell, steps)
+    orders, by_order = scheduled_orders(cell, steps, resume_step=number)
     links = [{"from": _station_ref(left), "to": _station_ref(right), "available_quantity": 0}
              for left, right in zip(steps, steps[1:], strict=False)]
     items = []
@@ -179,6 +193,7 @@ def board(cell, number=None):
                     "job_number": None if job is None else job.job_number,
                     "step_sequence": number,
                     "step_processed": quantities(job)[0], "available_quantity": available,
+                    "can_resume": _can_resume(job),
                     "can_reopen_to_close": _can_reopen_to_close(order, number, by_step),
                     "can_make_up": available > 0 and job is not None
                     and job.state.status == JobStatus.COMPLETED,
@@ -221,12 +236,11 @@ def pull(*, actor, station, order_id, key, join=True):
     if order.status != OrderStatus.OPEN:
         conflict("This order is no longer open.")
     final = by_step.get(len(steps))
-    if (final is not None and final.state.status == JobStatus.COMPLETED
+    if (not _can_resume(job) and final is not None and final.state.status == JobStatus.COMPLETED
             and quantities(final)[1] >= order.current_planned_quantity):
         conflict("This order already has the full quantity of good output.", "order_fulfilled")
     make_up = job is not None and job.state.status == JobStatus.COMPLETED
-    if _available(order, number, by_step) < 1 and not _can_reopen_to_close(
-            order, number, by_step):
+    if not _can_resume(job) and _available(order, number, by_step) < 1:
         conflict("Nothing is available to pull at this step.", "no_wip")
     if job is None:
         job = _create_step_job(actor, station, order, number, key)

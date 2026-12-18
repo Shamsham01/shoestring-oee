@@ -7,7 +7,7 @@ import { resizeImageFile } from './locationChatImage'
 import './cellCockpit.css'
 
 const LIVE_INTERVAL = 12_000
-const STATUSES = { idle: 'Idle', running: 'Running', down: 'Down', unstaffed: 'Unstaffed', paused: 'Paused' }
+const STATUSES = { idle: 'Idle', running: 'Running', down: 'Down', unstaffed: 'Unstaffed', paused: 'Paused', suspended: 'Suspended' }
 
 function clock(value, timezone) {
   if (!value) return ''
@@ -54,13 +54,13 @@ function FlowStrip({ stations, wip, onBench }) {
               </li>}
               <li>
                 <button className="op-cell-station" type="button" onClick={() => onBench(station.id)}
-                  aria-label={`Open ${station.name} bench`}>
+                  aria-label={`Open ${station.name} bench${state === 'suspended' ? ', suspended job' : ''}`}>
                   <span className="op-cell-kicker">Step {station.step_sequence ?? index + 1}{station.is_output_station && ' · Output'}</span>
                   <strong>{station.name}</strong>
                   <span className={`op-cell-status op-cell-status-${state || 'unknown'}`}>{STATUSES[state] || 'Status unavailable'}</span>
                   <span className="op-cell-muted">{station.operators?.join(', ') || 'No operator on shift'}</span>
                   {progress ? <span>{progress.product_code && `${progress.product_code} · `}
-                    {count(progress.processed_quantity ?? progress.good_quantity)}/{measured(progress.planned_quantity, progress.unit)}</span> : <span>No active job</span>}
+                    {count(progress.processed_quantity ?? progress.good_quantity)}/{measured(progress.planned_quantity, progress.unit)}</span> : <span>{state === 'suspended' ? 'Resume from the Pull Queue' : 'No active job'}</span>}
                 </button>
               </li>
             </Fragment>
