@@ -583,27 +583,43 @@ them so the same conflict checks apply.
 
 ## 8. Downtime Configuration
 
-### 8.1 Downtime reason codes — Implemented (records only)
+### 8.1 Reason codes — simple administrator setup
 
-In the Django admin: **Reason codes**, kind "Downtime". These rows are not interruptions. A manual interruption is a pause (§8.2). Sensor recording is not built (§8.4).
+Open **Admin → Reason codes → Add reason code**. Choose the site, a short code,
+a name and one **Reason type**. For example, choose **Unplanned downtime** for
+"Waiting for material" or "Equipment fault". Keep **Show to operators** checked
+when the reason should appear under **Report downtime**. The optional reporting
+group (e.g. Material, Equipment) is a label used to group reasons, not a second
+classification.
 
-| Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
-|---|---|---|---|---|---|---|
-| Code, name | Reason shown to operators | – | – | Reports group losses by reason | Too many similar reasons make reports noisy; aim for 8–15 | `MAT` "Waiting for material" |
-| Category | Groups reasons in reports | empty | – | Pareto charts by category (Phase 9) | – | `Material` |
-| Is planned stop | Marks a reason as a planned stop | Off | For agreed, scheduled stops only | Planned stops will be excluded from Planned Production Time (Phase 7) instead of reducing Availability | Marking real breakdowns as planned hides losses and inflates OEE | `PM` "Planned maintenance" = on |
+| Reason type | Where it is used |
+|---|---|
+| Unplanned downtime | Report downtime: breakdowns, shortages, unexpected stops |
+| Planned non-production | Report downtime: planned meetings or cleaning; requires confirmation |
+| Short interruption / temporary pause | Report downtime: short personal interruptions |
+| Other / unknown interruption | Report downtime: interruption needing review |
+| Scrap | Record scrap |
+| Rework | Record rework |
+| Suspend job | Suspend job, not downtime |
 
-### 8.2 Pause reason codes — Implemented
+The form derives the internal kind/classification and planned flag, so there
+is no need to choose conflicting values. Existing legacy sensor downtime
+records are labelled **Legacy sensor downtime** (or **Legacy planned sensor
+downtime**) and can still be edited. They are not offered to operators. Do not
+create duplicate legacy records to record manual downtime; use Unplanned
+downtime or another Report downtime type. No existing reason or history is
+automatically reclassified.
 
-In the Django admin: **Reason codes**, kind "Pause". On the operator screen, **Report downtime** lists the reasons you have marked operator-selectable. The operator can skip and choose once later. The chosen reason is then fixed. The same rows are what `GET /api/v1/interruptions/` groups by. Each reason belongs to one of four fixed classifications. When the operator chooses an operator-selectable reason classified as **unplanned downtime** or **temporary pause**, the pause is stored as **`OPERATOR_RECORDED`** and counts immediately against Availability and True OEE (§13). Pauses with no reason, with **unknown** classification, or with **planned non-production** stay **`UNVERIFIED`** until the calendar or a supervisor confirms them; unverified time is excluded from operating time and is returned separately. Choosing a planned reason does not remove the time from supervisor interruption totals. A shift calendar does not by itself reclassify an already-recorded pause.
+### 8.2 Report downtime — Implemented
 
-| Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
-|---|---|---|---|---|---|---|
-| Code, name | The reason operators see, and the code reports use | – | Rarely. Keep existing codes; do not recycle one for a different meaning | The interruption summary groups by this reason | Renaming a code that is already on pauses makes old and new rows look like different reasons | `P-MAT` "Waiting for material" |
-| Description | A sentence saying when to pick it | empty | When the name is not enough | None. It is shown with the reason | A description that disagrees with the classification confuses the choice | "The equipment has stopped or cannot be used." |
-| Category | An optional parent group for several reasons. It is not itself a reason | empty | When you want a Pareto heading later | None until reports use it | Using it as a second classification | `Material` |
-| Classification | Which of the four classes this pause belongs to. Required for a pause reason, and not available for other kinds | – | When the reason is created | Stored on the pause. It does not exclude time in this release | A breakdown classified as planned non-production will be reviewed under the planned label, but the time is still counted | `UNPLANNED_DOWNTIME` |
-| Operator-selectable | Whether operators will be offered this reason | **Off** | When you have checked the reason and want operators to use it ([07 Decision 3](07-manufacturing-requirements.md#decision-3--operator-pause-reasons-was-c3-r12-r5)) | The chosen reason is stored on the pause. OEE is not calculated | Leaving it off means operators cannot pick it. Turning it on for a planned reason lets an operator attach that label. The time is still counted | On for "Waiting for material"; off for "Planned team briefing" |
+All four manual interruption types use the same Report downtime workflow.
+Operators may choose an active reason marked Show to operators, or skip and
+choose a reason once later. Unplanned downtime and temporary pause count
+immediately against Availability when operator-recorded. Unknown and planned
+non-production remain unverified until the calendar or a supervisor confirms
+them. Choosing a planned reason does not by itself exclude the time from
+supervisor interruption totals or planned production time. A shift calendar
+does not by itself reclassify an already-recorded pause.
 
 Generic examples already loaded with the example site, keeping the original four codes: Waiting for material (`P-MAT`), Equipment fault (`P-FLT`), Short personal break (`P-BRK`), Planned team briefing (`P-MTG`, not operator-selectable), Tooling issue (`P-TOOL`), Quality investigation (`P-QLT`), Waiting for instructions (`P-INS`), Other / Unknown (`P-UNK`). `P-UNK` stays in the unverified review label even after it is chosen. Add site reasons in the admin. Do not replace these codes with a site's own names in the example file.
 
@@ -620,7 +636,7 @@ Recommend approving unplanned-downtime and temporary-pause reasons for operators
 
 ### 8.3 Suspend reason codes — Implemented
 
-In the Django admin: **Reason codes**, kind "Suspend". These are not pause reasons and they are not downtime reasons. **Report downtime** uses kind "Pause". **Suspend job** uses kind "Suspend". A pause reason cannot be chosen to suspend a job, and a suspend reason does not open a pause.
+In the Django admin: **Reason codes**, reason type "Suspend job". These are separate from **Report downtime**. Internally, Report downtime uses kind "Pause" and Suspend job uses kind "Suspend". A pause reason cannot be chosen to suspend a job, and a suspend reason does not open a pause.
 
 A suspend reason has no pause classification and it is not a planned stop. The operator screen stores the chosen reason on the existing suspension event. It does not write a second downtime event, and it does not set a classification. `classification_status` stays unset on that event. The time is not scheduled non-production, and it is not removed from future Availability. Availability is not calculated from it.
 
@@ -631,8 +647,7 @@ The example site loads five generic reasons: Awaiting components (`S-CMP`), Work
 | Field | What it does | Default | When to change | Effect on metrics | Risk if wrong | Example |
 |---|---|---|---|---|---|---|
 | Code, name | The reason operators see | – | When a new reason for leaving a job open should be offered | Stored on the suspension. It does not change Availability | Using a pause reason here would mix an interruption with leaving the job | `S-CMP` "Awaiting components" |
-| Operator-selectable | Whether operators are offered this reason | Off | After the wording is agreed | None for Availability | Leaving every reason off means operators cannot suspend | On for "Other" |
-| Is planned stop | Not used for this kind | Off | Do not turn it on | A suspend reason cannot be a planned stop | Marking it planned would claim the time was scheduled non-production | Leave off |
+| Show to operators | Whether operators are offered this reason | On for new suspend reasons | After the wording is agreed | None for Availability | Leaving every reason off means operators cannot suspend | On for "Other" |
 
 ### 8.4 Sensor-detected downtime — Planned (Phase 4, optional)
 
@@ -642,7 +657,7 @@ Automatic stop detection from Digital Shoestring sensing modules, over MQTT, is 
 
 ### 9.1 Scrap and rework reason codes — Implemented
 
-In the Django admin: **Reason codes**, kinds "Scrap" and "Rework". There is no separate configuration screen. An operator, supervisor or administrator records a disposition at `/api/v1/quality/` and on the operator screen's Quality tab. Scrap and rework scrap ask for a reason and a confirmation before they are saved. First-pass accepted and rework accepted do not require a reason. The example catalogue has no first-pass reason, so the screen does not ask for one. There is no correction workflow: a saved quality record cannot be edited or deleted.
+In the Django admin: **Reason codes**, reason types "Scrap" and "Rework". The usual quality outcomes are filled automatically; optional advanced settings allow changing them. An operator, supervisor or administrator records a disposition at `/api/v1/quality/` and on the operator screen's Quality tab. Scrap and rework scrap ask for a reason and a confirmation before they are saved. First-pass accepted and rework accepted do not require a reason. The example catalogue has no first-pass reason, so the screen does not ask for one. There is no correction workflow: a saved quality record cannot be edited or deleted.
 
 A scrap or rework reason has a code, name, description, category, an active flag, an operator-selectable flag, and the dispositions it applies to (`applies_to`). Pause, downtime and suspend reasons leave that list empty. An optional parent can be set for a later hierarchy; recording does not use it. Operators only see reasons marked operator-selectable. Supervisors and administrators may use any active reason of the right kind.
 
