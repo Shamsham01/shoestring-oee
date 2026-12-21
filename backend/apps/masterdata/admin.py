@@ -6,6 +6,14 @@ from django.forms.models import BaseInlineFormSet
 
 from . import models
 from .cell_workstations import append_workstation, locked_cell
+from .reason_forms import (
+    LEGACY_TYPES,
+    REASON_TYPES,
+    TYPE_LABELS,
+    ReasonCodeForm,
+    reason_fields,
+    reason_type,
+)
 
 
 class SiteScopedAdmin(admin.ModelAdmin):
@@ -207,10 +215,39 @@ class ProductAdmin(SiteScopedAdmin):
     )
 
 
+class ReasonTypeFilter(admin.SimpleListFilter):
+    title = "reason type"
+    parameter_name = "reason_type"
+
+    def lookups(self, request, model_admin):
+        return REASON_TYPES + LEGACY_TYPES
+
+    def queryset(self, request, queryset):
+        if self.value() not in TYPE_LABELS:
+            return queryset
+        kind, classification, planned = reason_fields(self.value())
+        return queryset.filter(kind=kind, classification=classification, is_planned_stop=planned)
+
+
 @admin.register(models.ReasonCode)
 class ReasonCodeAdmin(SiteScopedAdmin):
-    list_display = ("code", "name", "kind", "classification", "operator_selectable", "category",
-                    "applies_to", "is_planned_stop", "site", "is_active")
-    list_filter = ("site", "kind", "classification", "operator_selectable", "is_planned_stop",
-                   "is_active")
+    form = ReasonCodeForm
+    list_display = ("code", "name", "display_reason_type", "category",
+                    "shown_to_operators", "site", "is_active")
+    list_filter = ("site", ReasonTypeFilter, "operator_selectable", "is_active")
     search_fields = ("code", "name", "description", "category")
+    fieldsets = (
+        (None, {"fields": (
+            "site", "reason_type", "code", "name", "category", "description",
+            "operator_selectable", "is_active",
+        )}),
+        ("Advanced (optional)", {"classes": ("collapse",), "fields": ("applies_to", "parent")}),
+    )
+
+    @admin.display(description="Reason type")
+    def display_reason_type(self, obj):
+        return TYPE_LABELS.get(reason_type(obj), obj.get_kind_display())
+
+    @admin.display(description="Show to operators", boolean=True, ordering="operator_selectable")
+    def shown_to_operators(self, obj):
+        return obj.operator_selectable

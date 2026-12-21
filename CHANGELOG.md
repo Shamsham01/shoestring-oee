@@ -18,6 +18,10 @@ described below.
 
 ### Fixed
 
+- **Reason code setup.** One business-facing reason type now derives the technical
+  downtime classification and flags, with default quality outcomes and clear
+  duplicate-code errors. Existing reason records and OEE accounting stay intact.
+
 - **Make up shortages on the same cell order.** A completed step can start a
   new session for the outstanding quantity. Recorded scrap at any step frees
   capacity at entry, while downstream stations still require good upstream WIP.
